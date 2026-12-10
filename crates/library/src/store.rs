@@ -27,7 +27,7 @@ use std::{
 };
 
 pub mod analysis_requests;
-pub mod artists;
+pub mod artist_credits;
 pub mod artwork;
 pub use artwork::{PictureSource, PictureSources};
 pub mod artwork_edits;
@@ -53,7 +53,7 @@ mod worker;
 #[cfg(test)]
 mod workloads;
 
-pub use artists::{ArtistId, ArtistRow};
+pub use artist_credits::{ArtistCreditId, ArtistCreditRow};
 pub use artwork::ReleaseCoverCandidate;
 pub use folder_matches::{FolderMatchReader, FolderMatches};
 pub use identity::NativeFile;
@@ -128,7 +128,9 @@ pub struct PlaylistOccurrence {
 }
 
 /// A path key: the path lexically normalized (`.` and `..` resolved without
-/// touching the file system) and, on Windows, case folded. Equal keys name the
+/// touching the file system) and, on Windows, lowercased with Rust's Unicode
+/// lowercase mapping, which is neither full case folding nor NTFS's own
+/// upcase table. Equal keys name the
 /// same location in the usual case. They do not prove the same file: links,
 /// junctions, short names and case-sensitive folders can differ. Identity is
 /// decided by [`NativeFile`] and content revisions.
@@ -225,7 +227,7 @@ pub struct Row {
     /// The track id, or the playlist entry id in a playlist.
     pub key: i64,
     pub id: TrackId,
-    pub performer: Option<ArtistId>,
+    pub performer_credit: Option<ArtistCreditId>,
     pub track: Arc<Track>,
     pub disc: Option<DiscId>,
     /// False when the last scan could not find the track or its source.

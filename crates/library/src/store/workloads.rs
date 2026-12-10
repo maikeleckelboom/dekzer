@@ -59,33 +59,33 @@ fn populate(s: &mut Store, n: i64) -> anyhow::Result<()> {
         "INSERT INTO roots(id,path,path_key,name,added_at,scanned_at) VALUES(1,'D:\\Music','d:/music','Music',0,0)",
         [],
     )?;
-    let artists = (n / 40).max(20);
+    let artist_credits = (n / 40).max(20);
     tx.execute(
         "WITH RECURSIVE a(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM a WHERE i<?1)
-         INSERT INTO artists(id,key,name) SELECT i,
+         INSERT INTO artist_credits(id,key,name) SELECT i,
             lower((SELECT w FROM words WHERE i=1+(a.i*7)%64)||' '||(SELECT w FROM words WHERE i=1+(a.i*13/3)%64)||' '||a.i),
             (SELECT w FROM words WHERE i=1+(a.i*7)%64)||' '||(SELECT w FROM words WHERE i=1+(a.i*13/3)%64)||' '||a.i
          FROM a",
-        [artists],
+        [artist_credits],
     )?;
-    // Albums take 8 to 14 tracks; album artists follow a squared uniform draw.
+    // Discs take 8 to 14 Tracks; album-artist credits follow a squared uniform draw.
     tx.execute_batch(&format!(
         "CREATE TEMP TABLE plan(album INTEGER PRIMARY KEY, first INTEGER, size INTEGER, artist INTEGER);
          WITH RECURSIVE p(album, first, size) AS (
             SELECT 1, 1, 8 + (1*2654435761 % 7)
             UNION ALL SELECT album+1, first+size, 8 + ((album+1)*2654435761 % 7) FROM p WHERE first+size <= {n})
          INSERT INTO plan SELECT album, first, min(size, {n}-first+1),
-            1 + CAST({artists} * ((album*40503 % 10007)/10007.0) * ((album*40503 % 10007)/10007.0) AS INTEGER)
+            1 + CAST({artist_credits} * ((album*40503 % 10007)/10007.0) * ((album*40503 % 10007)/10007.0) AS INTEGER)
          FROM p;
          CREATE TEMP TABLE slots(i INTEGER PRIMARY KEY, album INTEGER NOT NULL);
          WITH RECURSIVE k(j) AS (SELECT 0 UNION ALL SELECT j+1 FROM k WHERE j<13)
          INSERT INTO slots SELECT p.first+k.j, p.album FROM plan p JOIN k ON k.j < p.size;
-         INSERT INTO discs(id,key,root_id,title,album_artist_id,is_release,year,folder,sort_key)
+         INSERT INTO discs(id,key,root_id,title,album_artist_credit_id,is_release,year,folder,sort_key)
          SELECT p.album, 'release:'||p.album, 1,
             (SELECT w FROM words WHERE i=1+(p.album*31)%64)||' '||(SELECT w FROM words WHERE i=1+(p.album*17/5)%64),
             p.artist, 1, 1960 + p.album%64,
             'D:\\Music\\'||a.name||'\\Album '||p.album, lower(a.name)||char(1)||'album '||p.album
-         FROM plan p JOIN artists a ON a.id=p.artist;
+         FROM plan p JOIN artist_credits a ON a.id=p.artist;
          WITH RECURSIVE t(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM t WHERE i<{n})
          INSERT INTO files(id,path,path_key,name,kind,root_id,size,modified,tagged,seen,audio_scheme,verified_audio)
          SELECT t.i, al.folder||'\\'||printf('%02d',t.i-p.first+1)||'.flac',
@@ -93,7 +93,7 @@ fn populate(s: &mut Store, n: i64) -> anyhow::Result<()> {
             printf('%02d',t.i-p.first+1)||'.flac', 0, 1, 30000000 + t.i, 1700000000 + t.i, -(1700000000 + t.i) - 2, 0,
             'flac-audio-sha256-v2', randomblob(32)
          FROM t JOIN slots sl ON sl.i=t.i JOIN plan p ON p.album=sl.album JOIN discs al ON al.id=p.album;
-         INSERT INTO tracks(id,anchor,part,source,root_id,disc_id,ordinal,title,artist,album_artist_id,album,
+         INSERT INTO tracks(id,anchor,part,source,root_id,disc_id,ordinal,title,artist,album_artist_credit_id,album,
             number,disc_number,year,duration,format,title_key,artist_key,album_key,search,present,seen,added_at)
          SELECT f.id, f.id, 0, f.id, 1, al.id, f.id-p.first,
             (SELECT w FROM words WHERE i=1+(f.id*11)%64)||' '||(SELECT w FROM words WHERE i=1+(f.id*29/7)%64),
@@ -103,7 +103,7 @@ fn populate(s: &mut Store, n: i64) -> anyhow::Result<()> {
             lower((SELECT w FROM words WHERE i=1+(f.id*11)%64)||' '||(SELECT w FROM words WHERE i=1+(f.id*29/7)%64)||char(1)||a.name||char(1)||al.title),
             1, 0, 1700000000
          FROM files f JOIN slots sl ON sl.i=f.id JOIN plan p ON p.album=sl.album
-         JOIN discs al ON al.id=p.album JOIN artists a ON a.id=p.artist;
+         JOIN discs al ON al.id=p.album JOIN artist_credits a ON a.id=p.artist;
          INSERT INTO likes SELECT id, 1700000000 FROM tracks WHERE id % 20 = 0;
          INSERT INTO ratings SELECT id, 1 + id % 5, 1700000000 FROM tracks WHERE id % 10 = 3;
          WITH RECURSIVE l(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM l WHERE i<max(1,{n}/200))
@@ -255,7 +255,9 @@ fn reads(s: &mut Store, long: PlaylistId) -> Vec<Operation> {
         measure(s, "library search, first 50", 5, |s| {
             Ok(s.search_library("harbor", 50, 0)?.hits.len())
         }),
-        measure(s, "artist summaries", 3, |s| Ok(s.artists("")?.len())),
+        measure(s, "artist summaries", 3, |s| {
+            Ok(s.artist_credits("")?.len())
+        }),
         measure(s, "release shelf", 3, |s| {
             Ok(s.collection_discs(Scope::Releases, "")?.len())
         }),
@@ -526,7 +528,7 @@ fn reader_path(s: &Store, cache_mib: i64) -> anyhow::Result<ReaderPath> {
     let operations = vec![
         fresh("artist shelf (reader)", 3, |r| {
             let mut n = 0;
-            r.visit_artists("", |_| {
+            r.visit_artist_credits("", |_| {
                 n += 1;
                 Ok(())
             })?;

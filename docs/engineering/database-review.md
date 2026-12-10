@@ -51,7 +51,7 @@ cargo test --locked --release -p analysis-core --test lifecycle workload_observa
 
 | Tables | Class | Writer | Enforced by |
 | --- | --- | --- | --- |
-| `roots`, `files`, `tracks`, `discs`, `artists`, `release_discs` | Index; identities referenced by personal data are preserved | Catalog worker, scan connections | `ON DELETE RESTRICT` from every personal reference; unique path keys; generation checks under the write lock |
+| `roots`, `files`, `tracks`, `discs`, `artist_credits`, `release_discs` | Index; identities referenced by personal data are preserved | Catalog worker, scan connections | `ON DELETE RESTRICT` from every personal reference; unique path keys; generation checks under the write lock |
 | `likes`, `ratings`, `playlists`, `playlist_entries` | Personal | Catalog worker | Foreign keys; entry ids independent of Track ids, so repeated occurrences keep their order (`playlist_id, position, id`) |
 | `listening_occurrences`, `listening_minutes` | Personal | Listening writer | Foreign keys; `listening_totals`, `listening_groups` maintained by triggers |
 | `musical_markers` | Personal | Catalog worker | `CHECK` on frame bounds, rate, name length and revision |
@@ -207,15 +207,13 @@ of three in `analysis-reopen-ab.txt`):
 
 ## Future requirements
 
-The planned search experience and Collection Intelligence need stable
-artist identities apart from raw credits, aliases and ordered multi-artist
-credits. The baseline leaves room for them without anticipating their
-schema: `artists` already holds one stable identity per normalized credit,
-kept when a rescan removes its Tracks, so a later migration can add an
-alias table and an ordered `track_credits(track_id, position, artist_id,
-role)` beside the existing `artist_key` columns, then backfill from tags in
-a background job. Full-text search stays external-content FTS5; a new
-search experience adds indexes by migration when its queries are measured.
+The planned search experience and Collection Intelligence need independent
+artist entities, aliases and ordered multi-artist credits. The current
+`artist_credits` table holds normalized metadata strings, not artist
+entities. Any future model must add the new concepts deliberately and
+backfill them from verified source metadata; this refactor does not implement
+that work. Full-text search stays external-content FTS5; a new search
+experience adds indexes by migration when its queries are measured.
 
 ## Dependencies and environment
 
@@ -239,7 +237,7 @@ sustained load, so A/B comparisons interleave their runs.
 | **Change** | `0001_initial.sql` drops the unused disc `cover` column, holds the indexes the open path created, and adds `identities` and `images`. |
 | **Change** | Analysis `requests.id` is `AUTOINCREMENT`; batches, retries, labels, reuse, denials and the execution policy are in `0001_initial.sql`. |
 | **Keep** | Write-ahead logging with `synchronous = FULL`, foreign keys on, `ON DELETE RESTRICT` for personal references, external-content full-text indexes, scan chunks of 1,000 Tracks, `WITHOUT ROWID` for the identity ledger. |
-| **Keep** | `tracks_artist`: the artist summaries plan uses it. |
+| **Keep** | `tracks_performer_credit`: the artist-credit summaries plan uses it. |
 | **Defer** | `tracks_title` (4.2 MiB at 100,000 Tracks) is unused by every measured plan once statistics exist. Remove it in a migration only after the remaining title orderings are measured. |
 | **Defer** | All-time listening statistics as a maintained projection, if the grouped scan ever reaches an interactive path. |
 | **Rejected** | Memory mapping: no gain over the page cache, and it loses the write gain. |

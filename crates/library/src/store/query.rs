@@ -26,9 +26,9 @@ pub enum Scope {
     RecentlyPlayed,
     Playlist(PlaylistId),
     /// Recordings with this performer credit.
-    Artist(super::ArtistId),
+    ArtistCredit(super::ArtistCreditId),
     /// Recordings on releases associated with the artist.
-    ArtistReleases(super::ArtistId),
+    ArtistCreditReleases(super::ArtistCreditId),
     /// Recordings on releases in the global catalog.
     Releases,
 }
@@ -64,7 +64,7 @@ pub struct Query {
     pub order: Option<(Order, bool)>,
 }
 
-/// One search term. Plain words match titles, artists, albums and paths;
+/// One search term. Plain words match titles, artist credits, albums and paths;
 /// `artist:`, `album:`, `title:`, `format:`, `year:`, `rating:` and
 /// `liked:` narrow to a field. `rating:4` means four stars or more and
 /// `rating:0` unrated.
@@ -275,8 +275,8 @@ enum Discs<'a> {
     Root(Option<RootId>),
     TreeFolders(RootId, &'a [PathBuf]),
     Release(&'a ReleaseContents),
-    Artist(super::ArtistId),
-    Performed(super::ArtistId),
+    ArtistCredit(super::ArtistCreditId),
+    PerformedBy(super::ArtistCreditId),
     Catalog,
 }
 
@@ -324,7 +324,7 @@ pub struct Listing {
     /// Playlist occurrences have distinct keys. Keep their Track IDs in display order.
     pub playlist_tracks: Vec<TrackId>,
     /// Up to two distinct normalized performer credits for album track-list layout.
-    pub page_artists: Vec<String>,
+    pub page_performer_credits: Vec<String>,
     /// First matching row of an explicitly requested child in a flat table.
     pub child_row: Option<(Scope, i64)>,
 }
@@ -441,8 +441,8 @@ impl Store {
                 )
             }
             scope @ (Scope::Library(_)
-            | Scope::Artist(_)
-            | Scope::ArtistReleases(_)
+            | Scope::ArtistCredit(_)
+            | Scope::ArtistCreditReleases(_)
             | Scope::Releases) => (
                 "t.id",
                 "tracks t LEFT JOIN discs al ON al.id = t.disc_id",
@@ -455,13 +455,13 @@ impl Store {
                     Scope::Releases => {
                         "t.root_id IS NOT NULL AND t.present = 1 AND al.is_release = 1".into()
                     }
-                    Scope::Artist(id) => {
+                    Scope::ArtistCredit(id) => {
                         args.push(Box::new(id.0));
-                        super::artists::tracks_of(args.len())
+                        super::artist_credits::tracks_of(args.len())
                     }
-                    Scope::ArtistReleases(id) => {
+                    Scope::ArtistCreditReleases(id) => {
                         args.push(Box::new(id.0));
-                        let related = super::artists::discs_of(args.len());
+                        let related = super::artist_credits::discs_of(args.len());
                         format!(
                             "t.root_id IS NOT NULL AND t.present = 1 AND t.disc_id IN ({related})"
                         )
@@ -537,10 +537,17 @@ impl Store {
         };
         while let Some(r) = rows.next()? {
             let key = r.get(0)?;
-            if page && listing.page_artists.len() < 2 {
-                let artist = r.get_ref(4)?.as_str()?;
-                if !artist.is_empty() && listing.page_artists.first().is_none_or(|a| a != artist) {
-                    listing.page_artists.push(artist.to_owned());
+            if page && listing.page_performer_credits.len() < 2 {
+                let performer_credit = r.get_ref(4)?.as_str()?;
+                if !performer_credit.is_empty()
+                    && listing
+                        .page_performer_credits
+                        .first()
+                        .is_none_or(|credit| credit != performer_credit)
+                {
+                    listing
+                        .page_performer_credits
+                        .push(performer_credit.to_owned());
                 }
             }
             if let ListingContext::FlatTable { child, discs } = context {
@@ -577,9 +584,9 @@ impl Store {
                 self.listing_in_order(query, ListingContext::Collection)?,
                 self.disc_rows(Discs::Root(root), &query.search)?,
             ),
-            Scope::Artist(id) if grouped => (
+            Scope::ArtistCredit(id) if grouped => (
                 self.listing_in_order(query, ListingContext::Collection)?,
-                self.disc_rows(Discs::Performed(id), &query.search)?,
+                self.disc_rows(Discs::PerformedBy(id), &query.search)?,
             ),
             Scope::Release(first) if grouped => {
                 let release = self.release_contents(first)?;
@@ -716,8 +723,8 @@ impl Store {
             Scope::Library(Some(root)) => (root, "t.root_id = ?1".into()),
             Scope::Disc(disc) => (disc, "t.disc_id = ?1".into()),
             Scope::Release(first) => (first, "coalesce(d.first_id, t.disc_id) = ?1".into()),
-            Scope::ArtistReleases(artist) => (artist.0, format!("t.root_id IS NOT NULL AND t.disc_id IN ({})", super::artists::discs_of(1))),
-            Scope::Artist(artist) => (artist.0, super::artists::tracks_of(1)),
+            Scope::ArtistCreditReleases(artist) => (artist.0, format!("t.root_id IS NOT NULL AND t.disc_id IN ({})", super::artist_credits::discs_of(1))),
+            Scope::ArtistCredit(artist) => (artist.0, super::artist_credits::tracks_of(1)),
             Scope::Releases => (0, "t.root_id IS NOT NULL AND al.is_release = 1".into()),
             Scope::Liked => (0, "EXISTS (SELECT 1 FROM likes WHERE track_id = t.id)".into()),
             Scope::RecentlyPlayed => (0, "EXISTS (SELECT 1 FROM listening_totals WHERE track_id = t.id AND last_played IS NOT NULL)".into()),
@@ -803,8 +810,8 @@ impl Store {
                     s.verified_container, s.audio_scheme, s.verified_audio, t.disc_id, credit.name, t.format,
                     s.id, a.id, a.verified_container, performer.id
                  FROM {from} JOIN files s ON s.id = t.source JOIN files a ON a.id = t.anchor
-                 LEFT JOIN artists credit ON credit.id = t.album_artist_id
-                 LEFT JOIN artists performer ON performer.key=t.artist_key AND t.root_id IS NOT NULL
+                 LEFT JOIN artist_credits credit ON credit.id = t.album_artist_credit_id
+                 LEFT JOIN artist_credits performer ON performer.key=t.artist_key AND t.root_id IS NOT NULL
                  WHERE {key} IN ({marks}) {scope_filter}"
             );
             let mut stmt = self.db.prepare_cached(&sql)?;
@@ -839,7 +846,7 @@ impl Store {
                     disc: r.get(21)?,
                     root: r.get(16)?,
                     source_root: r.get(17)?,
-                    performer: r.get::<_, Option<i64>>(27)?.map(super::ArtistId),
+                    performer_credit: r.get::<_, Option<i64>>(27)?.map(super::ArtistCreditId),
                     source_id: r.get(24)?,
                     anchor_id: r.get(25)?,
                     part,
@@ -878,7 +885,7 @@ impl Store {
     pub fn collection_discs(&self, scope: Scope, search: &str) -> Result<Vec<DiscRow>> {
         match scope {
             Scope::Library(root) => self.discs(root, search),
-            Scope::ArtistReleases(id) => self.disc_rows(Discs::Artist(id), search),
+            Scope::ArtistCreditReleases(id) => self.disc_rows(Discs::ArtistCredit(id), search),
             Scope::Releases => self.disc_rows(Discs::Catalog, search),
             _ => anyhow::bail!("Expected a collection scope"),
         }
@@ -1081,10 +1088,10 @@ impl Store {
         root: RootId,
     ) -> Result<()> {
         tx.execute(
-            "UPDATE discs AS a SET is_release = 0, album_artist_id = (
-                SELECT min(t.album_artist_id) FROM tracks t
+            "UPDATE discs AS a SET is_release = 0, album_artist_credit_id = (
+                SELECT min(t.album_artist_credit_id) FROM tracks t
                 WHERE t.disc_id = a.id AND t.root_id = a.root_id AND t.present = 1
-                HAVING min(t.album_artist_id) = max(t.album_artist_id)
+                HAVING min(t.album_artist_credit_id) = max(t.album_artist_credit_id)
              ) WHERE a.root_id = ?1",
             [root],
         )?;
@@ -1359,21 +1366,21 @@ impl Store {
                     .collect::<Vec<_>>()
                     .join(",")
             ),
-            Discs::Artist(artist) => {
+            Discs::ArtistCredit(artist) => {
                 args.push(Box::new(artist.0));
-                let discs = super::artists::discs_of(args.len());
+                let discs = super::artist_credits::discs_of(args.len());
                 format!("t.present = 1 AND t.root_id IS NOT NULL AND t.disc_id IN ({discs})")
             }
-            Discs::Performed(artist) => {
+            Discs::PerformedBy(artist) => {
                 args.push(Box::new(artist.0));
-                super::artists::tracks_of(args.len())
+                super::artist_credits::tracks_of(args.len())
             }
         }];
         filter.extend(Term::parse(search).iter().map(|t| t.sql(&mut args)));
         // Section artwork belongs to the complete CUE, independent of
         // which chapters pass the outer query's filter.
         let (family_join, order) = match discs {
-            Discs::Root(_) | Discs::Catalog | Discs::Artist(_) | Discs::Performed(_) => {
+            Discs::Root(_) | Discs::Catalog | Discs::ArtistCredit(_) | Discs::PerformedBy(_) => {
                 (FAMILY_JOIN, FAMILY_ORDER)
             }
             _ => ("", "coalesce(al.year, 4294967295), al.sort_key, al.id"),
@@ -1399,7 +1406,7 @@ impl Store {
              FROM tracks t JOIN discs al ON al.id = t.disc_id
              LEFT JOIN release_discs d ON d.disc_id = al.id
              {family_join}
-             LEFT JOIN artists credit ON credit.id = al.album_artist_id
+             LEFT JOIN artist_credits credit ON credit.id = al.album_artist_credit_id
              JOIN files s ON s.id = t.source
              LEFT JOIN roots ro ON ro.id = t.root_id
              LEFT JOIN ratings r ON r.track_id = t.id

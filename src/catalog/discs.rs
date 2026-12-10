@@ -108,8 +108,9 @@ pub enum Shelf {
     Disc(Arc<Disc>),
     Release(Arc<Release>),
     Link(ShelfLink, String),
-    /// An artist in the Artists list.
-    Artist(Arc<library_core::store::ArtistRow>),
+    /// An artist credit in the artist credits list.
+    #[serde(rename = "Artist")]
+    ArtistCredit(Arc<library_core::store::ArtistCreditRow>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]

@@ -86,7 +86,7 @@ impl Browser {
                 .collect(),
             _ => [
                 Location::Library(None),
-                Location::Artists,
+                Location::ArtistCredits,
                 Location::Releases,
                 Location::artwork(),
                 Location::Collections,

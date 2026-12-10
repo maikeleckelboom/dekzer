@@ -715,7 +715,7 @@ fn enriched(db: &Connection, t: &Arc<Track>, source: Option<&FileInfo>) -> Resul
         .prepare_cached(
             "SELECT t.title, t.artist, t.album, t.number, t.disc_number, t.year, t.duration, credit.name, t.format
              FROM tracks t JOIN files f ON f.id = t.anchor
-             LEFT JOIN artists credit ON credit.id = t.album_artist_id
+             LEFT JOIN artist_credits credit ON credit.id = t.album_artist_credit_id
              WHERE f.path_key = ?1 AND t.part = 0 AND f.tagged = (-?2 - 2) AND f.verified_container = ?3",
         )?
         .query_row(params![source.key, source.modified, source.container], |r| {
@@ -882,7 +882,7 @@ fn upsert_track(
     let (first, last) = t.cue.as_ref().map_or((None, None), |d| {
         (Some(d.start_tick as i64), d.end_tick.map(|e| e as i64))
     });
-    let credit = super::artists::record_credits(tx, t)?;
+    let credit = super::artist_credits::record_credits(tx, t)?;
     if t.cue.is_some() {
         tx.prepare_cached(
             "UPDATE tracks SET present = 0 WHERE anchor = ?1 AND part = ?2 AND present = 1
@@ -896,7 +896,7 @@ fn upsert_track(
     tx.prepare_cached(
         "INSERT INTO tracks(anchor, part, source, start_tick, end_tick, root_id, disc_id, ordinal,
             title, artist, album, number, disc_number, year, duration, format,
-            title_key, artist_key, album_key, search, present, seen, added_at, album_artist_id)
+            title_key, artist_key, album_key, search, present, seen, added_at, album_artist_credit_id)
          VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, coalesce(?15,
             (SELECT max(0.0, prior.duration + (coalesce(prior.start_tick, 0) - coalesce(?4, 0)) / 75.0)
              FROM tracks prior JOIN files f ON f.id = prior.source
@@ -912,7 +912,7 @@ fn upsert_track(
             album = excluded.album, number = excluded.number, disc_number = excluded.disc_number,
             year = excluded.year, duration = coalesce(excluded.duration, duration),
             format = excluded.format, title_key = excluded.title_key,
-            artist_key = excluded.artist_key, album_key = excluded.album_key, album_artist_id = excluded.album_artist_id,
+            artist_key = excluded.artist_key, album_key = excluded.album_key, album_artist_credit_id = excluded.album_artist_credit_id,
             search = excluded.search, present = 1, seen = CASE WHEN excluded.root_id IS NULL THEN seen ELSE excluded.seen END",
     )?
     .execute(params![
@@ -933,12 +933,12 @@ fn upsert_track(
         t.duration,
         t.format(),
         t.title.to_lowercase(),
-        credit.performer_key,
+        credit.performer_credit_key,
         t.album.to_lowercase(),
         search_text(t),
         generation,
         now(),
-        credit.album_artist
+        credit.album_artist_credit_id
     ])?;
     Ok(())
 }
@@ -1049,12 +1049,12 @@ fn enrich(
                     tracks: vec![],
                 };
                 let disc = disc_for(&tx, &t, &group, f.id, Some(root))?;
-                let credit = super::artists::record_credits(&tx, &t)?;
+                let credit = super::artist_credits::record_credits(&tx, &t)?;
                 tx.prepare_cached(
                     "UPDATE tracks SET title = ?2, artist = ?3, album = ?4, number = ?5,
                         disc_number = ?6, year = ?7, duration = ?8, title_key = ?9,
                         artist_key = ?10, album_key = ?11, search = ?12, disc_id = ?13,
-                        ordinal = ?14, album_artist_id = ?15
+                        ordinal = ?14, album_artist_credit_id = ?15
                      WHERE id = ?1",
                 )?
                 .execute(params![
@@ -1067,12 +1067,12 @@ fn enrich(
                     t.year,
                     t.duration,
                     t.title.to_lowercase(),
-                    credit.performer_key,
+                    credit.performer_credit_key,
                     t.album.to_lowercase(),
                     search_text(&t),
                     disc,
                     ordinal,
-                    credit.album_artist
+                    credit.album_artist_credit_id
                 ])?;
             }
         }

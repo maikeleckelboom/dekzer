@@ -692,8 +692,11 @@ impl LibraryPanel {
             (
                 ("artists", "Artists"),
                 IconName::UserRound,
-                Location::Artists,
-                matches!(location, Some(Location::Artists | Location::Artist { .. })),
+                Location::ArtistCredits,
+                matches!(
+                    location,
+                    Some(Location::ArtistCredits | Location::ArtistCredit { .. })
+                ),
                 0.,
             ),
             (

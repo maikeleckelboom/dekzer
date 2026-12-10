@@ -1,6 +1,6 @@
 //! Ranked library lookup. FTS rowids are the catalog's durable ids. Resolve
 //! display metadata in the same read transaction as the match.
-use super::{ArtistId, DiscId, PlaylistId, RootId, Scope, Store, TrackId};
+use super::{ArtistCreditId, DiscId, PlaylistId, RootId, Scope, Store, TrackId};
 use anyhow::Result;
 use rusqlite::params;
 use std::collections::HashSet;
@@ -8,7 +8,7 @@ use std::collections::HashSet;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
     Track(TrackId),
-    Artist(ArtistId),
+    ArtistCredit(ArtistCreditId),
     Disc(RootId, DiscId),
     Release(RootId, DiscId),
     Playlist(PlaylistId),
@@ -18,7 +18,7 @@ impl Target {
     pub fn group(&self) -> &'static str {
         match self {
             Self::Track(_) => "Tracks",
-            Self::Artist(_) => "Artists",
+            Self::ArtistCredit(_) => "Artists",
             Self::Disc(..) | Self::Release(..) => "Releases",
             Self::Playlist(_) => "Playlists",
             Self::Collection(_) => "Collections",
@@ -112,24 +112,29 @@ impl Store {
             });
         }
         let artist_sql = format!(
-            "SELECT p.id, p.name FROM artists_fts(?1) f JOIN artists p ON p.id = f.rowid
+            "SELECT p.id, p.name FROM artist_credits_fts(?1) f JOIN artist_credits p ON p.id = f.rowid
              WHERE {} ORDER BY rank, p.key LIMIT ?2 OFFSET ?3",
-            super::artists::active()
+            super::artist_credits::active()
         );
-        let artists = self
+        let artist_credits = self
             .db
             .prepare_cached(&artist_sql)?
-            .query_map(args, |r| Ok((ArtistId(r.get(0)?), r.get::<_, String>(1)?)))?
+            .query_map(args, |r| {
+                Ok((ArtistCreditId(r.get(0)?), r.get::<_, String>(1)?))
+            })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        result.more |= artists.len() > limit;
-        result
-            .hits
-            .extend(artists.into_iter().take(limit).map(|(id, name)| Hit {
-                target: Target::Artist(id),
-                title: name,
-                detail: String::new(),
-                context: Default::default(),
-            }));
+        result.more |= artist_credits.len() > limit;
+        result.hits.extend(
+            artist_credits
+                .into_iter()
+                .take(limit)
+                .map(|(id, name)| Hit {
+                    target: Target::ArtistCredit(id),
+                    title: name,
+                    detail: String::new(),
+                    context: Default::default(),
+                }),
+        );
         let album_sql = "SELECT a.root_id, a.id, a.title, a.folder, d.first_id, d.title
             FROM discs_fts(?1) JOIN discs a ON a.id = discs_fts.rowid
             LEFT JOIN release_discs d ON d.disc_id = a.id

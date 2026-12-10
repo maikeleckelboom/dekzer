@@ -138,7 +138,7 @@ fn listen_splits_credit_at_local_midnight_and_counts_in_qualification_period() {
     assert_eq!(stats.days.len(), 7);
     assert_eq!(stats.days[0].1, 21 * SECOND);
     assert_eq!(
-        (stats.distinct_tracks, stats.artists, stats.releases),
+        (stats.distinct_tracks, stats.artist_credits, stats.releases),
         (1, 1, 0)
     );
     assert_eq!(
@@ -572,7 +572,7 @@ fn listening_scale() {
             assert_eq!(stats.totals.plays, 1_000_000);
             assert_eq!(stats.totals.credited_us, 90_000_000_000_000);
             assert_eq!(
-                (stats.distinct_tracks, stats.artists, stats.releases),
+                (stats.distinct_tracks, stats.artist_credits, stats.releases),
                 (100_000, 3000, 6000)
             );
         }

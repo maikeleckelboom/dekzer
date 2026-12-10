@@ -46,10 +46,11 @@ CREATE INDEX files_detached_move ON files(kind, size) WHERE root_id IS NULL AND 
 CREATE INDEX files_live_native_identity ON files(volume, file_index)
     WHERE present = 1 AND volume IS NOT NULL AND file_index IS NOT NULL;
 -- Artist credits: each whole performer or album-artist string, trimmed and
--- case-folded, has one stable catalog identity. A credit is not a person
+-- lowercased (Unicode lowercase mapping, not full case folding), has one
+-- stable catalog identity. A credit is not a person
 -- and is never split. Keep the identity even when a rescan temporarily
 -- removes every matching Track.
-CREATE TABLE artists(
+CREATE TABLE artist_credits(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     key TEXT NOT NULL UNIQUE CHECK (key <> ''),
     name TEXT NOT NULL
@@ -64,7 +65,7 @@ CREATE TABLE discs(
     key TEXT NOT NULL UNIQUE,
     root_id INTEGER REFERENCES roots(id) ON DELETE SET NULL,
     title TEXT NOT NULL,
-    album_artist_id INTEGER REFERENCES artists(id),
+    album_artist_credit_id INTEGER REFERENCES artist_credits(id),
     is_release INTEGER NOT NULL DEFAULT 0,
     year INTEGER,
     folder TEXT NOT NULL,
@@ -72,7 +73,7 @@ CREATE TABLE discs(
 ) STRICT;
 CREATE INDEX discs_root ON discs(root_id);
 CREATE INDEX discs_tree_folder ON discs(root_id, substr(sort_key, 1, instr(sort_key, char(1)) - 1));
-CREATE INDEX discs_artist ON discs(album_artist_id) WHERE album_artist_id IS NOT NULL;
+CREATE INDEX discs_album_artist_credit ON discs(album_artist_credit_id) WHERE album_artist_credit_id IS NOT NULL;
 CREATE INDEX discs_releases ON discs(root_id) WHERE is_release = 1;
 
 -- The authored grouping of indexed discs. Computed once per root scan by
@@ -103,7 +104,7 @@ CREATE TABLE tracks(
     ordinal INTEGER NOT NULL DEFAULT 0,
     title TEXT NOT NULL,
     artist TEXT NOT NULL,
-    album_artist_id INTEGER REFERENCES artists(id),
+    album_artist_credit_id INTEGER REFERENCES artist_credits(id),
     album TEXT NOT NULL,
     number INTEGER,
     disc_number INTEGER,
@@ -123,7 +124,7 @@ CREATE INDEX tracks_root ON tracks(root_id, present);
 CREATE INDEX tracks_disc ON tracks(disc_id, ordinal);
 CREATE INDEX tracks_source ON tracks(source);
 CREATE INDEX tracks_title ON tracks(title_key);
-CREATE INDEX tracks_artist ON tracks(artist_key);
+CREATE INDEX tracks_performer_credit ON tracks(artist_key);
 CREATE INDEX tracks_performer ON tracks(artist_key, disc_id) WHERE present = 1 AND root_id IS NOT NULL AND artist_key <> '';
 
 -- User-owned data. RESTRICT keeps every referenced track alive through
@@ -240,9 +241,9 @@ CREATE TRIGGER roots_fts_insert AFTER INSERT ON roots BEGIN
     INSERT INTO roots_fts(rowid, name) VALUES(new.id, new.name);
 END;
 
-CREATE VIRTUAL TABLE artists_fts USING fts5(name, content='artists', content_rowid='id');
-CREATE TRIGGER artists_fts_insert AFTER INSERT ON artists BEGIN
-    INSERT INTO artists_fts(rowid, name) VALUES(new.id, new.name);
+CREATE VIRTUAL TABLE artist_credits_fts USING fts5(name, content='artist_credits', content_rowid='id');
+CREATE TRIGGER artist_credits_fts_insert AFTER INSERT ON artist_credits BEGIN
+    INSERT INTO artist_credits_fts(rowid, name) VALUES(new.id, new.name);
 END;
 CREATE TRIGGER roots_fts_delete AFTER DELETE ON roots BEGIN
     INSERT INTO roots_fts(roots_fts, rowid, name) VALUES('delete', old.id, old.name);

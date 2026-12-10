@@ -35,7 +35,7 @@ use gpui_kit::{
     prelude::*,
     *,
 };
-pub(crate) use layout::{ARTIST_FIELDS, Layout, SHELF_FIELDS};
+pub(crate) use layout::{ARTIST_CREDIT_FIELDS, Layout, SHELF_FIELDS};
 pub use layout::{ContextKind, Layouts};
 use library_core::library::{CueSlice, DiscRef, Track, TrackList, clock};
 use library_core::store::{self, EntryId, Mark, PlaylistId, Row, Scope, Ticket};
@@ -355,7 +355,8 @@ pub(crate) enum RowKey {
     /// A release heading or shelf entry, identified by its first disc.
     Release(DiscRef),
     Link(crate::catalog::discs::ShelfLink),
-    Artist(library_core::store::ArtistId),
+    #[serde(rename = "Artist")]
+    ArtistCredit(library_core::store::ArtistCreditId),
     Track(PathBuf, Option<CueSlice>),
     Tree(crate::browse::browser::TreeId),
     Key(i64),
@@ -1603,7 +1604,7 @@ impl MusicTable {
                     Self::set_page_tracks(
                         t,
                         credit,
-                        listing.page_artists.iter().map(String::as_str),
+                        listing.page_performer_credits.iter().map(String::as_str),
                         cx,
                     );
                 }
@@ -2255,11 +2256,11 @@ impl MusicTable {
                     .line_height(px(17.))
                     .text_color(m.text_muted)
                     .child(name.to_owned());
-                let Some(id) = self.rows.row(row).and_then(|r| r.performer) else {
+                let Some(id) = self.rows.row(row).and_then(|r| r.performer_credit) else {
                     return label.into_any_element();
                 };
                 let browser = self.browser.clone();
-                let target = crate::catalog::Location::Artist {
+                let target = crate::catalog::Location::ArtistCredit {
                     id,
                     name: name.to_owned(),
                 };

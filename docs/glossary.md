@@ -34,7 +34,7 @@ A CUE sheet that splits `mix.flac` into twenty sections describes one source fil
 | **Local release** | The package shown in Releases: one disc or a recognized group of discs. | Local and conservative. Not a global edition record. |
 | **Release membership** | A disc's number and title within a recognized multi-disc release. | Navigation uses the first disc; the durable owner is separate. |
 | **Catalog owner** | The durable subject of a disc or complete release, kept across rescans by unambiguous Track membership. | Artwork choices and analysis scopes attach to it. Not a navigation row. |
-| **Artist credit** | The whole performer or album-artist string from metadata. | `ArtistId` identifies a trimmed, case-folded credit string, not a person. |
+| **Artist credit** | The whole performer or album-artist string from metadata. | `ArtistCreditId` and `artist_credits` identify one trimmed, lowercased credit string (Unicode lowercase mapping, not full case folding), not an independent artist entity. |
 | **Album artist** | The album-level artist credit. | May differ from a Track's performer credit, as in Various Artists. |
 | **Library** | The persistent catalog plus personal associations: collections, favorites, ratings, playlists, history and authored data. | Keeps references while media is absent. |
 | **Catalog** | The indexed description and identity of library content. `Catalog` also names the application model over it. | Say catalog instance, catalog model or catalog index where roles meet. |

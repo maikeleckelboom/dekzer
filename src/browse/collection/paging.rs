@@ -18,7 +18,7 @@ pub(crate) struct ShelfIndex {
 impl ShelfIndex {
     pub fn build(
         store: &Store,
-        artists: bool,
+        artist_credits: bool,
         filter: &str,
         sort: Option<(Field, ColumnSort)>,
         ticket: Ticket,
@@ -26,16 +26,16 @@ impl ShelfIndex {
     ) -> anyhow::Result<Self> {
         let writer = Writer::new()?;
         let mut count = 0;
-        let mut duration = (!artists).then_some(0.);
+        let mut duration = (!artist_credits).then_some(0.);
         let append = |row: Shelf| -> anyhow::Result<()> {
             anyhow::ensure!(ticket.is_current(generation), library_core::store::Canceled);
             let order = sort.map_or_else(Default::default, |(field, _)| shelf_order(&row, field));
             writer.append(&row.key(), &row, order)
         };
-        if artists {
-            store.visit_artists(filter, |artist| {
+        if artist_credits {
+            store.visit_artist_credits(filter, |credit| {
                 count += 1;
-                append(Shelf::Artist(Arc::new(artist)))
+                append(Shelf::ArtistCredit(Arc::new(credit)))
             })?;
         } else {
             let mut discs = Vec::new();

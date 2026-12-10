@@ -13,10 +13,10 @@ pub enum ContextKind {
     Favorites,
     Playlist,
     Shelf,
-    Artists,
+    ArtistCredits,
 }
 
-pub(crate) const ARTIST_FIELDS: &[Field] = &[Field::Title, Field::Count];
+pub(crate) const ARTIST_CREDIT_FIELDS: &[Field] = &[Field::Title, Field::Count];
 pub(crate) const SHELF_FIELDS: &[Field] = &[
     Field::Title,
     Field::Artist,
@@ -77,7 +77,7 @@ impl Layout {
             ContextKind::Release => &[Title],
             ContextKind::Favorites => &[Cover, Title, Artist, Album, Length],
             ContextKind::Shelf => SHELF_DEFAULT,
-            ContextKind::Artists => ARTIST_FIELDS,
+            ContextKind::ArtistCredits => ARTIST_CREDIT_FIELDS,
             _ => &[Cover, Title, Artist, Album, Length, Favorite],
         };
         let mut layout = Self::for_fields(fields);
@@ -333,8 +333,8 @@ pub struct Layouts {
     playlist: Layout,
     #[serde(default = "shelf_layout")]
     pub(crate) shelf: Layout,
-    #[serde(default = "artists_layout")]
-    pub(crate) artists: Layout,
+    #[serde(default = "artist_credits_layout", rename = "artists")]
+    pub(crate) artist_credits: Layout,
 }
 
 fn release_layout() -> Layout {
@@ -343,8 +343,8 @@ fn release_layout() -> Layout {
 fn shelf_layout() -> Layout {
     Layout::new(ContextKind::Shelf)
 }
-fn artists_layout() -> Layout {
-    Layout::new(ContextKind::Artists)
+fn artist_credits_layout() -> Layout {
+    Layout::new(ContextKind::ArtistCredits)
 }
 
 impl Default for Layouts {
@@ -356,7 +356,7 @@ impl Default for Layouts {
             favorites: None,
             playlist: Layout::new(ContextKind::Playlist),
             shelf: shelf_layout(),
-            artists: artists_layout(),
+            artist_credits: artist_credits_layout(),
         }
     }
 }
@@ -372,7 +372,7 @@ impl Layouts {
                 .expect("initialized Favorites layout"),
             ContextKind::Playlist => &self.playlist,
             ContextKind::Shelf => &self.shelf,
-            ContextKind::Artists => &self.artists,
+            ContextKind::ArtistCredits => &self.artist_credits,
         }
     }
     pub(super) fn get_mut(&mut self, context: ContextKind) -> &mut Layout {
@@ -386,7 +386,7 @@ impl Layouts {
                 .expect("initialized Favorites layout"),
             ContextKind::Playlist => &mut self.playlist,
             ContextKind::Shelf => &mut self.shelf,
-            ContextKind::Artists => &mut self.artists,
+            ContextKind::ArtistCredits => &mut self.artist_credits,
         }
     }
 
@@ -415,7 +415,7 @@ impl Layouts {
             ContextKind::Favorites,
             ContextKind::Playlist,
             ContextKind::Shelf,
-            ContextKind::Artists,
+            ContextKind::ArtistCredits,
         ] {
             if context == ContextKind::Favorites && self.favorites.is_none() {
                 continue;
@@ -425,7 +425,7 @@ impl Layouts {
             let mut valid = |c: &mut LayoutColumn| {
                 let allowed = match context {
                     ContextKind::Shelf => SHELF_FIELDS,
-                    ContextKind::Artists => ARTIST_FIELDS,
+                    ContextKind::ArtistCredits => ARTIST_CREDIT_FIELDS,
                     _ => &Field::ALL,
                 };
                 if !allowed.contains(&c.field)
@@ -511,7 +511,7 @@ mod tests {
     }
 
     #[test]
-    fn shelf_and_artist_layouts_keep_their_edits_separate_from_tracks() {
+    fn shelf_and_artist_credit_layouts_keep_their_edits_separate_from_tracks() {
         use Field::*;
         let mut layouts = Layouts::default();
         layouts.mixed.toggle(Artist);
@@ -525,7 +525,7 @@ mod tests {
         restored.shelf.toggle(Artist);
         restored.shelf.toggle(Path);
         restored.shelf.set_pin(Path, Pin::Right);
-        restored.artists.toggle(Count);
+        restored.artist_credits.toggle(Count);
         let artist = fields(&restored.shelf)
             .iter()
             .position(|f| *f == Artist)
@@ -535,7 +535,7 @@ mod tests {
         let edited = serde_json::to_vec(&restored).unwrap();
         let again: Layouts = serde_json::from_slice(&edited).unwrap();
         assert!(again.shelf.has(Artist) && !again.shelf.has(Format));
-        assert!(again.shelf.has(Count) && !again.artists.has(Count));
+        assert!(again.shelf.has(Count) && !again.artist_credits.has(Count));
         assert_eq!(again.shelf.columns.last().unwrap().pin, Pin::Right);
         assert_eq!(fields(&again.mixed), fields(&layouts.mixed));
     }

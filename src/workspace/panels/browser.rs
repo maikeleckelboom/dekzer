@@ -204,7 +204,12 @@ impl BrowserPane {
 fn browser_layouts(browser: &Browser, cx: &App) -> Layouts {
     let mut layouts = browser.table.read(cx).delegate().layouts.clone();
     layouts.shelf = browser.discs.read(cx).delegate().shelf_layout.clone();
-    layouts.artists = browser.discs.read(cx).delegate().artist_layout.clone();
+    layouts.artist_credits = browser
+        .discs
+        .read(cx)
+        .delegate()
+        .artist_credit_layout
+        .clone();
     layouts
 }
 
@@ -387,8 +392,11 @@ fn browser_menu(
         .cloned();
     let cd_table = b.table.clone();
     let release_table = b.table.clone();
-    let collection =
-        b.can_list_discs() && !matches!(b.location, Location::Artist { .. } | Location::Releases);
+    let collection = b.can_list_discs()
+        && !matches!(
+            b.location,
+            Location::ArtistCredit { .. } | Location::Releases
+        );
     let play_label = match &page {
         Some(Page::Disc(_)) => "Play Disc",
         Some(Page::Release(_)) => "Play Release",
@@ -515,8 +523,8 @@ fn browser_menu(
         | Location::RecentlyPlayed
         | Location::Collections
         | Location::Playlists
-        | Location::Artists
-        | Location::Artist { .. }
+        | Location::ArtistCredits
+        | Location::ArtistCredit { .. }
         | Location::Artwork { .. }
         | Location::Releases => menu,
     }

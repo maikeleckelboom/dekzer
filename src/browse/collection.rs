@@ -9,8 +9,8 @@ use crate::{
         cover::{CoverQuery, Subject, View},
     },
     browse::table::{
-        ARTIST_FIELDS, ColumnInteraction, ContextKind, Field, Layout, SHELF_FIELDS, TableColumns,
-        Viewport, reselect,
+        ARTIST_CREDIT_FIELDS, ColumnInteraction, ContextKind, Field, Layout, SHELF_FIELDS,
+        TableColumns, Viewport, reselect,
     },
     ui::theme::materials,
 };
@@ -103,7 +103,7 @@ impl Shelf {
             Self::Disc(d) => crate::browse::table::RowKey::Disc(d.id.clone()),
             Self::Release(r) => crate::browse::table::RowKey::Release(r.key.clone()),
             Self::Link(link, _) => crate::browse::table::RowKey::Link(*link),
-            Self::Artist(artist) => crate::browse::table::RowKey::Artist(artist.id),
+            Self::ArtistCredit(artist) => crate::browse::table::RowKey::ArtistCredit(artist.id),
         }
     }
 
@@ -111,7 +111,7 @@ impl Shelf {
     pub fn destination(&self) -> Option<crate::catalog::Location> {
         match self {
             Self::Link(link, _) => Some(link.location()),
-            Self::Artist(artist) => Some(crate::catalog::Location::Artist {
+            Self::ArtistCredit(artist) => Some(crate::catalog::Location::ArtistCredit {
                 id: artist.id,
                 name: artist.name.clone(),
             }),
@@ -129,8 +129,8 @@ pub struct Discs {
     original: Arc<[Shelf]>,
     pub(crate) shelf_layout: Layout,
     directory_layout: Layout,
-    /// The Artists list: each artist and how many tracks it has.
-    pub(crate) artist_layout: Layout,
+    /// The Artists list: each artist credit and how many Tracks it has.
+    pub(crate) artist_credit_layout: Layout,
     columns: ColumnInteraction,
     pub(crate) sort: Option<(Field, ColumnSort)>,
     pub directory_label: Option<&'static str>,
@@ -146,7 +146,7 @@ impl Discs {
         browser: WeakEntity<crate::browse::browser::Browser>,
         tracks: WeakEntity<TableState<crate::browse::table::MusicTable>>,
         shelf_layout: Layout,
-        artist_layout: Layout,
+        artist_credit_layout: Layout,
     ) -> Self {
         Self {
             browser: Some(browser),
@@ -157,7 +157,7 @@ impl Discs {
             original: Arc::default(),
             shelf_layout,
             directory_layout: Layout::for_fields(&[Field::Title]),
-            artist_layout,
+            artist_credit_layout,
             columns: ColumnInteraction::default(),
             sort: None,
             directory_label: None,
@@ -275,7 +275,7 @@ impl Discs {
                 .discs
                 .iter()
                 .find_map(|disc| tracks.disc_playback(disc, cx)),
-            Shelf::Link(..) | Shelf::Artist(_) => None,
+            Shelf::Link(..) | Shelf::ArtistCredit(_) => None,
         }
     }
 }
@@ -592,7 +592,7 @@ impl Shelf {
             Self::Disc(d) => d.label(field),
             Self::Release(r) => r.label(field),
             Self::Link(_, title) => title.clone(),
-            Self::Artist(artist) => match field {
+            Self::ArtistCredit(artist) => match field {
                 Field::Count => artist.tracks.to_string(),
                 _ => artist.name.clone(),
             },
@@ -611,7 +611,7 @@ pub(crate) fn shelf_order(parent: &Shelf, field: Field) -> (u64, String) {
                 Shelf::Disc(d) => (d.year, d.count, d.duration),
                 Shelf::Release(r) => (r.year, r.count, r.duration),
                 Shelf::Link(..) => (None, 0, 0.),
-                Shelf::Artist(artist) => (None, artist.tracks, 0.),
+                Shelf::ArtistCredit(artist) => (None, artist.tracks, 0.),
             };
             let number = match field {
                 Field::Year => u64::from(year.unwrap_or(0)),
@@ -635,28 +635,28 @@ fn ordered_shelf(source: &[Shelf], field: Field, direction: ColumnSort, output: 
 impl TableColumns for Discs {
     fn layout(&self) -> &Layout {
         match self.directory_label {
-            Some(ARTIST) => &self.artist_layout,
+            Some(ARTIST) => &self.artist_credit_layout,
             Some(_) => &self.directory_layout,
             None => &self.shelf_layout,
         }
     }
     fn layout_mut(&mut self) -> &mut Layout {
         match self.directory_label {
-            Some(ARTIST) => &mut self.artist_layout,
+            Some(ARTIST) => &mut self.artist_credit_layout,
             Some(_) => &mut self.directory_layout,
             None => &mut self.shelf_layout,
         }
     }
     fn layout_context(&self) -> Option<ContextKind> {
         match self.directory_label {
-            Some(ARTIST) => Some(ContextKind::Artists),
+            Some(ARTIST) => Some(ContextKind::ArtistCredits),
             Some(_) => None,
             None => Some(ContextKind::Shelf),
         }
     }
     fn saved_layout_mut(&mut self, context: Option<ContextKind>) -> &mut Layout {
         match context {
-            Some(ContextKind::Artists) => &mut self.artist_layout,
+            Some(ContextKind::ArtistCredits) => &mut self.artist_credit_layout,
             Some(ContextKind::Shelf) => &mut self.shelf_layout,
             _ => &mut self.directory_layout,
         }
@@ -672,7 +672,7 @@ impl TableColumns for Discs {
     }
     fn sort(&self) -> Option<(Field, ColumnSort)> {
         self.sort.filter(|(field, _)| match self.directory_label {
-            Some(ARTIST) => self.artist_layout.has(*field),
+            Some(ARTIST) => self.artist_credit_layout.has(*field),
             Some(_) => false,
             None => self.shelf_layout.has(*field),
         })
@@ -694,21 +694,21 @@ impl TableColumns for Discs {
     }
     fn default_layout(&self) -> Layout {
         match self.directory_label {
-            Some(ARTIST) => Layout::new(ContextKind::Artists),
+            Some(ARTIST) => Layout::new(ContextKind::ArtistCredits),
             Some(_) => Layout::for_fields(&[Field::Title]),
             None => Layout::new(ContextKind::Shelf),
         }
     }
     fn available_fields(&self) -> &'static [Field] {
         match self.directory_label {
-            Some(ARTIST) => ARTIST_FIELDS,
+            Some(ARTIST) => ARTIST_CREDIT_FIELDS,
             Some(_) => &[Field::Title],
             None => SHELF_FIELDS,
         }
     }
     fn sortable_field(&self, field: Field) -> bool {
         match self.directory_label {
-            Some(ARTIST) => ARTIST_FIELDS.contains(&field),
+            Some(ARTIST) => ARTIST_CREDIT_FIELDS.contains(&field),
             Some(_) => false,
             None => true,
         }
@@ -883,7 +883,7 @@ impl TableDelegate for Discs {
                             ),
                     );
             }
-            Shelf::Artist(artist) => {
+            Shelf::ArtistCredit(artist) => {
                 if field != Field::Title {
                     return cell.child(div().truncate().child(row.label(field)));
                 }
@@ -996,7 +996,7 @@ impl TableDelegate for Discs {
                 window,
                 cx,
             ),
-            Shelf::Link(..) | Shelf::Artist(_) => {
+            Shelf::Link(..) | Shelf::ArtistCredit(_) => {
                 let Some(location) = row.destination() else {
                     return menu;
                 };
@@ -1204,7 +1204,7 @@ mod release_tests {
             .map(|r| match r {
                 Shelf::Release(r) => format!("release {} {}", r.title, r.discs.len()),
                 Shelf::Link(_, title) => title.clone(),
-                Shelf::Artist(artist) => artist.name.clone(),
+                Shelf::ArtistCredit(artist) => artist.name.clone(),
                 Shelf::Disc(d) => match d.member_label() {
                     Some((n, _)) => n,
                     None => d.title.clone(),

@@ -56,7 +56,7 @@ pub fn presentations(location: &Location) -> &'static [ViewMode] {
         Location::Folder(_) | Location::Library(_) => {
             &[ViewMode::Tracks, ViewMode::Releases, ViewMode::Tree]
         }
-        Location::Artist { .. } => &[ViewMode::Tracks, ViewMode::Releases],
+        Location::ArtistCredit { .. } => &[ViewMode::Tracks, ViewMode::Releases],
         Location::Releases => &[ViewMode::Releases],
         _ => &[],
     }
@@ -202,7 +202,7 @@ impl Browser {
     ) -> Self {
         let this = cx.weak_entity();
         let shelf_layout = columns.shelf.clone();
-        let artist_layout = columns.artists.clone();
+        let artist_credit_layout = columns.artist_credits.clone();
         let table = cx.new(|cx| {
             let mut table = crate::browse::table::managed_table(
                 MusicTable::new(player.clone(), catalog.clone(), columns, this.clone()),
@@ -220,7 +220,12 @@ impl Browser {
         })
         .detach();
         let discs = cx.new(|cx| {
-            let discs = Discs::new(this.clone(), table.downgrade(), shelf_layout, artist_layout);
+            let discs = Discs::new(
+                this.clone(),
+                table.downgrade(),
+                shelf_layout,
+                artist_credit_layout,
+            );
             crate::browse::table::managed_table(discs, window, cx)
         });
         cx.subscribe_in(
@@ -612,7 +617,7 @@ impl Browser {
             // A folder without subfolders is one album or a loose set even
             // inside a collection: its tracks are what it has to show.
             Location::Folder(_) => self.subfolders && self.folder_count > 0,
-            Location::Library(_) | Location::Artist { .. } | Location::Releases => true,
+            Location::Library(_) | Location::ArtistCredit { .. } | Location::Releases => true,
             _ => false,
         }
     }
@@ -653,11 +658,13 @@ impl Browser {
             Location::Folder(_)
             | Location::Collections
             | Location::Playlists
-            | Location::Artists
+            | Location::ArtistCredits
             | Location::Artwork { .. } => return None,
             Location::Releases => Scope::Releases,
-            Location::Artist { id, .. } if self.listing_discs() => Scope::ArtistReleases(*id),
-            Location::Artist { id, .. } => Scope::Artist(*id),
+            Location::ArtistCredit { id, .. } if self.listing_discs() => {
+                Scope::ArtistCreditReleases(*id)
+            }
+            Location::ArtistCredit { id, .. } => Scope::ArtistCredit(*id),
             Location::Library(root) => Scope::Library(*root),
             Location::Disc { id, .. } => Scope::Disc(*id),
             Location::Release { id, .. } => Scope::Release(*id),
@@ -828,7 +835,7 @@ impl Browser {
                 window,
                 cx,
             ),
-            Some(row @ (Shelf::Link(..) | Shelf::Artist(_))) => {
+            Some(row @ (Shelf::Link(..) | Shelf::ArtistCredit(_))) => {
                 if let Some(location) = row.destination() {
                     self.show(location, window, cx)
                 }
@@ -1237,14 +1244,14 @@ impl Browser {
         });
     }
     pub(crate) fn refresh_paged_shelf(&mut self, cx: &mut Context<Self>) {
-        let artists = self.location == Location::Artists;
-        if !artists && self.location != Location::Releases {
+        let artist_credits = self.location == Location::ArtistCredits;
+        if !artist_credits && self.location != Location::Releases {
             return;
         }
         let Some(store) = self.catalog.read(cx).handle() else {
             return;
         };
-        if artists {
+        if artist_credits {
             self.table.update(cx, |t, cx| {
                 t.delegate_mut()
                     .set_rows(Arc::default(), Sections::default(), cx)
@@ -1253,8 +1260,8 @@ impl Browser {
         let table = self.discs.read(cx);
         let d = table.delegate();
         let sort = d.sort.filter(|(field, _)| {
-            if artists {
-                d.artist_layout.has(*field)
+            if artist_credits {
+                d.artist_credit_layout.has(*field)
             } else {
                 d.shelf_layout.has(*field)
             }
@@ -1272,7 +1279,7 @@ impl Browser {
         let ticket = self.disc_shelf.clone();
         let generation = ticket.next();
         self.shelf_loading = true;
-        self.busy = artists;
+        self.busy = artist_credits;
         let watch = ticket.clone();
         let reader = store.query(&self.disc_shelf, generation, move |s| {
             s.reader(watch, generation)
@@ -1282,7 +1289,12 @@ impl Browser {
                 Ok(store) => {
                     cx.background_spawn(async move {
                         let index = crate::browse::collection::ShelfIndex::build(
-                            &store, artists, &search, sort, ticket, generation,
+                            &store,
+                            artist_credits,
+                            &search,
+                            sort,
+                            ticket,
+                            generation,
                         )?;
                         let (page, rows) = crate::browse::collection::ShelfPage::initial(
                             index.snapshot,
@@ -1301,7 +1313,7 @@ impl Browser {
                 }
                 b.shelf_loading = false;
                 b.busy = false;
-                let label = artists.then_some(crate::browse::collection::ARTIST);
+                let label = artist_credits.then_some(crate::browse::collection::ARTIST);
                 match result {
                     Ok((page, rows, count, duration)) => {
                         b.count = count;
@@ -1309,7 +1321,7 @@ impl Browser {
                         b.discs.update(cx, |table, cx| {
                             let d = table.delegate_mut();
                             d.directory_label = label;
-                            d.empty = match (artists, b.query.is_empty()) {
+                            d.empty = match (artist_credits, b.query.is_empty()) {
                                 (true, true) => "No artists",
                                 (true, false) => "No matching artists",
                                 (false, true) => "No releases",
@@ -1342,7 +1354,7 @@ impl Browser {
         .detach();
     }
     fn filter_directory(&mut self, cx: &mut Context<Self>) {
-        if self.location == Location::Artists {
+        if self.location == Location::ArtistCredits {
             self.refresh_paged_shelf(cx);
             return;
         }
@@ -1449,8 +1461,10 @@ impl Browser {
             return;
         }
         let location = self.location.clone();
-        let (Location::Library(_) | Location::Releases | Location::Artist { .. }, Some(store)) =
-            (&location, self.catalog.read(cx).handle())
+        let (
+            Location::Library(_) | Location::Releases | Location::ArtistCredit { .. },
+            Some(store),
+        ) = (&location, self.catalog.read(cx).handle())
         else {
             return;
         };
@@ -1945,8 +1959,8 @@ impl Browser {
             Location::Playlist(p) => catalog
                 .playlist(*p)
                 .map_or_else(|| "Playlist".into(), |p| p.name.clone()),
-            Location::Artists => "Artists".into(),
-            Location::Artist { name, .. } => name.clone(),
+            Location::ArtistCredits => "Artists".into(),
+            Location::ArtistCredit { name, .. } => name.clone(),
             Location::Artwork {
                 release: Some((_, name)),
                 ..

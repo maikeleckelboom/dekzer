@@ -572,15 +572,15 @@ fn tagged_compilation_rescans_preserve_track_and_disc_identity() {
     let original = tracks.iter().map(|r| r.id).collect::<Vec<_>>();
     let disc = &s.discs(Some(root), "").unwrap()[0];
     assert_eq!(disc.album_artist.as_deref(), Some("Various Artists"));
-    let various = &s.artists("Various").unwrap()[0];
+    let various = &s.artist_credits("Various").unwrap()[0];
     assert_eq!((various.tracks, various.releases), (0, 1));
     s.set_liked(&original, true).unwrap();
     index(&mut s, root);
-    assert_eq!(s.artists("Various").unwrap()[0].id, various.id);
+    assert_eq!(s.artist_credits("Various").unwrap()[0].id, various.id);
 
     put("b.wav", b"Song Two", 53, "Beta", Some("Conflicting Credit"));
     index(&mut s, root);
-    assert!(s.artists("Various").unwrap().is_empty());
+    assert!(s.artist_credits("Various").unwrap().is_empty());
     let updated = &s.discs(Some(root), "").unwrap()[0];
     assert!(updated.album_artist.is_none());
     assert_eq!(updated.id, disc.id);
@@ -1032,7 +1032,7 @@ fn catalog_search_follows_cue_identity_and_catalog_edits() {
             .unwrap()
             .hits
             .iter()
-            .any(|h| matches!(h.target, Target::Artist(_)) && h.title == "Artist")
+            .any(|h| matches!(h.target, Target::ArtistCredit(_)) && h.title == "Artist")
     );
     fs::write(
         dir.path().join("Album A/a.cue"),
@@ -1140,7 +1140,7 @@ fn registered_collection_membership_includes_descendant_discs_without_root_audio
 }
 
 #[test]
-fn artists_separate_track_and_album_artists_and_keep_compilations_open() {
+fn artist_credits_separate_track_and_album_artists_and_keep_compilations_open() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join("Music");
     let sheet = |folder: &str, file: &str, text: &str| {
@@ -1187,8 +1187,8 @@ fn artists_separate_track_and_album_artists_and_keep_compilations_open() {
     let mut s = Store::open(&temp.path().join(crate::schema::FILE_NAME)).unwrap();
     let id = s.add_root(&root).unwrap();
     index(&mut s, id);
-    let artists = s.artists("").unwrap();
-    let names: Vec<_> = artists.iter().map(|a| a.name.as_str()).collect();
+    let artist_credits = s.artist_credits("").unwrap();
+    let names: Vec<_> = artist_credits.iter().map(|a| a.name.as_str()).collect();
     assert!(
         names.contains(&"Beta") && names.contains(&"Alpha & Gamma"),
         "{names:?}"
@@ -1203,22 +1203,22 @@ fn artists_separate_track_and_album_artists_and_keep_compilations_open() {
             .count(),
         1
     );
-    let alpha = artists
+    let alpha = artist_credits
         .iter()
         .find(|a| a.name.eq_ignore_ascii_case("alpha"))
         .unwrap();
-    assert_eq!(s.artists(" ALPHA ").unwrap()[0].id, alpha.id);
+    assert_eq!(s.artist_credits(" ALPHA ").unwrap()[0].id, alpha.id);
     // Its compilation track, its album and the live release, counted once.
     assert_eq!(alpha.tracks, 1 + 2 + 2);
     assert_eq!(alpha.releases, 3);
-    let various = artists
+    let various = artist_credits
         .iter()
         .find(|a| a.name == "Various Artists")
         .unwrap();
     assert_eq!((various.tracks, various.releases), (0, 1));
     // Filtering by name.
     assert_eq!(
-        s.artists("gamma")
+        s.artist_credits("gamma")
             .unwrap()
             .iter()
             .map(|a| a.name.clone())
@@ -1227,12 +1227,12 @@ fn artists_separate_track_and_album_artists_and_keep_compilations_open() {
     );
     // An artist's tracks and releases, through the same views as a
     // collection's.
-    let tracks = all(&s, Scope::Artist(alpha.id));
+    let tracks = all(&s, Scope::ArtistCredit(alpha.id));
     let mut titles: Vec<_> = tracks.iter().map(|r| r.track.title.clone()).collect();
     titles.sort();
     assert_eq!(titles, ["First", "Live 1", "Live 2", "Own One", "Own Two"]);
     let releases = s
-        .collection_discs(Scope::ArtistReleases(alpha.id), "")
+        .collection_discs(Scope::ArtistCreditReleases(alpha.id), "")
         .unwrap();
     assert_eq!(releases.len(), 4);
     assert_eq!(
@@ -1240,9 +1240,9 @@ fn artists_separate_track_and_album_artists_and_keep_compilations_open() {
         2,
         "the live discs keep their release"
     );
-    assert!(all(&s, Scope::Artist(various.id)).is_empty());
+    assert!(all(&s, Scope::ArtistCredit(various.id)).is_empty());
     let compilation = s
-        .collection_discs(Scope::ArtistReleases(various.id), "")
+        .collection_discs(Scope::ArtistCreditReleases(various.id), "")
         .unwrap();
     assert_eq!(compilation.len(), 1);
     assert_eq!(
@@ -1256,7 +1256,7 @@ fn artists_separate_track_and_album_artists_and_keep_compilations_open() {
     let hits = s.search_library("Various", 20, 0).unwrap().hits;
     assert!(
         hits.iter()
-            .any(|h| h.target == search::Target::Artist(various.id))
+            .any(|h| h.target == search::Target::ArtistCredit(various.id))
     );
     let missing = all(&s, Scope::Library(None));
     assert!(
@@ -1265,7 +1265,7 @@ fn artists_separate_track_and_album_artists_and_keep_compilations_open() {
             .any(|row| row.track.title == "Nobody" && row.track.album_artist.is_none())
     );
     index(&mut s, id);
-    assert_eq!(s.artists("Various").unwrap()[0].id, various.id);
+    assert_eq!(s.artist_credits("Various").unwrap()[0].id, various.id);
 }
 
 #[test]
@@ -1660,26 +1660,31 @@ fn six_figure_artist_shelves_use_the_performer_index() -> anyhow::Result<()> {
     let mut s = Store::open(&dir.path().join(crate::schema::FILE_NAME))?;
     six_figure_catalog(&mut s, dir.path())?;
     let start = std::time::Instant::now();
-    let artists = s.artists("")?;
-    assert_eq!(artists.len(), 1000);
+    let artist_credits = s.artist_credits("")?;
+    assert_eq!(artist_credits.len(), 1000);
     eprintln!(
         "1,000 artist summaries from 100,001 recordings in {:?}",
         start.elapsed()
     );
-    let chosen = artists[700].id;
+    let chosen = artist_credits[700].id;
     let start = std::time::Instant::now();
     let tracks = s.keys(&Query {
-        scope: Scope::Artist(chosen),
+        scope: Scope::ArtistCredit(chosen),
         search: String::new(),
         order: None,
     })?;
     assert_eq!(tracks.len(), 100);
     assert_eq!(
-        s.collection_discs(Scope::ArtistReleases(chosen), "")?.len(),
+        s.collection_discs(Scope::ArtistCreditReleases(chosen), "")?
+            .len(),
         1
     );
     assert_eq!(
-        s.reveal_key(Scope::Artist(chosen), TrackId::from_key(tracks[50]), None)?,
+        s.reveal_key(
+            Scope::ArtistCredit(chosen),
+            TrackId::from_key(tracks[50]),
+            None
+        )?,
         Some(tracks[50])
     );
     eprintln!(
@@ -1688,7 +1693,7 @@ fn six_figure_artist_shelves_use_the_performer_index() -> anyhow::Result<()> {
     );
     let mut plan = s.db.prepare(&format!(
         "EXPLAIN QUERY PLAN SELECT id FROM tracks t WHERE {}",
-        artists::tracks_of(1)
+        artist_credits::tracks_of(1)
     ))?;
     let operations = plan
         .query_map([chosen.0], |r| r.get::<_, String>(3))?

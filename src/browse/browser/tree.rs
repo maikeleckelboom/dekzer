@@ -1420,7 +1420,7 @@ fn physical_page(
                     .cloned()
                     .map(|t| Node::track(t, None)),
             ),
-            Shelf::Link(..) | Shelf::Artist(_) => {}
+            Shelf::Link(..) | Shelf::ArtistCredit(_) => {}
         }
     }
     let mut branch = Branch::page(nodes, next.map(Cursor::Listing));
