@@ -103,6 +103,9 @@ impl Places {
     /// Restores saved places, resolves known folders again, and appends any
     /// default the user has not removed, such as a newly attached drive.
     pub fn restore(saved: Option<PlacesState>) -> Self {
+        if let Some(root) = fixture_root() {
+            return confined_places(saved, root);
+        }
         let defaults = defaults();
         let Some(saved) = saved else {
             return Self {
@@ -154,6 +157,9 @@ impl Places {
         self.items.iter().any(|p| same_path(&p.path, path))
     }
     pub fn add(&mut self, path: PathBuf) -> bool {
+        if fixture_root().is_some_and(|root| !is_inside(&path, root)) {
+            return false;
+        }
         if self.contains(&path) {
             return false;
         }
@@ -226,7 +232,78 @@ impl Place {
 }
 
 fn defaults() -> Vec<Place> {
+    if let Some(root) = fixture_root() {
+        return confined_defaults(root);
+    }
     available_defaults(known_path, drives())
+}
+
+/// Qualification confines browsing to one disposable fixture folder. The
+/// qualification entry sets it once, before any window opens; production
+/// builds have no such folder.
+#[cfg(all(windows, feature = "qualification"))]
+static FIXTURE_ROOT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Confines every default and restored place, known folder and browser
+/// fallback to `root` for the rest of the process, so a workspace that is
+/// missing, malformed or rejected can never fall back to personal media.
+#[cfg(all(windows, feature = "qualification"))]
+pub(crate) fn confine_to_fixtures(root: PathBuf) {
+    assert!(
+        FIXTURE_ROOT.set(root).is_ok(),
+        "The fixture root is set once"
+    );
+}
+
+/// The folder qualification confines browsing to, if any.
+pub(crate) fn fixture_root() -> Option<&'static Path> {
+    #[cfg(all(windows, feature = "qualification"))]
+    return FIXTURE_ROOT.get().map(PathBuf::as_path);
+    #[cfg(not(all(windows, feature = "qualification")))]
+    None
+}
+
+/// Whether `path` resolves inside `root`. A path that does not resolve is
+/// not inside.
+pub(crate) fn is_inside(path: &Path, root: &Path) -> bool {
+    path.canonicalize()
+        .ok()
+        .zip(root.canonicalize().ok())
+        .is_some_and(|(path, root)| path.starts_with(root))
+}
+
+/// The default places inside a fixture root: the root stands in for Music
+/// and Home, and its `Downloads` and `Desktop` folders for those, when
+/// present. No drive is offered.
+fn confined_defaults(root: &Path) -> Vec<Place> {
+    available_defaults(|known| fixture_path(root, known), vec![])
+}
+
+/// Restores places inside a fixture root: its defaults, then each saved
+/// custom place inside it. Everything else is dropped.
+fn confined_places(saved: Option<PlacesState>, root: &Path) -> Places {
+    let mut items = confined_defaults(root);
+    for place in saved.into_iter().flat_map(|saved| saved.items) {
+        if place.origin == Origin::Custom
+            && is_inside(&place.path, root)
+            && !items.iter().any(|item| same_path(&item.path, &place.path))
+        {
+            items.push(place);
+        }
+    }
+    Places {
+        items,
+        dismissed: vec![],
+    }
+}
+
+fn fixture_path(root: &Path, known: Known) -> Option<PathBuf> {
+    let path = match known {
+        Known::Music | Known::Home => root.to_path_buf(),
+        Known::Downloads => root.join("Downloads"),
+        Known::Desktop => root.join("Desktop"),
+    };
+    path.is_dir().then_some(path)
 }
 
 fn available_defaults(
@@ -268,6 +345,9 @@ fn drive_name(root: &Path) -> String {
 
 #[cfg(windows)]
 pub fn known_path(k: Known) -> Option<PathBuf> {
+    if let Some(root) = fixture_root() {
+        return fixture_path(root, k);
+    }
     use windows::Win32::{
         System::Com::CoTaskMemFree,
         UI::Shell::{
@@ -290,6 +370,9 @@ pub fn known_path(k: Known) -> Option<PathBuf> {
 }
 #[cfg(not(windows))]
 pub fn known_path(k: Known) -> Option<PathBuf> {
+    if let Some(root) = fixture_root() {
+        return fixture_path(root, k);
+    }
     let home = PathBuf::from(std::env::var_os("HOME")?);
     let p = match k {
         Known::Music => home.join("Music"),
@@ -305,6 +388,9 @@ pub fn known_path(k: Known) -> Option<PathBuf> {
 /// optical or disconnected network drive can stall for seconds.
 #[cfg(windows)]
 pub(crate) fn drives() -> Vec<(PathBuf, String)> {
+    if fixture_root().is_some() {
+        return vec![];
+    }
     use windows::{
         Win32::{
             Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives},
@@ -381,6 +467,56 @@ mod tests {
         );
         let items = available_defaults(|k| (k == Known::Music).then(|| "Music".into()), vec![]);
         assert_eq!(items.iter().map(Place::name).collect::<Vec<_>>(), ["Music"]);
+    }
+
+    #[test]
+    fn confined_defaults_use_only_the_fixture_root() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("Downloads")).unwrap();
+        let items = confined_defaults(dir.path());
+
+        assert_eq!(
+            items.iter().map(Place::name).collect::<Vec<_>>(),
+            ["Downloads", "Music"]
+        );
+        assert!(items.iter().all(|place| place.path.starts_with(dir.path())));
+    }
+
+    #[test]
+    fn confined_restore_discards_places_outside_the_fixture_root() {
+        let fixture = tempfile::tempdir().unwrap();
+        std::fs::create_dir(fixture.path().join("Downloads")).unwrap();
+        let inside = fixture.path().join("fixture music");
+        std::fs::create_dir(&inside).unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let saved = PlacesState {
+            items: vec![
+                Place::custom(inside.clone()),
+                Place::custom(outside.path().to_path_buf()),
+                Place {
+                    path: PathBuf::from(r"C:\"),
+                    origin: Origin::Drive,
+                    label: None,
+                    system_label: None,
+                },
+            ],
+            dismissed: vec![DefaultKey::Known(Known::Music)],
+        };
+
+        let places = confined_places(Some(saved), fixture.path());
+        assert_eq!(
+            places
+                .items
+                .iter()
+                .map(|place| place.path.clone())
+                .collect::<Vec<_>>(),
+            [
+                fixture.path().join("Downloads"),
+                fixture.path().to_path_buf(),
+                inside,
+            ]
+        );
+        assert!(places.dismissed.is_empty());
     }
 
     #[test]

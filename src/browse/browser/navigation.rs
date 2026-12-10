@@ -446,6 +446,27 @@ impl SavedVisit {
             visual_position: None,
         }
     }
+
+    /// Whether every absolute path this visit names resolves inside `root`.
+    pub(crate) fn is_within(&self, root: &Path) -> bool {
+        fn paths_are_within(value: &serde_json::Value, root: &Path) -> bool {
+            match value {
+                serde_json::Value::String(value) => {
+                    let path = Path::new(value);
+                    !path.is_absolute() || crate::browse::places::is_inside(path, root)
+                }
+                serde_json::Value::Array(values) => {
+                    values.iter().all(|value| paths_are_within(value, root))
+                }
+                serde_json::Value::Object(values) => {
+                    values.values().all(|value| paths_are_within(value, root))
+                }
+                _ => true,
+            }
+        }
+
+        serde_json::to_value(self).is_ok_and(|value| paths_are_within(&value, root))
+    }
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]

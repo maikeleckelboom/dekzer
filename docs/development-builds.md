@@ -17,7 +17,15 @@ qualification executable, so build both with the same feature and target.
 
 Dekzer stores its profile under `%LOCALAPPDATA%\Dekzer` ([persistence](engineering/persistence.md)).
 Set `DEKZER_PROFILE_DIR` to an isolated directory for qualification; the
-qualification player refuses `--qualify-silent` without it.
+qualification player refuses `--qualify-silent` without it. That run
+confines browsing to one disposable folder: the profile, or
+`DEKZER_QUALIFY_FIXTURE_ROOT` when a journey's fixtures live beside the
+profile. Music and Home resolve to that folder, Downloads and Desktop to
+its subfolders of those names, and no drive root is offered. Saved Places,
+browser folders and visits outside it are dropped with a note on standard
+error, so a missing, malformed or rejected workspace opens the fixture,
+never the owner's media. Explicit sources and `--index-fixture` folders are
+the journey's own choice and are not confined.
 
 ## Choose the command for the question
 

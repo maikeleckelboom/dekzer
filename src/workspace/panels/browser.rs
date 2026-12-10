@@ -124,6 +124,10 @@ pub struct BrowserPane {
 
 impl BrowserPane {
     fn new(services: &Services, state: BrowserState, window: &mut Window, cx: &mut App) -> Self {
+        let state = match crate::browse::places::fixture_root() {
+            Some(root) => state.confined_to(root),
+            None => state,
+        };
         let template = services.router.read(cx).template.clone();
         let layouts = state
             .layouts
@@ -198,6 +202,36 @@ impl BrowserPane {
             layouts: Some(browser_layouts(browser, cx)),
             ..Default::default()
         }
+    }
+}
+
+impl BrowserState {
+    /// Keeps only the folders and visits inside a qualification fixture
+    /// root; the browser's folder falls back to the root itself.
+    fn confined_to(mut self, root: &std::path::Path) -> Self {
+        use crate::browse::places::is_inside;
+        let before = (self.back.len(), self.forward.len(), self.recent.len());
+        let outside = self.folder.as_deref().is_some_and(|path| !is_inside(path, root))
+            | self.root.as_deref().is_some_and(|path| !is_inside(path, root))
+            | self.current.as_ref().is_some_and(|visit| !visit.is_within(root));
+        self.folder = Some(
+            self.folder
+                .take()
+                .filter(|path| is_inside(path, root))
+                .unwrap_or_else(|| root.into()),
+        );
+        self.root = self.root.take().filter(|path| is_inside(path, root));
+        self.current = self.current.take().filter(|visit| visit.is_within(root));
+        self.back.retain(|visit| visit.is_within(root));
+        self.forward.retain(|visit| visit.is_within(root));
+        self.recent.retain(|visit| visit.is_within(root));
+        if outside || before != (self.back.len(), self.forward.len(), self.recent.len()) {
+            eprintln!(
+                "Qualification dropped saved browser places outside the fixture root {}",
+                root.display()
+            );
+        }
+        self
     }
 }
 
@@ -1981,6 +2015,33 @@ mod tests {
         let fresh: BrowserState =
             serde_json::from_value(serde_json::Value::Null).unwrap_or_default();
         assert!(fresh.current.is_none() && fresh.prefs.is_none());
+    }
+
+    #[test]
+    fn a_confined_browser_state_cannot_restore_an_external_folder() {
+        let fixture = tempfile::tempdir().unwrap();
+        let personal = tempfile::tempdir().unwrap();
+        let mut state: BrowserState = serde_json::from_value(serde_json::json!({
+            "folder": personal.path(),
+            "root": personal.path(),
+            "current": {"location":{"Folder":personal.path()}},
+            "back": [
+                {"location":{"Folder":personal.path()}},
+                {"location":"Liked"}
+            ],
+            "forward": [{"location":{"Folder":personal.path()}}],
+            "recent": [{"location":{"Folder":personal.path()}}]
+        }))
+        .unwrap();
+
+        state = state.confined_to(fixture.path());
+
+        assert_eq!(state.folder.as_deref(), Some(fixture.path()));
+        assert!(state.root.is_none());
+        assert!(state.current.is_none());
+        assert!(state.forward.is_empty() && state.recent.is_empty());
+        assert_eq!(state.back.len(), 1);
+        assert_eq!(state.back[0].route.location, Location::Liked);
     }
 
     #[test]
