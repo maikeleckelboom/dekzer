@@ -15,6 +15,53 @@ const PAGE: usize = 20;
 /// result's glyph is centered in.
 const HIT_ART: f32 = 32.;
 
+/// Keyboard gestures follow the order presented by the last frame. An async
+/// result can change the model before its replacement frame is displayed.
+#[derive(Default)]
+struct PresentedResults {
+    targets: Vec<Target>,
+    selected: usize,
+}
+
+impl PresentedResults {
+    fn new(rows: &[Hit], selected: usize) -> Self {
+        Self {
+            targets: rows.iter().map(|h| h.target.clone()).collect(),
+            selected,
+        }
+    }
+
+    fn selection(&self) -> Option<Target> {
+        self.targets.get(self.selected).cloned()
+    }
+
+    fn step(&mut self, down: bool) -> Option<Target> {
+        self.selected = if down {
+            (self.selected + 1).min(self.targets.len().saturating_sub(1))
+        } else {
+            self.selected.saturating_sub(1)
+        };
+        self.selection()
+    }
+}
+
+fn current_hit<'a>(rows: &'a [Hit], target: &Target) -> Option<(usize, &'a Hit)> {
+    rows.iter().enumerate().find(|(_, h)| &h.target == target)
+}
+
+fn result_element(target: &Target) -> ElementId {
+    match target {
+        Target::Track(id) => ElementId::NamedInteger("search-track".into(), id.get() as u64),
+        Target::Artist(id) => ElementId::NamedInteger("search-artist".into(), id.0 as u64),
+        Target::Playlist(id) => ElementId::NamedInteger("search-playlist".into(), *id as u64),
+        Target::Collection(id) => ElementId::NamedInteger("search-collection".into(), *id as u64),
+        Target::Disc(root, id) => SharedString::from(format!("search-disc-{root}-{id}")).into(),
+        Target::Release(root, id) => {
+            SharedString::from(format!("search-release-{root}-{id}")).into()
+        }
+    }
+}
+
 pub(super) struct LibrarySearch {
     workspace: WeakEntity<Shell>,
     catalog: Entity<Catalog>,
@@ -29,6 +76,7 @@ pub(super) struct LibrarySearch {
     complete: bool,
     returning: Option<Target>,
     rows: Matches,
+    presented: Rc<std::cell::RefCell<PresentedResults>>,
     selected: usize,
     page: Option<usize>,
     status: String,
@@ -213,11 +261,12 @@ impl Shell {
                     key @ ("up" | "down") if s.search_visible => {
                         s.search.update(cx, |search, cx| {
                             search.trace.key();
-                            if key == "up" {
-                                search.selected = search.selected.saturating_sub(1);
-                            } else {
-                                search.selected = (search.selected + 1)
-                                    .min(search.rows.hits.len().saturating_sub(1));
+                            let target = search.presented.borrow_mut().step(key == "down");
+                            if let Some((index, _)) = target
+                                .as_ref()
+                                .and_then(|t| current_hit(&search.rows.hits, t))
+                            {
+                                search.selected = index;
                             }
                             search.scroll.scroll_to_item(search.selected);
                             cx.notify();
@@ -298,8 +347,16 @@ impl LibrarySearch {
                 s.page = Some(0);
                 s.query(false, cx);
             }
-            InputEvent::PressEnter { shift: true, .. } => s.play(s.selected, cx),
-            InputEvent::PressEnter { .. } => s.open(s.selected, w, cx),
+            InputEvent::PressEnter { shift, .. } => {
+                let target = s.presented.borrow().selection();
+                if let Some(target) = target {
+                    if *shift {
+                        s.play(&target, cx);
+                    } else {
+                        s.open(&target, w, cx);
+                    }
+                }
+            }
             _ => {}
         })
         .detach();
@@ -333,6 +390,7 @@ impl LibrarySearch {
             complete: false,
             returning: None,
             rows: Matches::default(),
+            presented: Default::default(),
             selected: 0,
             page: None,
             status: String::new(),
@@ -354,6 +412,7 @@ impl LibrarySearch {
         }
         self.complete = false;
         if self.displayed != text || !preserve {
+            *self.presented.borrow_mut() = PresentedResults::default();
             self.rows = Matches::default();
             self.selected = 0;
             self.scroll.set_offset(point(px(0.), px(0.)));
@@ -445,11 +504,14 @@ impl LibrarySearch {
         })
         .detach();
     }
-    fn play(&self, index: usize, cx: &mut Context<Self>) {
-        if let Some(Hit {
-            target: Target::Track(id),
-            ..
-        }) = self.rows.hits.get(index)
+    fn play(&self, target: &Target, cx: &mut Context<Self>) {
+        if let Some((
+            _,
+            Hit {
+                target: Target::Track(id),
+                ..
+            },
+        )) = current_hit(&self.rows.hits, target)
         {
             crate::browse::table::play_library(
                 &self.catalog,
@@ -471,10 +533,11 @@ impl LibrarySearch {
             ws.finish_search(self.restore.clone(), w, cx);
         });
     }
-    fn open(&mut self, index: usize, w: &mut Window, cx: &mut Context<Self>) {
-        let Some(Hit { target, title, .. }) = self.rows.hits.get(index).cloned() else {
+    fn open(&mut self, target: &Target, w: &mut Window, cx: &mut Context<Self>) {
+        let Some((_, hit)) = current_hit(&self.rows.hits, target) else {
             return;
         };
+        let (target, title) = (target.clone(), hit.title.clone());
         let Some(workspace) = self.workspace.upgrade() else {
             return;
         };
@@ -575,7 +638,9 @@ impl LibrarySearch {
                     .overflow_hidden()
                     .child(img(image).size_full().object_fit(ObjectFit::Cover))
             });
+        let target = hit.target.clone();
         v_flex()
+            .id(result_element(&target))
             .flex_shrink_0()
             .child(
                 h_flex()
@@ -584,7 +649,7 @@ impl LibrarySearch {
                     .when(self.selected == index, |d| d.bg(m.selected))
                     .child(
                         h_flex()
-                            .id(("search-hit", index))
+                            .id("search-hit")
                             .role(Role::ListBoxOption)
                             .aria_label(hit.title.clone())
                             .aria_description(hit.detail.clone())
@@ -596,7 +661,7 @@ impl LibrarySearch {
                             .gap(px(8.))
                             .cursor_pointer()
                             .hover(|d| d.bg(m.hover))
-                            .on_click(cx.listener(move |s, _, w, cx| s.open(index, w, cx)))
+                            .on_click(cx.listener(move |s, _, w, cx| s.open(&target, w, cx)))
                             .items_center()
                             .child(leading)
                             .child(
@@ -633,15 +698,17 @@ impl LibrarySearch {
                             Target::Track(id) => Some(id),
                             _ => None,
                         },
-                        |d, _| {
+                        |d, id| {
                             d.child(
-                                Button::new(("play-search-hit", index))
+                                Button::new("play-search-hit")
                                     .ghost()
                                     .xsmall()
                                     .icon(IconName::Play)
                                     .accessibility_label(format!("Play {}", hit.title))
                                     .tooltip("Play Track (Shift+Enter)")
-                                    .on_click(cx.listener(move |s, _, _, cx| s.play(index, cx))),
+                                    .on_click(cx.listener(move |s, _, _, cx| {
+                                        s.play(&Target::Track(id), cx)
+                                    })),
                             )
                         },
                     ),
@@ -657,10 +724,13 @@ impl Render for LibrarySearch {
         let full = self.full_results();
 
         let bounds = self.bounds.clone();
+        let presented = self.presented.clone();
+        let frame = PresentedResults::new(rows, self.selected);
         let (trace, has_rows, complete) = (self.trace.clone(), !rows.is_empty(), self.complete);
         v_flex()
             .id("library-results")
             .on_prepaint(move |b, _, _| {
+                *presented.borrow_mut() = frame;
                 bounds.set(Some(b));
                 trace.painted(has_rows, complete);
             })
@@ -799,5 +869,45 @@ impl Render for LibrarySearch {
                         )
                     }),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Hit, PresentedResults, Target, current_hit, result_element};
+    use library_core::store::{ArtistId, TrackId};
+
+    fn hit(target: Target) -> Hit {
+        Hit {
+            target,
+            title: "Same title".into(),
+            detail: String::new(),
+            context: Vec::new(),
+            artwork: None,
+        }
+    }
+
+    #[test]
+    fn search_actions_follow_the_presented_entity_through_reranking() {
+        let a = Target::Track(TrackId::from_key(41));
+        let b = Target::Track(TrackId::from_key(42));
+        let artist = Target::Artist(ArtistId(41));
+        let first = vec![hit(a.clone()), hit(b.clone()), hit(artist.clone())];
+        let mut frame = PresentedResults::new(&first, 0);
+        let pressed = first[0].target.clone();
+        let refined = vec![hit(artist.clone()), hit(b.clone()), hit(a.clone())];
+        assert_eq!(current_hit(&refined, &pressed).unwrap().0, 2);
+        assert_eq!(frame.selection(), Some(pressed.clone()));
+        assert_eq!(frame.step(true), Some(b));
+        assert!(current_hit(&refined[..2], &pressed).is_none());
+        assert_ne!(result_element(&pressed), result_element(&artist));
+        assert_ne!(
+            result_element(&Target::Disc(1, 41)),
+            result_element(&Target::Release(1, 41))
+        );
+        assert_ne!(
+            result_element(&Target::Disc(1, 41)),
+            result_element(&Target::Disc(2, 41))
+        );
     }
 }
