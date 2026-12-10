@@ -54,6 +54,33 @@ fn side_range(width: f32, scale: f32) -> (f32, f32) {
     )
 }
 
+/// Where the identity column beside the tracks is scrolled, owned by the
+/// browser rather than by the column's element. A disc of the release opens
+/// with the column where it was, although the page has no discs to show for
+/// the frames before the disc's tracks arrive. Another release, or leaving
+/// the release page, starts the column at the top.
+#[derive(Default)]
+pub(crate) struct IdentityScroll {
+    release: Option<DiscRef>,
+    handle: ScrollHandle,
+}
+
+impl IdentityScroll {
+    /// The column's handle for the page of `release`, at the top for a
+    /// release other than the last one shown.
+    fn for_release(&mut self, release: DiscRef) -> ScrollHandle {
+        if self.release.as_ref() != Some(&release) {
+            self.handle.set_offset(point(px(0.), px(0.)));
+            self.release = Some(release);
+        }
+        self.handle.clone()
+    }
+    /// The browser shows something other than a release page.
+    pub(crate) fn leave(&mut self) {
+        self.release = None;
+    }
+}
+
 /// A press on the identity's edge, from the button going down until it
 /// ends: where it began, the width shown there, and the widths the page it
 /// was pressed on allows.
@@ -305,11 +332,26 @@ pub(crate) fn surface(cx: &Context<Browser>) -> AnyElement {
 }
 
 fn surface_at(
-    browser: &Browser,
+    browser: &mut Browser,
     page: Size<Pixels>,
     window: &mut Window,
     cx: &mut Context<Browser>,
 ) -> AnyElement {
+    // The release the page shows, named by its first disc; a disc outside a
+    // release names itself. A page waiting for its discs names none and
+    // keeps the column's position.
+    let release = {
+        let d = browser.table.read(cx).delegate();
+        d.page_discs.first().map(|first| {
+            first
+                .release
+                .as_ref()
+                .or(browser.membership.as_ref())
+                .map_or_else(|| first.id.clone(), |m| m.key.clone())
+        })
+    };
+    let identity_scroll = release.map(|release| browser.identity_scroll.for_release(release));
+    let browser: &Browser = browser;
     let scale = crate::ui::theme::size::type_scale();
     let font = window.text_style().font();
     let density = crate::ui::theme::density();
@@ -540,24 +582,30 @@ fn surface_at(
         f32::from(page.height),
         f32::from(side_rest),
     );
-    let identity = browser
-        .release_identity(side, Some(art), true, window, cx)
-        .unwrap_or_else(|| div().into_any_element());
+    // Without discs the column has nothing to scroll, and a scroll container
+    // laid out empty would clamp the browser's position to the top.
+    let column = match (
+        browser.release_identity(side, Some(art), true, window, cx),
+        identity_scroll,
+    ) {
+        (Some(identity), Some(scroll)) => div()
+            .id("release-identity")
+            .w(side)
+            .h_full()
+            .flex_shrink_0()
+            .overflow_y_scroll()
+            .track_scroll(&scroll)
+            .child(identity)
+            .into_any_element(),
+        _ => div().w(side).h_full().flex_shrink_0().into_any_element(),
+    };
     // The edge is painted after the tracks, so no row, heading or hover
     // ever interrupts its line.
     gpui_kit::component::h_flex()
         .size_full()
         .relative()
         .items_start()
-        .child(
-            div()
-                .id("release-identity")
-                .w(side)
-                .h_full()
-                .flex_shrink_0()
-                .overflow_y_scroll()
-                .child(identity),
-        )
+        .child(column)
         .child(recordings)
         .child(identity_edge(page.width, side, scale, cx))
         .child(listener)
@@ -814,8 +862,28 @@ fn release_row(
 
 #[cfg(test)]
 mod tests {
-    use super::{EdgePress, Preference, side_width};
-    use gpui_kit::px;
+    use super::{EdgePress, IdentityScroll, Preference, side_width};
+    use gpui_kit::{point, px};
+    use library_core::library::DiscRef;
+    use std::path::PathBuf;
+
+    #[test]
+    fn the_identity_column_keeps_its_place_within_a_release() {
+        let release = || DiscRef::Cue(PathBuf::from("Live Set (CD1).cue"));
+        let mut scroll = IdentityScroll::default();
+        scroll
+            .for_release(release())
+            .set_offset(point(px(0.), px(-94.)));
+        // Disc 2 of the same release, after frames without discs.
+        assert_eq!(scroll.for_release(release()).offset().y, px(-94.));
+        let other = DiscRef::Cue(PathBuf::from("Long Form.cue"));
+        assert_eq!(scroll.for_release(other).offset().y, px(0.));
+        scroll
+            .for_release(release())
+            .set_offset(point(px(0.), px(-94.)));
+        scroll.leave();
+        assert_eq!(scroll.for_release(release()).offset().y, px(0.));
+    }
 
     fn press(start: f32, scale: f32) -> EdgePress {
         EdgePress {

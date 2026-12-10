@@ -1854,6 +1854,7 @@ impl Render for Browser {
         if self.table.read(cx).delegate().is_listing() {
             return view.child(crate::browse::table::release_list::surface(cx));
         }
+        self.identity_scroll.leave();
         let header_height = if let Location::Playlist(id) = self.location {
             view = view.children(self.playlist_header(id, window, cx));
             Some(playlist_header_height(self.compact_playlist_header))

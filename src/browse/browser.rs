@@ -151,6 +151,8 @@ pub struct Browser {
     pub(crate) presented: bool,
     /// The release identity's edge while the pointer moves it.
     pub(crate) identity_edge: Option<crate::browse::table::release_list::EdgePress>,
+    /// Where the release identity column is scrolled.
+    pub(crate) identity_scroll: crate::browse::table::release_list::IdentityScroll,
 }
 
 /// A release page's artwork reader, and the image to show once the page's
@@ -527,6 +529,7 @@ impl Browser {
             reader: Default::default(),
             presented: false,
             identity_edge: None,
+            identity_scroll: Default::default(),
         }
     }
     pub(crate) fn navigation_ticket(&self) -> Ticket {
