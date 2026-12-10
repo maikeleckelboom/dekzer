@@ -53,7 +53,7 @@ mod worker;
 #[cfg(test)]
 mod workloads;
 
-pub use artist_credits::{ArtistCreditId, ArtistCreditRow};
+pub use artist_credits::{ArtistId, ArtistRow};
 pub use artwork::ReleaseCoverCandidate;
 pub use folder_matches::{FolderMatchReader, FolderMatches};
 pub use identity::NativeFile;
@@ -227,7 +227,7 @@ pub struct Row {
     /// The track id, or the playlist entry id in a playlist.
     pub key: i64,
     pub id: TrackId,
-    pub performer_credit: Option<ArtistCreditId>,
+    pub performer_artist: Option<ArtistId>,
     pub track: Arc<Track>,
     pub disc: Option<DiscId>,
     /// False when the last scan could not find the track or its source.
@@ -437,7 +437,7 @@ impl Store {
     /// Open only after the main writer has initialized the file. A reader
     /// lives for one request, so its page cache only serves that request:
     /// 16 MiB holds an artist shelf's revisits at 100,000 Tracks, and more
-    /// did not help (docs/engineering/database-review.md). SQLite fills the
+    /// did not help (docs/engineering/catalog.md). SQLite fills the
     /// cache on demand and frees it when the reader closes.
     pub fn reader(&self, ticket: Ticket, generation: u64) -> Result<Self> {
         let path = self
@@ -686,7 +686,7 @@ fn read_mark(r: &rusqlite::Row<'_>) -> rusqlite::Result<TrackMark> {
 }
 
 /// Connection settings measured by the workloads in `store::workloads`
-/// (docs/engineering/database-review.md). Without planner statistics,
+/// (docs/engineering/catalog.md). Without planner statistics,
 /// SQLite picks sort indexes over selective joins: artist summaries take
 /// minutes at 100,000 tracks. The page cache holds the Track rows that
 /// history and playlist projections visit out of order.

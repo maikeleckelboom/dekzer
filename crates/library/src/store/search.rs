@@ -1,6 +1,6 @@
 //! Ranked library lookup. FTS rowids are the catalog's durable ids. Resolve
 //! display metadata in the same read transaction as the match.
-use super::{ArtistCreditId, DiscId, PlaylistId, RootId, Scope, Store, TrackId};
+use super::{ArtistId, DiscId, PlaylistId, RootId, Scope, Store, TrackId};
 use anyhow::Result;
 use rusqlite::params;
 use std::collections::HashSet;
@@ -8,7 +8,7 @@ use std::collections::HashSet;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
     Track(TrackId),
-    ArtistCredit(ArtistCreditId),
+    Artist(ArtistId),
     Disc(RootId, DiscId),
     Release(RootId, DiscId),
     Playlist(PlaylistId),
@@ -18,7 +18,7 @@ impl Target {
     pub fn group(&self) -> &'static str {
         match self {
             Self::Track(_) => "Tracks",
-            Self::ArtistCredit(_) => "Artists",
+            Self::Artist(_) => "Artists",
             Self::Disc(..) | Self::Release(..) => "Releases",
             Self::Playlist(_) => "Playlists",
             Self::Collection(_) => "Collections",
@@ -112,16 +112,14 @@ impl Store {
             });
         }
         let artist_sql = format!(
-            "SELECT p.id, p.name FROM artist_credits_fts(?1) f JOIN artist_credits p ON p.id = f.rowid
-             WHERE {} ORDER BY rank, p.key LIMIT ?2 OFFSET ?3",
+            "SELECT p.id, p.name FROM artist_names_fts(?1) f JOIN artist_aliases n ON n.id=f.rowid JOIN artists p ON p.id=n.artist
+             WHERE {} GROUP BY p.id ORDER BY min(f.rank), p.name, p.id LIMIT ?2 OFFSET ?3",
             super::artist_credits::active()
         );
         let artist_credits = self
             .db
             .prepare_cached(&artist_sql)?
-            .query_map(args, |r| {
-                Ok((ArtistCreditId(r.get(0)?), r.get::<_, String>(1)?))
-            })?
+            .query_map(args, |r| Ok((ArtistId(r.get(0)?), r.get::<_, String>(1)?)))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         result.more |= artist_credits.len() > limit;
         result.hits.extend(
@@ -129,7 +127,7 @@ impl Store {
                 .into_iter()
                 .take(limit)
                 .map(|(id, name)| Hit {
-                    target: Target::ArtistCredit(id),
+                    target: Target::Artist(id),
                     title: name,
                     detail: String::new(),
                     context: Default::default(),

@@ -59,7 +59,7 @@ const SECTIONS: &[(&str, &str)] = &[
          FROM tracks t JOIN files a ON a.id = t.anchor JOIN files s ON s.id = t.source
          WHERE t.id IN (SELECT track_id FROM likes UNION SELECT track_id FROM ratings
              UNION SELECT track_id FROM playlist_entries UNION SELECT track_id FROM listening_occurrences
-             UNION SELECT track_id FROM musical_markers UNION SELECT track FROM catalog_owner_witnesses)
+             UNION SELECT track_id FROM musical_markers UNION SELECT track FROM catalog_owner_witnesses UNION SELECT track FROM track_artist_edits)
          ORDER BY t.id",
     ),
     (
@@ -89,6 +89,22 @@ const SECTIONS: &[(&str, &str)] = &[
         "authored identities",
         "SELECT i.kind, i.subject, i.identity, i.image, m.digest, m.reclaimed FROM identities i
          LEFT JOIN images m ON m.file = i.image ORDER BY i.kind, i.subject",
+    ),
+    (
+        "confirmed artists",
+        "SELECT id,name FROM artists WHERE provisional_key IS NULL ORDER BY id",
+    ),
+    (
+        "artist aliases",
+        "SELECT n.artist,n.name,n.key FROM artist_aliases n JOIN artists a ON a.id=n.artist
+         WHERE a.provisional_key IS NULL ORDER BY n.artist,n.name",
+    ),
+    (
+        "authored credits",
+        "SELECT t.id,t.anchor,t.part,t.source,t.start_tick,t.end_tick,o.name,o.tag_values,
+                m.position,m.artist,m.credited_name,m.join_phrase
+         FROM track_artist_edits e JOIN tracks t ON t.id=e.track JOIN artist_credits o ON o.id=e.observed
+         JOIN artist_credit_members m ON m.credit=e.credit ORDER BY t.id,o.name,o.tag_values,m.position",
     ),
 ];
 

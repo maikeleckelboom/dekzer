@@ -110,7 +110,7 @@ pub enum Shelf {
     Link(ShelfLink, String),
     /// An artist credit in the artist credits list.
     #[serde(rename = "Artist")]
-    ArtistCredit(Arc<library_core::store::ArtistCreditRow>),
+    Artist(Arc<library_core::store::ArtistRow>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]

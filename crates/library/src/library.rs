@@ -43,6 +43,11 @@ pub struct Track {
     pub artist: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub album_artist: Option<String>,
+    /// Original fields when the container supplies more than one ordered value.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub artist_values: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub album_artist_values: Vec<String>,
     #[serde(default)]
     pub album: String,
     #[serde(default)]
@@ -164,6 +169,8 @@ impl Track {
             detected_format: None,
             artist: String::new(),
             album_artist: None,
+            artist_values: Vec::new(),
+            album_artist_values: Vec::new(),
             album: String::new(),
             duration: None,
             number: None,
@@ -259,6 +266,8 @@ impl Track {
         }
         self.artist = tags.artist.unwrap_or_default();
         self.album_artist = tags.album_artist;
+        self.artist_values = tags.artist_values;
+        self.album_artist_values = tags.album_artist_values;
         self.album = tags.album.unwrap_or_default();
         self.number = tags.number;
         self.disc_number = tags.disc;

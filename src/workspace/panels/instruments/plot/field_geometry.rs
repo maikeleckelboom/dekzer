@@ -26,7 +26,7 @@ pub(super) struct Guide {
     axes: field::Axes,
     scale: f32,
     lines: Vec<Bounds<Pixels>>,
-    outline: Path<Pixels>,
+    outline: Path,
 }
 impl Guide {
     pub(super) fn matches(&self, area: Bounds<Pixels>, axes: field::Axes, scale: f32) -> bool {

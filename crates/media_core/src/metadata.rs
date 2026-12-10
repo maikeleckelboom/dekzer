@@ -12,6 +12,8 @@ pub struct MediaTags {
     pub title: Option<String>,
     pub artist: Option<String>,
     pub album_artist: Option<String>,
+    pub artist_values: Vec<String>,
+    pub album_artist_values: Vec<String>,
     pub album: Option<String>,
     pub number: Option<u32>,
     pub disc: Option<u32>,
@@ -84,12 +86,15 @@ fn read(file: File, pictures: bool) -> io::Result<MediaTags> {
     if let Some(tag) = file.primary_tag().or_else(|| file.first_tag()) {
         tags.title = tag.title().map(|v| v.into_owned());
         tags.album = tag.album().map(|v| v.into_owned());
-        tags.artist = tag.artist().map(|v| v.trim().to_owned());
-        tags.album_artist = tag
-            .get_string(lofty::tag::ItemKey::AlbumArtist)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned);
+        tags.artist_values = tag
+            .get_strings(ItemKey::TrackArtist)
+            .map(str::to_owned)
+            .collect();
+        tags.album_artist_values = tag
+            .get_strings(ItemKey::AlbumArtist)
+            .map(str::to_owned)
+            .collect();
+        tags.finish_credits();
         tags.year = tag.date().map(|d| u32::from(d.year));
         tags.number = tag.track();
         tags.disc = tag.disk();
@@ -104,6 +109,21 @@ fn read(file: File, pictures: bool) -> io::Result<MediaTags> {
             .map(|p| p.data().to_vec());
     }
     Ok(tags)
+}
+
+impl MediaTags {
+    // Repeated tags supply order but no printed joining phrase.
+    fn finish_credits(&mut self) {
+        fn finish(values: &mut Vec<String>) -> Option<String> {
+            match values.len() {
+                0 => None,
+                1 => values.pop(),
+                _ => Some(values.join("; ")),
+            }
+        }
+        self.artist = finish(&mut self.artist_values);
+        self.album_artist = finish(&mut self.album_artist_values);
+    }
 }
 
 impl crate::MediaSource {
@@ -137,12 +157,10 @@ impl crate::MediaSource {
                     result.album.get_or_insert_with(|| v.to_string());
                 }
                 Artist(v) => {
-                    result.artist.get_or_insert_with(|| v.trim().to_owned());
+                    result.artist_values.push(v.to_string());
                 }
-                AlbumArtist(v) if !v.trim().is_empty() => {
-                    result
-                        .album_artist
-                        .get_or_insert_with(|| v.trim().to_owned());
+                AlbumArtist(v) => {
+                    result.album_artist_values.push(v.to_string());
                 }
                 TrackNumber(n) => {
                     result.number = result.number.or((*n).try_into().ok());
@@ -156,6 +174,7 @@ impl crate::MediaSource {
                 _ => {}
             }
         }
+        result.finish_credits();
         Some(result)
     }
 }

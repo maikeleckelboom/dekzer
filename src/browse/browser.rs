@@ -56,7 +56,7 @@ pub fn presentations(location: &Location) -> &'static [ViewMode] {
         Location::Folder(_) | Location::Library(_) => {
             &[ViewMode::Tracks, ViewMode::Releases, ViewMode::Tree]
         }
-        Location::ArtistCredit { .. } => &[ViewMode::Tracks, ViewMode::Releases],
+        Location::Artist { .. } => &[ViewMode::Tracks, ViewMode::Releases],
         Location::Releases => &[ViewMode::Releases],
         _ => &[],
     }
@@ -391,8 +391,8 @@ impl Browser {
                             Location::Library(None)
                                 | Location::Releases
                                 | Location::Collections
-                                | Location::ArtistCredits
-                                | Location::ArtistCredit { .. }
+                                | Location::Artists
+                                | Location::Artist { .. }
                         ) =>
                 {
                     if b.scope().is_some() && !b.listing_discs() && !b.listing_tree() {
@@ -638,7 +638,7 @@ impl Browser {
             // A folder without subfolders is one album or a loose set even
             // inside a collection: its tracks are what it has to show.
             Location::Folder(_) => self.subfolders && self.folder_count > 0,
-            Location::Library(_) | Location::ArtistCredit { .. } | Location::Releases => true,
+            Location::Library(_) | Location::Artist { .. } | Location::Releases => true,
             _ => false,
         }
     }
@@ -679,13 +679,11 @@ impl Browser {
             Location::Folder(_)
             | Location::Collections
             | Location::Playlists
-            | Location::ArtistCredits
+            | Location::Artists
             | Location::Artwork { .. } => return None,
             Location::Releases => Scope::Releases,
-            Location::ArtistCredit { id, .. } if self.listing_discs() => {
-                Scope::ArtistCreditReleases(*id)
-            }
-            Location::ArtistCredit { id, .. } => Scope::ArtistCredit(*id),
+            Location::Artist { id, .. } if self.listing_discs() => Scope::ArtistReleases(*id),
+            Location::Artist { id, .. } => Scope::Artist(*id),
             Location::Library(root) => Scope::Library(*root),
             Location::Disc { id, .. } => Scope::Disc(*id),
             Location::Release { id, .. } => Scope::Release(*id),
@@ -856,7 +854,7 @@ impl Browser {
                 window,
                 cx,
             ),
-            Some(row @ (Shelf::Link(..) | Shelf::ArtistCredit(_))) => {
+            Some(row @ (Shelf::Link(..) | Shelf::Artist(_))) => {
                 if let Some(location) = row.destination() {
                     self.show(location, window, cx)
                 }
@@ -1265,7 +1263,7 @@ impl Browser {
         });
     }
     pub(crate) fn refresh_paged_shelf(&mut self, cx: &mut Context<Self>) {
-        let artist_credits = self.location == Location::ArtistCredits;
+        let artist_credits = self.location == Location::Artists;
         if !artist_credits && self.location != Location::Releases {
             return;
         }
@@ -1375,7 +1373,7 @@ impl Browser {
         .detach();
     }
     fn filter_directory(&mut self, cx: &mut Context<Self>) {
-        if self.location == Location::ArtistCredits {
+        if self.location == Location::Artists {
             self.refresh_paged_shelf(cx);
             return;
         }
@@ -1482,10 +1480,8 @@ impl Browser {
             return;
         }
         let location = self.location.clone();
-        let (
-            Location::Library(_) | Location::Releases | Location::ArtistCredit { .. },
-            Some(store),
-        ) = (&location, self.catalog.read(cx).handle())
+        let (Location::Library(_) | Location::Releases | Location::Artist { .. }, Some(store)) =
+            (&location, self.catalog.read(cx).handle())
         else {
             return;
         };
@@ -1980,8 +1976,8 @@ impl Browser {
             Location::Playlist(p) => catalog
                 .playlist(*p)
                 .map_or_else(|| "Playlist".into(), |p| p.name.clone()),
-            Location::ArtistCredits => "Artists".into(),
-            Location::ArtistCredit { name, .. } => name.clone(),
+            Location::Artists => "Artists".into(),
+            Location::Artist { name, .. } => name.clone(),
             Location::Artwork {
                 release: Some((_, name)),
                 ..

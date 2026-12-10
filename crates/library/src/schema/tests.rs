@@ -2,31 +2,17 @@ use super::{verify::verify_personal, *};
 use crate::store::Store;
 
 #[test]
-fn retained_migrations_keep_their_recorded_digests() {
-    let retained = [
-        (
-            &SCHEMA,
-            1_u32,
-            "initial",
-            "74c186fd38449fa959f1ffb979c9c5e627459e5232e986eddd94f2fe55453c84",
-        ),
-        (
-            &analysis_core::schema::SCHEMA,
-            1,
-            "initial",
-            "228802098052b68fc48fd9723db2ad8060a40d05e7b1ac7190b63d9dab5612b7",
-        ),
-    ];
-    for (schema, version, name, digest) in retained {
-        let migration = &schema.migrations[version as usize - 1];
-        assert_eq!((migration.version, migration.name), (version, name));
-        assert_eq!(
-            migration.digest(),
-            digest,
-            "{} migration {version:04}",
-            schema.store
-        );
-    }
+fn the_current_baselines_are_independent() {
+    assert_eq!((SCHEMA.version(), SCHEMA.application_id), (1, 0x445A_4C32));
+    let analysis = &analysis_core::schema::SCHEMA;
+    assert_eq!(
+        (analysis.version(), analysis.application_id),
+        (1, 0x445A_414E)
+    );
+    assert_ne!(
+        SCHEMA.migrations[0].digest(),
+        analysis.migrations[0].digest()
+    );
 }
 
 fn objects(db: &Connection) -> Vec<(String, String, Option<String>)> {
@@ -46,7 +32,9 @@ fn a_fresh_store_equals_the_declared_schema() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(&database(dir.path())).unwrap();
     let declared = Connection::open_in_memory().unwrap();
-    declared.execute_batch(SCHEMA.migrations[0].sql).unwrap();
+    for migration in SCHEMA.migrations {
+        declared.execute_batch(migration.sql).unwrap();
+    }
     let mut created = objects(&store.db);
     created.retain(|(_, name, _)| name != "schema_history");
     assert_eq!(created, objects(&declared));
@@ -65,7 +53,12 @@ fn other_stores_are_refused_without_changing_them() {
         db.execute_batch("CREATE TABLE jobs(id INTEGER PRIMARY KEY); PRAGMA application_id=1146831182; PRAGMA user_version=4;")
     };
     type Make = dyn Fn(&Connection) -> rusqlite::Result<()>;
-    let cases: [(&str, &Make); 5] = [
+    let cases: [(&str, &Make); 6] = [
+        ("previous development generation", &|db| {
+            db.execute_batch(
+            "CREATE TABLE playlists(id INTEGER PRIMARY KEY,name TEXT); INSERT INTO playlists VALUES(1,'Kept');
+             PRAGMA application_id=0x445A4C42; PRAGMA user_version=1;")
+        }),
         // The historical library: schema 9 without an application ID.
         ("historical library", &|db| {
             db.execute_batch("CREATE TABLE playlists(id INTEGER PRIMARY KEY, name TEXT); INSERT INTO playlists VALUES(1, 'Kept'); PRAGMA user_version=9;")
@@ -124,6 +117,11 @@ pub(crate) fn personal_fixture(db: &Connection) {
          INSERT INTO tracks(id, anchor, part, source, root_id, disc_id, title, artist, album, format, title_key, artist_key, album_key, search, added_at)
              VALUES(1, 1, 0, 1, 1, 1, 'One', 'Artist', 'Album', 'FLAC', 'one', 'artist', 'album', 'one', 0),
                    (2, 2, 0, 2, 1, 1, 'Two', 'Artist', 'Album', 'FLAC', 'two', 'artist', 'album', 'two', 0);
+         INSERT INTO artists(id,name) VALUES(5,'Canonical');
+         INSERT INTO artist_credits(id,name,name_key,origin) VALUES(4,'Artist','artist','literal'),(5,'Artist','artist','authored');
+         INSERT INTO artist_credit_members VALUES(5,0,5,'Artist','');
+         INSERT INTO track_artist_edits VALUES(1,4,5);
+         UPDATE tracks SET performer_credit_id=5 WHERE id=1;
          INSERT INTO likes VALUES(1, 100);
          INSERT INTO ratings VALUES(2, 4, 101);
          INSERT INTO playlists VALUES(1, 'Mix', 1, 2);
@@ -204,6 +202,18 @@ fn verification_detects_every_lost_or_changed_datum() {
             "UPDATE artwork_booklet_order SET position = 7",
         ),
         ("authored identities", "UPDATE images SET digest = 'abe'"),
+        (
+            "confirmed artists",
+            "UPDATE artists SET name='Corrected' WHERE id=5",
+        ),
+        (
+            "artist aliases",
+            "UPDATE artist_aliases SET key='changed' WHERE artist=5",
+        ),
+        (
+            "authored credits",
+            "UPDATE artist_credit_members SET join_phrase='!' WHERE credit=5",
+        ),
         // Damage the schema's own rules refuse, made by another writer.
         (
             "authored identities",

@@ -52,7 +52,13 @@ jobs:
         with:
           persist-credentials: false
       - name: Install pinned Rust formatter
-        run: rustup component add rustfmt
+        shell: pwsh
+        run: |
+          $channel = python -c "import tomllib; print(tomllib.load(open('rust-toolchain.toml', 'rb'))['toolchain']['channel'])"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustup toolchain install $channel --profile minimal --component rustfmt --no-self-update
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustc --version
       - name: Formatting
         run: cargo fmt --all -- --check
       - name: Source naming
@@ -88,7 +94,13 @@ jobs:
         with:
           persist-credentials: false
       - name: Install pinned Rust tools
-        run: rustup component add clippy
+        shell: pwsh
+        run: |
+          $channel = python -c "import tomllib; print(tomllib.load(open('rust-toolchain.toml', 'rb'))['toolchain']['channel'])"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustup toolchain install $channel --profile minimal --component clippy --no-self-update
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustc --version
       - name: Isolate Cargo downloads
         run: |
           $cargoHome = Join-Path $env:RUNNER_TEMP 'dekzer-cargo'

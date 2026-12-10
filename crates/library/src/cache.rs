@@ -142,8 +142,12 @@ impl Cache {
                 |r| r.get(0),
             )
             .ok()?;
-        let (object, track): (crate::store::NativeFile, Track) =
-            serde_json::from_slice(&bytes).ok()?;
+        // Older tag payloads kept only the first artist field.
+        let (2, object, track): (u8, crate::store::NativeFile, Track) =
+            serde_json::from_slice(&bytes).ok()?
+        else {
+            return None;
+        };
         let revision = Revision::read(path)?;
         (revision.stamp == *stamp && revision.object == Some(object)).then_some(track)
     }
@@ -161,7 +165,7 @@ impl Cache {
                 track.source.as_os_str().as_encoded_bytes(),
                 stamp.bytes,
                 stamp.modified,
-                serde_json::to_vec(&(object, track))?
+                serde_json::to_vec(&(2u8, object, track))?
             ])?;
         Ok(())
     }

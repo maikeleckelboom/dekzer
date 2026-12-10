@@ -199,10 +199,9 @@ impl ListeningList {
                 .find(|c| c.root.id == id)
                 .map(|c| c.root.name.clone()),
             Scope::Releases => Some("Releases".into()),
-            Scope::Disc(_)
-            | Scope::Release(_)
-            | Scope::ArtistCredit(_)
-            | Scope::ArtistCreditReleases(_) => None,
+            Scope::Disc(_) | Scope::Release(_) | Scope::Artist(_) | Scope::ArtistReleases(_) => {
+                None
+            }
         }
     }
 

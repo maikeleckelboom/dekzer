@@ -239,9 +239,14 @@ def render(graph: dict[str, set[str]]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def declared_features() -> dict[str, set[str]]:
+    features = tomllib.loads(DECLARATION.read_text(encoding="utf-8"))["features"]
+    return {name: set(targets) for name, targets in features.items()}
+
+
 def check_graph() -> list[str]:
     graph = scan()
-    declared = {name: set(targets) for name, targets in tomllib.loads(DECLARATION.read_text(encoding="utf-8"))["features"].items()}
+    declared = declared_features()
     problems = []
     for feature in sorted(set(graph) | set(declared)):
         actual, allowed = graph.get(feature, set()), declared.get(feature, set())
@@ -268,7 +273,14 @@ def check_storage() -> list[str]:
 def check_pins() -> list[str]:
     problems = []
     lock = (ROOT / "Cargo.lock").read_text(encoding="utf-8")
-    revisions = set(re.findall(r'source = "git\+https://github\.com/maikeleckelboom/waveform-native\?[^#"]*#([0-9a-f]{40})"', lock))
+    engine_url = "git+https://github.com/maikeleckelboom/waveform-native?"
+    packages = tomllib.loads(lock)["package"]
+    revisions = {pkg["source"].rsplit("#", 1)[-1] for pkg in packages
+                 if pkg.get("source", "").startswith(engine_url)}
+    for crate in ("gpui-fast-windows", "gpui-fast-d3d11"):
+        sources = [pkg.get("source", "") for pkg in packages if pkg["name"] == crate]
+        if len(sources) != 1 or not sources[0].startswith(engine_url):
+            problems.append(f"{crate} must resolve once from the Waveform Native Git revision")
     if len(revisions) != 1:
         problems.append(f"Cargo.lock has {len(revisions)} Waveform Native revisions: {sorted(revisions)}")
     manifest = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))
@@ -294,10 +306,63 @@ def check_pins() -> list[str]:
     return problems
 
 
+def workspace_graph() -> dict[str, set[str]]:
+    """Normal dependencies between workspace packages, including platform targets."""
+    root = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))
+    manifests = [root] + [
+        tomllib.loads((ROOT / member / "Cargo.toml").read_text(encoding="utf-8"))
+        for member in root["workspace"]["members"]
+    ]
+    names = {package["package"]["name"] for package in manifests}
+    shared = root["workspace"]["dependencies"]
+    graph = {}
+    for package in manifests:
+        dependencies = set()
+        for table in [package, *package.get("target", {}).values()]:
+            for alias in table.get("dependencies", {}):
+                spec = shared[alias]
+                name = spec.get("package", alias) if isinstance(spec, dict) else alias
+                if name in names:
+                    dependencies.add(name)
+        graph[package["package"]["name"]] = dependencies
+    return graph
+
+
+def mermaid(graph: dict[str, set[str]]) -> str:
+    lines = ["```mermaid", "flowchart LR"]
+    for name in sorted(graph):
+        node = name.replace("-", "_")
+        lines.append(f'  {node}["{name}"]')
+    for name, targets in sorted(graph.items()):
+        if targets:
+            nodes = " & ".join(target.replace("-", "_") for target in sorted(targets))
+            lines.append(f'  {name.replace("-", "_")} --> {nodes}')
+    return "\n".join([*lines, "```"])
+
+
+def check_diagrams(write: bool) -> list[str]:
+    path = ROOT / "docs" / "engineering" / "architecture.md"
+    current = path.read_text(encoding="utf-8")
+    updated = current
+    for name, graph in (("crates", workspace_graph()), ("features", declared_features())):
+        start, end = f"<!-- {name} -->", f"<!-- /{name} -->"
+        if updated.count(start) != 1 or updated.count(end) != 1:
+            return [f"{path.name}: missing or duplicate {name} diagram markers"]
+        before, _, rest = updated.partition(start)
+        _, _, after = rest.partition(end)
+        updated = f"{before}{start}\n{mermaid(graph)}\n{end}{after}"
+    if write:
+        path.write_bytes(updated.encode("utf-8"))
+    elif current != updated:
+        return ["Refresh docs/engineering/architecture.md with --write-diagrams"]
+    return []
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--print", action="store_true", help="print the current feature graph")
     parser.add_argument("--cycles", action="store_true", help="print the current feature cycles")
+    parser.add_argument("--write-diagrams", action="store_true", help="refresh the Mermaid dependency graphs")
     args = parser.parse_args()
     if args.print:
         sys.stdout.write(render(scan()))
@@ -307,6 +372,8 @@ def main() -> None:
             print(" ".join(component))
         return
     problems = check_graph() + check_storage() + check_pins()
+    if not problems:
+        problems = check_diagrams(args.write_diagrams)
     if problems:
         raise SystemExit("Architecture check failed\n" + "\n".join(problems))
 

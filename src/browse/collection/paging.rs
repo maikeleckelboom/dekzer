@@ -33,9 +33,9 @@ impl ShelfIndex {
             writer.append(&row.key(), &row, order)
         };
         if artist_credits {
-            store.visit_artist_credits(filter, |credit| {
+            store.visit_artists(filter, |credit| {
                 count += 1;
-                append(Shelf::ArtistCredit(Arc::new(credit)))
+                append(Shelf::Artist(Arc::new(credit)))
             })?;
         } else {
             let mut discs = Vec::new();

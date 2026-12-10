@@ -37,15 +37,16 @@ fn focused_item_survives_insertion_reordering_and_removal_of_its_neighbors() {
         .run(move |cx| {
             gpui_kit::init(cx);
             let active = Rc::new(Cell::new(None));
-            let (window, rows) = gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
+            let row_active = active.clone();
+            let opening = gpui_kit::open_window(WindowOptions::default(), cx, move |_, cx| {
                 cx.new(|_| Rows {
                     labels: vec!["first", "selected", "last"],
                     focus: Default::default(),
-                    activated: active.clone(),
+                    activated: row_active,
                 })
-            })
-            .unwrap();
+            });
             cx.spawn(async move |cx| {
+                let (window, rows) = opening.await.unwrap();
                 window
                     .update(cx, |_, w, cx| {
                         w.draw(cx).clear(cx);

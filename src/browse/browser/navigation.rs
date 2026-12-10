@@ -34,13 +34,13 @@ pub(crate) struct Route {
 pub(crate) enum ShelfOrigin {
     Releases,
     #[serde(rename = "Artist")]
-    ArtistCredit(library_core::store::ArtistCreditId, String),
+    Artist(library_core::store::ArtistId, String),
 }
 
 impl ShelfOrigin {
     fn of(location: &Location) -> Option<Self> {
         match location {
-            Location::ArtistCredit { id, name } => Some(Self::ArtistCredit(*id, name.clone())),
+            Location::Artist { id, name } => Some(Self::Artist(*id, name.clone())),
             Location::Releases => Some(Self::Releases),
             _ => None,
         }
@@ -48,7 +48,7 @@ impl ShelfOrigin {
 
     pub(super) fn location(&self) -> Location {
         match self {
-            Self::ArtistCredit(id, name) => Location::ArtistCredit {
+            Self::Artist(id, name) => Location::Artist {
                 id: *id,
                 name: name.clone(),
             },
@@ -123,9 +123,7 @@ impl Route {
         };
         same_page
             && match (&self.shelf, &other.shelf) {
-                (Some(ShelfOrigin::ArtistCredit(a, _)), Some(ShelfOrigin::ArtistCredit(b, _))) => {
-                    a == b
-                }
+                (Some(ShelfOrigin::Artist(a, _)), Some(ShelfOrigin::Artist(b, _))) => a == b,
                 (None, None) | (Some(ShelfOrigin::Releases), Some(ShelfOrigin::Releases)) => true,
                 _ => false,
             }
@@ -157,9 +155,7 @@ impl Route {
                         release: b,
                     },
                 ) => ar == br && a.as_ref().map(|r| r.0) == b.as_ref().map(|r| r.0),
-                (Location::ArtistCredit { id: a, .. }, Location::ArtistCredit { id: b, .. }) => {
-                    a == b
-                }
+                (Location::Artist { id: a, .. }, Location::Artist { id: b, .. }) => a == b,
                 (a, b) => a == b,
             }
     }
@@ -175,7 +171,7 @@ impl Route {
                 root.hash(&mut hash);
                 release.as_ref().map(|r| r.0).hash(&mut hash);
             }
-            Location::ArtistCredit { id, .. } => id.hash(&mut hash),
+            Location::Artist { id, .. } => id.hash(&mut hash),
             Location::Playlist(id) | Location::Disc { id, .. } | Location::Release { id, .. } => {
                 id.hash(&mut hash);
             }
@@ -249,10 +245,9 @@ impl Route {
                 _,
             ) => true,
             (Location::Folder(_), Some(_))
-            | (
-                Location::Disc { .. } | Location::Release { .. } | Location::ArtistCredit { .. },
-                _,
-            ) => true,
+            | (Location::Disc { .. } | Location::Release { .. } | Location::Artist { .. }, _) => {
+                true
+            }
             _ => false,
         }
     }
@@ -334,11 +329,9 @@ impl Route {
             (Location::Liked | Location::RecentlyPlayed, _) => {
                 (Location::Library(None), None, None)
             }
-            (Location::ArtistCredit { id, .. }, _) => (
-                Location::ArtistCredits,
-                None,
-                Some(RowKey::ArtistCredit(*id)),
-            ),
+            (Location::Artist { id, .. }, _) => {
+                (Location::Artists, None, Some(RowKey::Artist(*id)))
+            }
             _ => return None,
         };
         let mut parent = Route::new(location, page);
@@ -1772,7 +1765,7 @@ impl Browser {
             Location::Library(_)
                 | Location::Disc { .. }
                 | Location::Release { .. }
-                | Location::ArtistCredit { .. }
+                | Location::Artist { .. }
                 | Location::Releases
         );
         let physical_key = || RowKey::Track(track.source.clone(), track.cue.clone());

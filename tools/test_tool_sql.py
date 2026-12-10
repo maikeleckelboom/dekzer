@@ -23,7 +23,8 @@ def schemas():
     databases = {}
     for name in ("library", "analysis"):
         db = sqlite3.connect(":memory:")
-        db.executescript((ROOT / f"crates/{name}/migrations/0001_initial.sql").read_text(encoding="utf-8"))
+        for step in sorted((ROOT / f"crates/{name}/migrations").glob("*.sql")):
+            db.executescript(step.read_text(encoding="utf-8"))
         databases[name] = db
     cache = sqlite3.connect(":memory:")
     source = (ROOT / "crates/library/src/cache.rs").read_text(encoding="utf-8")
@@ -72,11 +73,12 @@ class ToolSql(unittest.TestCase):
         with tempfile.TemporaryDirectory() as profile:
             profile = Path(profile)
             with closing(sqlite3.connect(profile / "dekzer-library.sqlite3")) as db:
-                db.executescript((ROOT / "crates/library/migrations/0001_initial.sql").read_text(encoding="utf-8"))
+                for step in sorted((ROOT / "crates/library/migrations").glob("*.sql")):
+                    db.executescript(step.read_text(encoding="utf-8"))
             detached_catalog(profile, cardinality=3)
             with closing(sqlite3.connect(profile / "dekzer-library.sqlite3")) as db:
-                credited = db.execute("""SELECT p.name, count(t.id) FROM artist_credits p
-                                         JOIN tracks t ON t.artist_key = p.key GROUP BY p.id ORDER BY p.key""").fetchall()
+                credited = db.execute("""SELECT p.name, count(t.id) FROM artists p JOIN artist_credit_members m ON m.artist=p.id
+                                         JOIN tracks t ON t.performer_credit_id=m.credit GROUP BY p.id ORDER BY p.provisional_key""").fetchall()
                 releases = db.execute("SELECT count(*) FROM discs WHERE is_release = 1").fetchone()[0]
         self.assertEqual(credited, [(f"AA Artist {i:06}", 1) for i in range(1, 4)])
         self.assertEqual(releases, 3)

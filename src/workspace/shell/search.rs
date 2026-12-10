@@ -366,7 +366,7 @@ impl LibrarySearch {
         });
         browser.update(cx, |b, cx| match target {
             Target::Track(id) => b.show_search_track(id, w, cx),
-            Target::ArtistCredit(id) => b.show(Location::ArtistCredit { id, name: title }, w, cx),
+            Target::Artist(id) => b.show(Location::Artist { id, name: title }, w, cx),
             Target::Disc(root, id) => b.show(
                 Location::Disc {
                     root: Some(root),
@@ -415,7 +415,7 @@ impl LibrarySearch {
         };
         let leading = match hit.target {
             Target::Track(_) => glyph(IconName::Music),
-            Target::ArtistCredit(_) => glyph(IconName::UserRound),
+            Target::Artist(_) => glyph(IconName::UserRound),
             Target::Disc(..) | Target::Release(..) => glyph(IconName::DiscAlbum),
             Target::Playlist(id) => identity::tile(Subject::Playlist(id), HIT_ART, window, cx),
             Target::Collection(id) => {

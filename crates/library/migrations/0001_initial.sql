@@ -45,16 +45,55 @@ CREATE INDEX files_missing ON files(kind, size) WHERE present = 0;
 CREATE INDEX files_detached_move ON files(kind, size) WHERE root_id IS NULL AND present = 1;
 CREATE INDEX files_live_native_identity ON files(volume, file_index)
     WHERE present = 1 AND volume IS NOT NULL AND file_index IS NOT NULL;
--- Artist credits: each whole performer or album-artist string, trimmed and
--- lowercased (Unicode lowercase mapping, not full case folding), has one
--- stable catalog identity. A credit is not a person
--- and is never split. Keep the identity even when a rescan temporarily
--- removes every matching Track.
-CREATE TABLE artist_credits(
+-- An observed spelling is a provisional browsing identity. Confirmed artists can
+-- share a name; only provisional buckets have a unique normalization key.
+CREATE TABLE artists (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    key TEXT NOT NULL UNIQUE CHECK (key <> ''),
-    name TEXT NOT NULL
+    provisional_key TEXT UNIQUE CHECK(provisional_key <> ''),
+    name TEXT NOT NULL CHECK(trim(name) <> '')
 ) STRICT;
+
+CREATE TABLE artist_aliases (
+    id INTEGER PRIMARY KEY,
+    artist INTEGER NOT NULL REFERENCES artists(id),
+    name TEXT NOT NULL CHECK(trim(name) <> ''),
+    key TEXT NOT NULL CHECK(key <> ''),
+    UNIQUE(artist, name)
+) STRICT;
+CREATE INDEX artist_alias_key ON artist_aliases(key,artist);
+CREATE VIRTUAL TABLE artist_names_fts USING fts5(name,content='artist_aliases',content_rowid='id');
+CREATE TRIGGER artist_alias_insert AFTER INSERT ON artist_aliases BEGIN
+    INSERT INTO artist_names_fts(rowid,name) VALUES(new.id,new.name);
+END;
+CREATE TRIGGER artist_alias_delete AFTER DELETE ON artist_aliases BEGIN
+    INSERT INTO artist_names_fts(artist_names_fts,rowid,name) VALUES('delete',old.id,old.name);
+END;
+CREATE TRIGGER artist_alias_update AFTER UPDATE OF name ON artist_aliases BEGIN
+    INSERT INTO artist_names_fts(artist_names_fts,rowid,name) VALUES('delete',old.id,old.name);
+    INSERT INTO artist_names_fts(rowid,name) VALUES(new.id,new.name);
+END;
+CREATE TRIGGER artist_primary_name AFTER INSERT ON artists BEGIN
+    INSERT INTO artist_aliases(artist,name,key) VALUES(new.id,new.name,coalesce(new.provisional_key,lower(new.name)));
+END;
+
+CREATE TABLE artist_credits (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL CHECK(trim(name) <> ''),
+    name_key TEXT NOT NULL CHECK(name_key <> ''),
+    origin TEXT NOT NULL CHECK(origin IN ('literal','featured','tag_values','authored')),
+    tag_values TEXT NOT NULL DEFAULT '' CHECK(tag_values='' OR (json_valid(tag_values) AND json_type(tag_values)='array'))
+) STRICT;
+CREATE UNIQUE INDEX observed_credit_name ON artist_credits(name,tag_values) WHERE origin <> 'authored';
+
+CREATE TABLE artist_credit_members (
+    credit INTEGER NOT NULL REFERENCES artist_credits(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL CHECK(position >= 0),
+    artist INTEGER NOT NULL REFERENCES artists(id),
+    credited_name TEXT NOT NULL CHECK(trim(credited_name) <> ''),
+    join_phrase TEXT NOT NULL,
+    PRIMARY KEY(credit,position)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX artist_member_credits ON artist_credit_members(artist,credit);
 
 -- Indexed discs: each authored CUE program, and each group of files sharing
 -- a folder, album title and disc number. Files without an album title form
@@ -104,6 +143,7 @@ CREATE TABLE tracks(
     ordinal INTEGER NOT NULL DEFAULT 0,
     title TEXT NOT NULL,
     artist TEXT NOT NULL,
+    performer_credit_id INTEGER REFERENCES artist_credits(id),
     album_artist_credit_id INTEGER REFERENCES artist_credits(id),
     album TEXT NOT NULL,
     number INTEGER,
@@ -124,8 +164,16 @@ CREATE INDEX tracks_root ON tracks(root_id, present);
 CREATE INDEX tracks_disc ON tracks(disc_id, ordinal);
 CREATE INDEX tracks_source ON tracks(source);
 CREATE INDEX tracks_title ON tracks(title_key);
-CREATE INDEX tracks_performer_credit ON tracks(artist_key);
-CREATE INDEX tracks_performer ON tracks(artist_key, disc_id) WHERE present = 1 AND root_id IS NOT NULL AND artist_key <> '';
+-- A decision applies only to this Track and source text. A retag can make
+-- it dormant; rescanning never erases the owner's interpretation.
+CREATE TABLE track_artist_edits (
+    track INTEGER NOT NULL REFERENCES tracks(id),
+    observed INTEGER NOT NULL REFERENCES artist_credits(id),
+    credit INTEGER NOT NULL UNIQUE REFERENCES artist_credits(id),
+    PRIMARY KEY(track,observed)
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX tracks_performer ON tracks(performer_credit_id,disc_id) WHERE present=1 AND root_id IS NOT NULL;
 
 -- User-owned data. RESTRICT keeps every referenced track alive through
 -- rescans, collection removal and cleanup.
@@ -241,10 +289,6 @@ CREATE TRIGGER roots_fts_insert AFTER INSERT ON roots BEGIN
     INSERT INTO roots_fts(rowid, name) VALUES(new.id, new.name);
 END;
 
-CREATE VIRTUAL TABLE artist_credits_fts USING fts5(name, content='artist_credits', content_rowid='id');
-CREATE TRIGGER artist_credits_fts_insert AFTER INSERT ON artist_credits BEGIN
-    INSERT INTO artist_credits_fts(rowid, name) VALUES(new.id, new.name);
-END;
 CREATE TRIGGER roots_fts_delete AFTER DELETE ON roots BEGIN
     INSERT INTO roots_fts(roots_fts, rowid, name) VALUES('delete', old.id, old.name);
 END;

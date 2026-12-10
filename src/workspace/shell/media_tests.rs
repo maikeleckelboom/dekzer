@@ -40,22 +40,24 @@ fn explicit_drop_navigation_and_restart() {
         .run(move |cx| {
             gpui_kit::init(cx);
             crate::ui::theme::install(crate::ui::theme::Appearance::Dark, cx);
-            let (handle, workspace) =
-                gpui_kit::open_window(WindowOptions::default(), cx, |w, cx| {
-                    cx.new(|cx| Shell::new(None, w, cx))
-                })
-                .unwrap();
-            let browser = workspace.read(cx).browser(cx).unwrap();
-            let player = workspace.read(cx).services.player.clone();
-            let (first_frame, ready) = async_channel::bounded(1);
-            handle
-                .update(cx, |_, w, _| {
-                    w.on_next_frame(move |_, _| {
-                        let _ = first_frame.try_send(());
-                    })
-                })
-                .unwrap();
+            let opening = gpui_kit::open_window(WindowOptions::default(), cx, |w, cx| {
+                cx.new(|cx| Shell::new(None, w, cx))
+            });
             cx.spawn(async move |cx| {
+                let (handle, workspace) = opening.await.unwrap();
+                let (browser, player, ready) = cx.update(|cx| {
+                    let browser = workspace.read(cx).browser(cx).unwrap();
+                    let player = workspace.read(cx).services.player.clone();
+                    let (first_frame, ready) = async_channel::bounded(1);
+                    handle
+                        .update(cx, |_, w, _| {
+                            w.on_next_frame(move |_, _| {
+                                let _ = first_frame.try_send(());
+                            })
+                        })
+                        .unwrap();
+                    (browser, player, ready)
+                });
                 ready.recv().await.unwrap();
                 if !restored {
                     handle

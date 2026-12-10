@@ -102,7 +102,7 @@ def journey(exe, test_exe, out):
         assert heights[0] > heights[-1] + 20 and all(h >= 181 for h in heights) and heights[-1] <= 183
 
         rows = native.named_controls(hwnd)
-        names = ["Location", "Filter this view", "View", "Panel menu"]
+        names = ["Location", "Filter this view", "View: Tracks", "Panel menu"]
         controls = [control(rows, name, "Group" if name == "Location" else "Button") for name in names]
         save("constrained_toolbar", controls)
         assert all(a["x"] + a["width"] <= b["x"] + 1 for a, b in zip(controls, controls[1:]))
@@ -134,7 +134,7 @@ def journey(exe, test_exe, out):
         wait_for(process, "Locations for Reference Library")
         press_control(hwnd, "Filter this view", "Button")
         press_control(hwnd, "Clear and close filter", "Button")
-        press_control(hwnd, "View", "Button")
+        press_control(hwnd, "View: Tracks", "Button")
         press_control(hwnd, "Tree")
         wait_for(process, "View: Tree")
         press_control(hwnd, "Panel menu", "Button")

@@ -2,6 +2,7 @@
 //! one row, or shows a tab strip while it holds several panels. Headers in
 //! the window's top row are its caption. The dock owns the layout, panel
 //! dragging, tab order and selection.
+mod side_layout;
 mod tabs;
 use super::{
     Shell,
@@ -333,6 +334,13 @@ impl Skin {
 }
 
 impl DockAreaRenderer for Skin {
+    fn side_dock_widths(
+        &self,
+        layout: gpui_kit::base::dock::side_layout::SideLayout,
+    ) -> [Option<Pixels>; 2] {
+        side_layout::widths_for(layout)
+    }
+
     fn panel_min_size(
         &self,
         panel: &dyn gpui_kit::component::dock::BasePanelView,

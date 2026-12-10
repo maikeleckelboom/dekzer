@@ -13,7 +13,7 @@ pub enum ContextKind {
     Favorites,
     Playlist,
     Shelf,
-    ArtistCredits,
+    Artists,
 }
 
 pub(crate) const ARTIST_CREDIT_FIELDS: &[Field] = &[Field::Title, Field::Count];
@@ -77,7 +77,7 @@ impl Layout {
             ContextKind::Release => &[Title],
             ContextKind::Favorites => &[Cover, Title, Artist, Album, Length],
             ContextKind::Shelf => SHELF_DEFAULT,
-            ContextKind::ArtistCredits => ARTIST_CREDIT_FIELDS,
+            ContextKind::Artists => ARTIST_CREDIT_FIELDS,
             _ => &[Cover, Title, Artist, Album, Length, Favorite],
         };
         let mut layout = Self::for_fields(fields);
@@ -344,7 +344,7 @@ fn shelf_layout() -> Layout {
     Layout::new(ContextKind::Shelf)
 }
 fn artist_credits_layout() -> Layout {
-    Layout::new(ContextKind::ArtistCredits)
+    Layout::new(ContextKind::Artists)
 }
 
 impl Default for Layouts {
@@ -372,7 +372,7 @@ impl Layouts {
                 .expect("initialized Favorites layout"),
             ContextKind::Playlist => &self.playlist,
             ContextKind::Shelf => &self.shelf,
-            ContextKind::ArtistCredits => &self.artist_credits,
+            ContextKind::Artists => &self.artist_credits,
         }
     }
     pub(super) fn get_mut(&mut self, context: ContextKind) -> &mut Layout {
@@ -386,7 +386,7 @@ impl Layouts {
                 .expect("initialized Favorites layout"),
             ContextKind::Playlist => &mut self.playlist,
             ContextKind::Shelf => &mut self.shelf,
-            ContextKind::ArtistCredits => &mut self.artist_credits,
+            ContextKind::Artists => &mut self.artist_credits,
         }
     }
 
@@ -415,7 +415,7 @@ impl Layouts {
             ContextKind::Favorites,
             ContextKind::Playlist,
             ContextKind::Shelf,
-            ContextKind::ArtistCredits,
+            ContextKind::Artists,
         ] {
             if context == ContextKind::Favorites && self.favorites.is_none() {
                 continue;
@@ -425,7 +425,7 @@ impl Layouts {
             let mut valid = |c: &mut LayoutColumn| {
                 let allowed = match context {
                     ContextKind::Shelf => SHELF_FIELDS,
-                    ContextKind::ArtistCredits => ARTIST_CREDIT_FIELDS,
+                    ContextKind::Artists => ARTIST_CREDIT_FIELDS,
                     _ => &Field::ALL,
                 };
                 if !allowed.contains(&c.field)

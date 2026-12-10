@@ -890,9 +890,10 @@ fn enriched(db: &Connection, t: &Arc<Track>, source: Option<&FileInfo>) -> Resul
     }
     let recorded = db
         .prepare_cached(
-            "SELECT t.title, t.artist, t.album, t.number, t.disc_number, t.year, t.duration, credit.name, t.format
+            "SELECT t.title, t.artist, t.album, t.number, t.disc_number, t.year, t.duration, credit.name, t.format, performer.tag_values, credit.tag_values
              FROM tracks t JOIN files f ON f.id = t.anchor
              LEFT JOIN artist_credits credit ON credit.id = t.album_artist_credit_id
+             LEFT JOIN artist_credits performer ON performer.id=t.performer_credit_id
              WHERE f.path_key = ?1 AND t.part = 0 AND f.tagged = (-?2 - 2) AND f.verified_container = ?3",
         )?
         .query_row(params![source.key, source.modified, source.container], |r| {
@@ -906,6 +907,8 @@ fn enriched(db: &Connection, t: &Arc<Track>, source: Option<&FileInfo>) -> Resul
             t.duration = r.get(6)?;
             t.album_artist = r.get(7)?;
             t.detected_format = r.get(8)?;
+            t.artist_values = super::artist_credits::tag_values(r,9)?;
+            t.album_artist_values = super::artist_credits::tag_values(r,10)?;
             Ok(t)
         })
         .optional()?;
@@ -1078,7 +1081,7 @@ fn upsert_track(
     tx.prepare_cached(
         "INSERT INTO tracks(anchor, part, source, start_tick, end_tick, root_id, disc_id, ordinal,
             title, artist, album, number, disc_number, year, duration, format,
-            title_key, artist_key, album_key, search, present, seen, added_at, album_artist_credit_id)
+            title_key, artist_key, album_key, search, present, seen, added_at, album_artist_credit_id, performer_credit_id)
          VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, coalesce(?15,
             (SELECT max(0.0, prior.duration + (coalesce(prior.start_tick, 0) - coalesce(?4, 0)) / 75.0)
              FROM tracks prior JOIN files f ON f.id = prior.source
@@ -1087,7 +1090,7 @@ fn upsert_track(
                AND prior.duration IS NOT NULL LIMIT 1)), coalesce(
             (SELECT prior.format FROM tracks prior JOIN files f ON f.id=prior.source
              WHERE prior.source=?3 AND f.tagged=(-f.modified - 2) LIMIT 1), ?16),
-            ?17, ?18, ?19, ?20, 1, ?21, ?22, ?23)
+            ?17, ?18, ?19, ?20, 1, ?21, ?22, ?23, ?24)
          ON CONFLICT(anchor, part, source, ifnull(start_tick,-1), ifnull(end_tick,-1)) DO UPDATE SET
             root_id = coalesce(excluded.root_id, root_id), disc_id = excluded.disc_id,
             ordinal = excluded.ordinal, title = excluded.title, artist = excluded.artist,
@@ -1095,6 +1098,7 @@ fn upsert_track(
             year = excluded.year, duration = coalesce(excluded.duration, duration),
             format = excluded.format, title_key = excluded.title_key,
             artist_key = excluded.artist_key, album_key = excluded.album_key, album_artist_credit_id = excluded.album_artist_credit_id,
+            performer_credit_id = coalesce((SELECT credit FROM track_artist_edits WHERE track=tracks.id AND observed=excluded.performer_credit_id), excluded.performer_credit_id),
             search = excluded.search, present = 1, seen = CASE WHEN excluded.root_id IS NULL THEN seen ELSE excluded.seen END",
     )?
     .execute(params![
@@ -1115,12 +1119,12 @@ fn upsert_track(
         t.duration,
         t.format(),
         t.title.to_lowercase(),
-        credit.performer_credit_key,
+        t.artist.trim().to_lowercase(),
         t.album.to_lowercase(),
         search_text(t),
         generation,
         now(),
-        credit.album_artist_credit_id
+        credit.album_artist_credit_id, credit.performer
     ])?;
     Ok(())
 }
@@ -1253,7 +1257,8 @@ fn enrich(
                     "UPDATE tracks SET title = ?2, artist = ?3, album = ?4, number = ?5,
                         disc_number = ?6, year = ?7, duration = ?8, title_key = ?9,
                         artist_key = ?10, album_key = ?11, search = ?12, disc_id = ?13,
-                        ordinal = ?14, album_artist_credit_id = ?15
+                        ordinal = ?14, album_artist_credit_id = ?15,
+                        performer_credit_id = coalesce((SELECT credit FROM track_artist_edits WHERE track=?1 AND observed=?16), ?16)
                      WHERE id = ?1",
                 )?
                 .execute(params![
@@ -1266,12 +1271,12 @@ fn enrich(
                     t.year,
                     t.duration,
                     t.title.to_lowercase(),
-                    credit.performer_credit_key,
+                    t.artist.trim().to_lowercase(),
                     t.album.to_lowercase(),
                     search_text(&t),
                     disc,
                     ordinal,
-                    credit.album_artist_credit_id
+                    credit.album_artist_credit_id, credit.performer
                 ])?;
             }
         }

@@ -1,7 +1,7 @@
 //! The analysis store's identity and migration chain.
 //!
 //! The store holds durable intent beside its products, so it evolves by
-//! numbered migrations like personal data. A store this build cannot open is
+//! the durable-store baseline policy. A store this build cannot open is
 //! refused unchanged.
 use anyhow::{Result, ensure};
 use rusqlite::Connection;

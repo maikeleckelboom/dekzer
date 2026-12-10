@@ -8,6 +8,7 @@ from ctypes import wintypes as W
 
 import capture_reference_workspaces as reference
 from capture_interface import held_modifier, modified_key, press
+from capture_visual_review import docked, workspace
 from private_desktop import run
 from qualify_music_browser import browser_states, click, close, launch, wait_for
 
@@ -68,7 +69,13 @@ def journey(exe, test_exe, output):
                      if (settings := wave_settings(child)) is not None), None)
     expected_wave_settings = {"reverseTimeAxis": True}
     wave_settings(layout).update(expected_wave_settings)
-    process = reference.launch(exe, profile, layout, "native")
+    # The reference picture arranges Library in a center column. This journey
+    # toggles a real side dock while preserving the other two nested groups.
+    library, browser_column, instruments = layout["children"]
+    widths = layout["info"]["stack"]["sizes"]
+    center_tree = reference.split(0, widths[1:], browser_column, instruments)
+    config = workspace(dict(center=center_tree, left=docked("left", widths[0], *library["children"])))
+    process = reference.launch(exe, profile, center_tree, "native", workspace=config)
     try:
         hwnd, _ = wait_for(process, "Opening Notes")
         result["dpi"] = reference.resize(hwnd, 1440, 900)

@@ -1,12 +1,12 @@
 """Exercise the workspace regions on a private desktop.
 
-A version 3 Listening layout with its trailing column hidden opens with that
-dock still hidden. Shown, the narrow dock under the trailing corner shows all
+A saved Listening workspace opens with its trailing dock hidden. When shown,
+the narrow dock under the trailing corner exposes all
 of its tabs. Artwork dragged from the trailing dock into the main area stays
 visible while either dock is hidden or shown, a new Music Browser tab opens
 without revealing a dock, and a restart restores every region as it was left.
 
-    python tools/qualify_workspace_regions.py <dekzer.exe> <test.exe> <output>
+    python tools/qualify_workspace_regions.py <dekzer-qualification.exe> <test.exe> <output>
 """
 import argparse
 import json
@@ -17,6 +17,7 @@ import traceback
 from ctypes import wintypes as W
 
 import capture_reference_workspaces as reference
+from capture_visual_review import docked, workspace
 from private_desktop import run
 from capture_interface import modified_key
 from qualify_music_browser import click, close, launch, panel, tabs, wait_for
@@ -82,22 +83,19 @@ def journey(exe, test_exe, output):
     root, _ = reference.seed(test_exe, profile)
     checks = {}
     result = {"checks": checks}
-    # Listening as version 3 wrote it: the sidebars are outer columns, and
-    # the trailing one, holding Queue and Artwork, was hidden.
-    layout = reference.split(0, [250, 890, 300],
-                             tabs(panel("library", 2)),
-                             tabs(reference.browser(1, root, "tracks"), panel("waveform", 5)),
-                             tabs(panel("queue", 3), panel("artwork", 4)))
-    config = reference.settings(layout)
-    config["workspace"]["right_hidden"] = True
+    right = docked("right", 300, panel("queue", 3), panel("artwork", 4))
+    right["open"] = False
+    config = workspace(dict(
+        center=tabs(reference.browser(1, root, "tracks"), panel("waveform", 5)),
+        left=docked("left", 250, panel("library", 2)), right=right))
     process = launch(exe, profile, config)
     try:
         hwnd, _ = wait_for(process, "Opening Notes")
         result["dpi"] = reference.resize(hwnd, 1440, 900)
         time.sleep(0.4)
         shown = names(hwnd)
-        result["converted"] = shown
-        checks["hidden trailing column opens as a hidden dock"] = (
+        result["restored"] = shown
+        checks["restoration keeps the right dock closed"] = (
             "Library" in shown and "Queue" not in shown and "Artwork" not in shown)
 
         click(process, "Show Right Dock")
@@ -161,7 +159,7 @@ def journey(exe, test_exe, output):
                            left=saved.get("left_dock", {}).get("open"),
                            right=saved.get("right_dock", {}).get("open"))
     checks["saved as docks with both docks hidden"] = (
-        saved.get("version") == 4 and saved["left_dock"]["open"] is False
+        saved.get("version") == LAYOUT_VERSION and saved["left_dock"]["open"] is False
         and saved["right_dock"]["open"] is False)
     checks["Artwork saved in the main area"] = "dekzer.artwork" in set(keys(saved["center"]))
 

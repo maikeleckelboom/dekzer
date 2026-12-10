@@ -39,19 +39,21 @@ def detached_catalog(profile, cardinality=CARDINALITY):
                    printf('scale-%06d.wav',i),0,?,400,1 FROM n
             """, (cardinality, str(music), str(music).lower(), root))
         db.execute("""
-            INSERT INTO artist_credits(id,key,name)
+            INSERT INTO artists(id,provisional_key,name)
             SELECT id,printf('aa artist %06d',id-100000),printf('AA Artist %06d',id-100000)
             FROM files WHERE root_id=?""", (root,))
+        db.execute("INSERT INTO artist_credits(id,name,name_key,origin) SELECT id,name,provisional_key,'literal' FROM artists WHERE id>100000")
+        db.execute("INSERT INTO artist_credit_members SELECT id,0,id,name,'' FROM artists WHERE id>100000")
         db.execute("""
             INSERT INTO discs(id,key,root_id,title,folder,sort_key,is_release)
             SELECT id,path,root_id,printf('AA Release %06d',id-100000),?,path,1
             FROM files WHERE root_id=?""", (str(music), root))
         db.execute("""
-            INSERT INTO tracks(anchor,part,source,root_id,disc_id,title,artist,album,format,
+            INSERT INTO tracks(anchor,part,source,root_id,disc_id,title,artist,performer_credit_id,album,format,
                                title_key,artist_key,album_key,search,added_at)
-            SELECT f.id,0,f.id,f.root_id,a.id,f.name,p.name,a.title,'WAV',f.name,p.key,
+            SELECT f.id,0,f.id,f.root_id,a.id,f.name,p.name,p.id,a.title,'WAV',f.name,p.provisional_key,
                    lower(a.title),f.path,1
-            FROM files f JOIN artist_credits p ON p.id=f.id JOIN discs a ON a.id=f.id
+            FROM files f JOIN artists p ON p.id=f.id JOIN discs a ON a.id=f.id
             WHERE f.root_id=?""", (root,))
 
 

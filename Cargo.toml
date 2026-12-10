@@ -33,8 +33,8 @@ schema-migrations = { path = "crates/schema_migrations" }
 # and GPUI surfaces. The same revision supplies the Windows presentation
 # patch below (docs/waveform-native.md). tools/check_architecture.py checks
 # that Cargo.lock holds exactly one revision.
-waveform-core = { git = "https://github.com/maikeleckelboom/waveform-native", rev = "7dfb4e2f51b234b005d05dc1d9b544f1d4c97e68" }
-waveform-native = { git = "https://github.com/maikeleckelboom/waveform-native", rev = "7dfb4e2f51b234b005d05dc1d9b544f1d4c97e68" }
+waveform-core = { git = "https://github.com/maikeleckelboom/waveform-native", rev = "16f151b7a8f39378631ed2f85e8c31bb1d9aa955" }
+waveform-native = { git = "https://github.com/maikeleckelboom/waveform-native", rev = "16f151b7a8f39378631ed2f85e8c31bb1d9aa955" }
 
 anyhow = "1"
 async-channel = "2"
@@ -47,8 +47,8 @@ futures-lite = "2.7"
 # The GPUI stack, the windows crates and the Windows presentation patch move
 # together with GPUI modernization (#116); windows 0.62 is shared with GPUI,
 # Waveform Native and CPAL, so a newer one here would compile twice.
-gpui-kit = "=0.10.0"
-gpui-windows-gpu = { package = "gpui-fast-windows", version = "=0.1.17" }
+gpui-kit = { version = "=0.13.0", default-features = false, features = ["component", "assets"] }
+gpui-windows-gpu = { package = "gpui-fast-windows", version = "=0.1.22" }
 hashlink = "0.12"
 image = { version = "0.25", default-features = false }
 kira = { version = "=0.12.6", default-features = false }
@@ -191,8 +191,8 @@ embed-resource.workspace = true
 # the single copy of GPUI's same-device texture bridge.
 [patch.crates-io]
 # Slot ranges and center minimum for the native workspace. See vendor/README.md.
-gpui-base = { path = "vendor/gpui-base-0.10.0" }
-gpui-fast-windows = { git = "https://github.com/maikeleckelboom/waveform-native", rev = "7dfb4e2f51b234b005d05dc1d9b544f1d4c97e68" }
+gpui-base = { path = "vendor/gpui-base-0.13.0" }
+gpui-fast-windows = { git = "https://github.com/maikeleckelboom/waveform-native", rev = "16f151b7a8f39378631ed2f85e8c31bb1d9aa955" }
 
 [profile.dev]
 debug = 0
