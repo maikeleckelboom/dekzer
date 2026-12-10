@@ -60,6 +60,38 @@ changed and its dependents.
   production result to a revision, give the candidate a fresh build
   directory and verify the executable digest and a changed behavior.
 
+## Hosted CI
+
+The [Windows workflow](../.github/workflows/windows.yml) has two jobs.
+
+| Job | Runs on | Proves |
+| --- | --- | --- |
+| Source checks | Every pull request and dispatch | Formatting, naming, architecture and dependency pins, American English, Python regressions. No secrets and no Rust compilation. |
+| Trusted Windows verification | Owner `integrate/` pull requests to `main`, owner dispatches on `main` | Locked workspace tests and Clippy with warnings denied; with the `qualification` input, all-feature Clippy and the production player with provenance. |
+
+On any other pull request the trusted job is **skipped**: that run proves the
+source checks and nothing about compilation or tests, and its summary says
+so. Never read a skipped trusted job as a pass.
+
+The routing condition lives in the candidate's own workflow file, so it is
+not the security boundary. The boundary is GitHub's environment protection,
+which the owner configures: the read-only engine key
+`WAVEFORM_NATIVE_DEPLOY_KEY` is stored only as a secret of the
+`waveform-native` environment, not as a repository secret, and that
+environment requires the owner's approval with administrator bypass
+disabled. GitHub then releases the key only to a job the owner approved, and
+a workflow edited to drop the `environment` never receives it. Fork pull
+requests receive no secrets.
+
+Trusted logs can contain private engine source. The job prints only test
+identities, locations in repository-owned files (the root package and every
+workspace member in `Cargo.toml`), diagnostic codes and totals, through
+`tools/ci_diagnostics.py`.
+
+When GitHub blocks the trusted job before execution, follow `AGENTS.md`:
+record the run and diagnostic, and run the same commands locally on the
+exact reviewed revision.
+
 ## Development-loop baseline
 
 `python tools/measure_dev_loop.py <output.json>` runs fixed scenarios on

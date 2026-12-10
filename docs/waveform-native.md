@@ -39,12 +39,10 @@ $env:CARGO_NET_GIT_FETCH_WITH_CLI = 'true'
 .\build.ps1
 ```
 
-The Windows workflow fetches the locked private dependency with read-only access
-on owner-dispatched main runs and trusted same-repository `integrate/` pull
-requests targeting main. Other pull requests run the public source checks.
-Private Git checkouts, build outputs, and credentials stay outside the hosted
-public Cargo download cache.
-[Windows workflow](../.github/workflows/windows.yml)
+Hosted CI fetches the locked private dependency with a read-only key only in
+its trusted job, after owner approval. Private Git checkouts, build outputs
+and credentials stay outside the hosted public Cargo download cache.
+[Hosted CI](development-builds.md#hosted-ci)
 
 ## Continuous motion
 

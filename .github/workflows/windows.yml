@@ -16,18 +16,43 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  verify:
+  # Public checks of the candidate's own files. No secrets, no private
+  # dependency, no Rust compilation: they run on every pull request.
+  source:
+    name: Source checks
     runs-on: windows-latest
-    timeout-minutes: ${{ inputs.qualification && 60 || 15 }}
-    env:
-      CARGO_INCREMENTAL: '0'
-      RUSTFLAGS: '-D warnings'
+    timeout-minutes: 15
+    outputs:
+      trusted: ${{ steps.route.outputs.trusted }}
     steps:
+      # Routing only. The workflow file belongs to the candidate, so this is
+      # not the security boundary: the engine key is an environment secret of
+      # `waveform-native`, which GitHub releases only after the owner approves
+      # the trusted job (docs/development-builds.md#hosted-ci).
+      - name: Route trusted verification
+        id: route
+        shell: pwsh
+        env:
+          TRUSTED: >-
+            ${{ github.repository == 'maikeleckelboom/dekzer' &&
+                github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
+                ((github.event_name == 'pull_request' &&
+                  github.event.pull_request.head.repo.full_name == github.repository &&
+                  github.event.pull_request.user.login == github.repository_owner &&
+                  github.base_ref == 'main' && startsWith(github.head_ref, 'integrate/')) ||
+                 (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) }}
+        run: |
+          "trusted=$env:TRUSTED" >> $env:GITHUB_OUTPUT
+          if ($env:TRUSTED -eq 'true') {
+            'Trusted Windows verification is requested. It starts after the owner approves the `waveform-native` environment.' >> $env:GITHUB_STEP_SUMMARY
+          } else {
+            'Trusted Windows verification was not run: Rust tests, Clippy and builds need an owner `integrate/` pull request to `main` or a dispatch on `main`. This run proves the source checks only.' >> $env:GITHUB_STEP_SUMMARY
+          }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - name: Install pinned Rust tools
-        run: rustup component add rustfmt clippy
+      - name: Install pinned Rust formatter
+        run: rustup component add rustfmt
       - name: Formatting
         run: cargo fmt --all -- --check
       - name: Source naming
@@ -46,16 +71,24 @@ jobs:
       - name: Python regressions
         run: python -B -m unittest discover -s tools -p "test_*.py"
 
-      - name: Require an owner-controlled revision
-        if: >-
-          ${{ !(github.repository == 'maikeleckelboom/dekzer' &&
-                github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
-                ((github.event_name == 'pull_request' &&
-                  github.event.pull_request.head.repo.full_name == github.repository &&
-                  github.event.pull_request.user.login == github.repository_owner &&
-                  github.base_ref == 'main' && startsWith(github.head_ref, 'integrate/')) ||
-                 (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))) }}
-        run: throw 'Private dependency checks require owner review and promotion to an integration branch.'
+  # Compiles against the private engine. Skipped, never reported as passing,
+  # unless the source checks route an owner-promoted revision here.
+  trusted:
+    name: Trusted Windows verification
+    needs: source
+    if: needs.source.outputs.trusted == 'true'
+    environment: waveform-native
+    runs-on: windows-latest
+    timeout-minutes: ${{ inputs.qualification && 60 || 15 }}
+    env:
+      CARGO_INCREMENTAL: '0'
+      RUSTFLAGS: '-D warnings'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust tools
+        run: rustup component add clippy
       - name: Isolate Cargo downloads
         run: |
           $cargoHome = Join-Path $env:RUNNER_TEMP 'dekzer-cargo'
@@ -99,34 +132,29 @@ jobs:
         with:
           key: ${{ steps.registry.outputs.cache-primary-key }}
           path: *public_registry
-      # Compiler and test diagnostics can contain private dependency source.
+      # Compiler and test diagnostics can contain private dependency source:
+      # only test identities, repository-owned locations and codes are printed.
       - name: Locked tests with warnings denied
         shell: bash
         run: |
-          set -eu
+          set -u
           log="$(mktemp)"
           trap 'rm -f "$log"' EXIT
-          if ! cargo test --workspace --locked --color never >"$log" 2>&1; then
-            # Report failing test identities, locations, and diagnostic codes only.
-            sed -nE 's/^test ([a-zA-Z0-9_:]+) \.\.\. FAILED\r?$/Failed test: \1/p' "$log"
-            grep -Eo 'panicked at src[/\\][a-zA-Z0-9_/\\.]+\.rs:[0-9]+:[0-9]+|LNK[0-9]{4}|error\[E[0-9]{4}\]|os error [0-9]+|STATUS_[A-Z_]+' "$log" | sort -u
-            exit 1
-          fi
-          sed -nE 's/^test result: ok\. ([0-9]+) passed; ([0-9]+) failed; ([0-9]+) ignored;.*/Tests passed: \1, failed: \2, ignored: \3/p' "$log"
-          awk '/^[[:space:]]+Compiling / { compiled++ } END { printf "Cargo compiled %d crates during tests\n", compiled }' "$log"
+          status=0
+          cargo test --workspace --locked --color never >"$log" 2>&1 || status=$?
+          python -B tools/ci_diagnostics.py tests "$log" || status=1
           echo "Commit $(git rev-parse HEAD), tree $(git rev-parse 'HEAD^{tree}')"
+          exit "$status"
       - name: Clippy with warnings denied
         shell: bash
         run: |
-          set -eu
+          set -u
           log="$(mktemp)"
           trap 'rm -f "$log"' EXIT
-          if ! cargo clippy --workspace --locked --all-targets ${{ inputs.qualification && '--all-features' || '' }} -- -D warnings >"$log" 2>&1; then
-            sed -nE 's/^[[:space:]]*--> ((src|crates\/media_core\/src)\/[a-zA-Z0-9_/.]+\.rs:[0-9]+:[0-9]+)\r?$/\1/p' "$log"
-            grep -Eo 'clippy::[a-z][a-z0-9_]+|error\[E[0-9]{4}\]|LNK[0-9]{4}|os error [0-9]+|STATUS_[A-Z_]+' "$log" | sort -u
-            exit 1
-          fi
-          awk '/^[[:space:]]+Compiling / { compiled++ } /^[[:space:]]+Checking / { checked++ } END { printf "Cargo compiled %d crates and checked %d during Clippy\n", compiled, checked }' "$log"
+          status=0
+          cargo clippy --workspace --locked --all-targets ${{ inputs.qualification && '--all-features' || '' }} -- -D warnings >"$log" 2>&1 || status=$?
+          python -B tools/ci_diagnostics.py clippy "$log" || status=1
+          exit "$status"
       - name: Build production Windows player and record provenance
         if: inputs.qualification
         run: |
