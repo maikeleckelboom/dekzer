@@ -1241,7 +1241,7 @@ impl Browser {
                     .as_ref()
                     .or(pending.bookmark.selected.as_ref());
                 if let Some(key) = selected
-                    && let Some(target) = tree::recording_identity(key)
+                    && let Some(target) = tree::track_identity(key)
                 {
                     self.finish_tree_reveal(
                         target,
@@ -1493,16 +1493,6 @@ impl Browser {
         .detach();
     }
 
-    pub(crate) fn reveal_recording(
-        &mut self,
-        id: library_core::store::TrackId,
-        router: &Entity<Router>,
-        w: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.reveal_track(id, None, router, w, cx);
-    }
-
     pub(crate) fn reveal_track(
         &mut self,
         id: library_core::store::TrackId,
@@ -1534,11 +1524,11 @@ impl Browser {
                 })
                 .map(|row| row.track))
         });
-        self.resolve_recording_reveal(request, lookup, router.clone(), w, cx)
+        self.resolve_track_reveal(request, lookup, router.clone(), w, cx)
             .detach();
     }
 
-    fn resolve_recording_reveal(
+    fn resolve_track_reveal(
         &self,
         request: u64,
         lookup: impl Future<Output = anyhow::Result<Option<Arc<Track>>>> + 'static,
@@ -1724,7 +1714,7 @@ impl Browser {
                     Ok(_) if !physical => {
                         w.push_notification("The track’s media source is unavailable.", cx)
                     }
-                    Ok(site) => b.arrive_recording(track, context, dest, site, w, cx),
+                    Ok(site) => b.arrive_track(track, context, dest, site, w, cx),
                     Err(err) if !library_core::store::is_canceled(&err) => {
                         w.push_notification(err.to_string(), cx)
                     }
@@ -1735,7 +1725,7 @@ impl Browser {
         .detach();
     }
 
-    fn arrive_recording(
+    fn arrive_track(
         &mut self,
         original: Arc<Track>,
         context: library::DiscContext,
@@ -1904,13 +1894,13 @@ impl Browser {
         }
     }
 
-    pub fn continue_cd(&self, request: audio_core::queue::Entry, cx: &mut Context<Self>) {
+    pub fn continue_disc(&self, request: audio_core::queue::Entry, cx: &mut Context<Self>) {
         let request = match self.continue_from_folder(request, cx) {
             Some(request) => request,
             None => return,
         };
         let player = self.table.read(cx).delegate().player.clone();
-        continue_cd(&self.catalog, &player, request, cx);
+        continue_disc(&self.catalog, &player, request, cx);
     }
     /// Continues a disc whose folder this browser has open, without asking the
     /// library. Hands the request back when it cannot.
@@ -1947,7 +1937,7 @@ mod native_tests;
 
 /// Continues the disc of a queue entry from the program Dekzer reads for it,
 /// for when no open browser lists that disc.
-pub fn continue_cd(
+pub fn continue_disc(
     catalog: &Entity<Catalog>,
     player: &Entity<crate::playback::player::Player>,
     request: audio_core::queue::Entry,

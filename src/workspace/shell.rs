@@ -480,9 +480,9 @@ impl Shell {
                 PlayerEvent::ShowArtwork { full_window: false } => {
                     s.show_playing_artwork_panel(w, cx)
                 }
-                PlayerEvent::ContinueCd(entry) => match s.browser(cx) {
-                    Some(b) => b.update(cx, |b, cx| b.continue_cd(entry.clone(), cx)),
-                    None => crate::browse::browser::continue_cd(
+                PlayerEvent::ContinueDisc(entry) => match s.browser(cx) {
+                    Some(b) => b.update(cx, |b, cx| b.continue_disc(entry.clone(), cx)),
+                    None => crate::browse::browser::continue_disc(
                         &s.services.catalog,
                         &s.services.player,
                         entry.clone(),

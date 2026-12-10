@@ -471,8 +471,8 @@ fn stale_playlist_keys_cannot_target_another_occurrence() {
     let mut s = Store::memory();
     let file = dir.path().join("single.wav");
     fs::write(&file, b"sample").unwrap();
-    let recording = Arc::new(Track::file(file));
-    let ids = s.resolve(std::slice::from_ref(&recording)).unwrap();
+    let track = Arc::new(Track::file(file));
+    let ids = s.resolve(std::slice::from_ref(&track)).unwrap();
     let p = s.create_playlist("First", &ids).unwrap();
     let old = s.entries(p).unwrap()[0].0;
     let q = s.create_playlist("Second", &ids).unwrap();
@@ -480,7 +480,7 @@ fn stale_playlist_keys_cannot_target_another_occurrence() {
     assert!(s.track_ids(Scope::Playlist(q), &[old.get()]).is_err());
     s.remove_entries(p, &[old]).unwrap();
     assert!(s.rows(Scope::Playlist(p), &[old.get()]).unwrap().is_empty());
-    assert_eq!(s.find(&Locator::of(&recording)).unwrap(), Some(ids[0]));
+    assert_eq!(s.find(&Locator::of(&track)).unwrap(), Some(ids[0]));
     let current = s.add_entries(p, &ids, None).unwrap()[0];
     assert_ne!(current, old);
     assert!(s.move_entries(p, &[current], Some(old)).is_err());
@@ -491,7 +491,7 @@ fn stale_playlist_keys_cannot_target_another_occurrence() {
             .unwrap()
             .is_empty()
     );
-    assert_eq!(s.find(&Locator::of(&recording)).unwrap(), Some(ids[0]));
+    assert_eq!(s.find(&Locator::of(&track)).unwrap(), Some(ids[0]));
 }
 
 #[test]
@@ -716,7 +716,7 @@ fn detached_tracks_are_checked_before_playback_and_personal_edits() {
 }
 
 #[test]
-fn detached_recording_rejects_an_unsampled_edit_with_the_original_stamp() {
+fn detached_track_rejects_an_unsampled_edit_with_the_original_stamp() {
     use std::io::{Seek, SeekFrom, Write};
 
     let dir = tempfile::tempdir().unwrap();

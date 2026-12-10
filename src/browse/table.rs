@@ -3721,7 +3721,7 @@ mod tests {
         assert!(sorted.sections.parent(1).is_none());
     }
     #[test]
-    fn playing_recording_in_an_unhydrated_playlist_uses_its_first_displayed_occurrence() {
+    fn playing_track_in_an_unhydrated_playlist_uses_its_first_displayed_occurrence() {
         let rows = Rows {
             sections: Sections::default(),
             data: Contents::Library(Box::new(super::Paged {

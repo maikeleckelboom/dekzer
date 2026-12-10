@@ -13,7 +13,7 @@ fn delay_reveal(
     let (result, lookup) = async_channel::bounded(1);
     let task = browser.update(cx, |b, cx| {
         let request = b.begin_navigation(cx);
-        b.resolve_recording_reveal(
+        b.resolve_track_reveal(
             request,
             async move { lookup.recv().await.unwrap() },
             router.clone(),

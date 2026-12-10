@@ -184,13 +184,13 @@ pub enum Destination {
 
 pub enum PlayerEvent {
     Locate(Arc<library_core::library::Track>, DiscContext, Destination),
-    ContinueCd(audio_core::queue::Entry),
+    ContinueDisc(audio_core::queue::Entry),
     /// Show the playing release's artwork in an Artwork panel following
     /// playback, or in the full-window view.
     ShowArtwork {
         full_window: bool,
     },
-    /// Add the playing recording to Favorites, or remove it.
+    /// Add the playing Track to Favorites, or remove it.
     ToggleFavorite(Arc<library_core::library::Track>),
     TrackChanged,
     Notice(String),
@@ -310,7 +310,7 @@ pub struct Player {
             std::ops::Range<usize>,
         )>,
     >,
-    /// Whether the playing recording is a Favorite. The workspace keeps it
+    /// Whether the playing Track is a Favorite. The workspace keeps it
     /// current from the catalog.
     pub favorite: bool,
     /// The playing or paused glyph every surface that owns playback draws.

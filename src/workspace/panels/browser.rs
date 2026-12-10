@@ -409,7 +409,7 @@ fn browser_menu(
         menu.item(
             PopupMenuItem::new("Continue This Disc").on_click(move |_, _, cx| {
                 player.update(cx, |_, cx| {
-                    cx.emit(crate::playback::player::PlayerEvent::ContinueCd(
+                    cx.emit(crate::playback::player::PlayerEvent::ContinueDisc(
                         entry.clone(),
                     ))
                 })

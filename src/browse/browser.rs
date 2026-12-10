@@ -28,7 +28,7 @@ use gpui_kit::{
 use library_core::discovery::Scanner;
 use library_core::library::{self, DiscRef, Track, TrackList};
 use library_core::store::{RootId, Scope, Term, Ticket};
-pub use navigation::continue_cd;
+pub use navigation::continue_disc;
 use navigation::{Arrival, History, Pending};
 pub(crate) use navigation::{Route, SavedVisit};
 pub(crate) use sequential::{DiscChoice, SequenceKind};

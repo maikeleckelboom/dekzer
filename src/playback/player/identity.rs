@@ -64,7 +64,7 @@ impl Player {
                         cx.emit(PlayerEvent::ShowArtwork { full_window: false });
                     }))
             });
-        // The artwork's own menu: the way back to the recording, and ways to
+        // The artwork's own menu: the way back to the Track, and ways to
         // look at the release's artwork.
         let art = match s.track.clone() {
             Some(track) => {
@@ -151,7 +151,7 @@ impl Player {
                             menu.item(PopupMenuItem::new("Continue This Disc").on_click(
                                 move |_, _, cx| {
                                     player.update(cx, |_, cx| {
-                                        cx.emit(PlayerEvent::ContinueCd(entry.clone()))
+                                        cx.emit(PlayerEvent::ContinueDisc(entry.clone()))
                                     });
                                 },
                             ))
@@ -338,7 +338,7 @@ impl Player {
                 }))
         });
 
-        // The recording: artwork, title with its Favorite and actions, and
+        // The Track: artwork, title with its Favorite and actions, and
         // where it comes from.
         h_flex()
             .flex_1()

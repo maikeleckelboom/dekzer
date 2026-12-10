@@ -27,7 +27,7 @@ mod reader;
 mod residency;
 mod reveal;
 mod table;
-pub(super) use reveal::recording_identity;
+pub(super) use reveal::track_identity;
 pub(crate) use table::TreeTable;
 
 const EXPANSION_LIMIT: usize = 128;

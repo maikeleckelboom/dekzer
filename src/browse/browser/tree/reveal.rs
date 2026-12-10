@@ -195,7 +195,7 @@ fn physical_path(
     Ok(Vec::new())
 }
 
-pub(in crate::browse::browser) fn recording_identity(key: &RowKey) -> Option<TreeId> {
+pub(in crate::browse::browser) fn track_identity(key: &RowKey) -> Option<TreeId> {
     match key {
         RowKey::Key(id) => Some(TreeId::IndexedTrack(*id)),
         RowKey::Track(source, disc) => Some(TreeId::File {
@@ -666,7 +666,7 @@ mod tests {
     }
 
     #[::core::prelude::v1::test]
-    fn revealed_recording_keeps_its_rank_and_siblings_during_prefetch_and_backward_paging() {
+    fn revealed_track_keeps_its_rank_and_siblings_during_prefetch_and_backward_paging() {
         const BATCH: usize = 4;
         let source = |offset: usize| {
             (offset..offset + BATCH)

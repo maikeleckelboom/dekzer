@@ -774,9 +774,9 @@ impl Stats {
         }
     }
 
-    fn reveal_recording(&self, id: TrackId, w: &mut Window, cx: &mut Context<Self>) {
+    fn reveal_track(&self, id: TrackId, w: &mut Window, cx: &mut Context<Self>) {
         if let Some(browser) = self.router.read(cx).active() {
-            browser.update(cx, |b, cx| b.reveal_recording(id, &self.router, w, cx));
+            browser.update(cx, |b, cx| b.reveal_track(id, None, &self.router, w, cx));
         } else {
             w.push_notification("Open a Music Browser to show this track.", cx);
         }
@@ -1193,7 +1193,7 @@ fn ranking(
                 .child(div().flex_shrink_0().text_right().child(value))
                 .when_some(rank.track, |row, id| {
                     row.child(
-                        Button::new(("reveal-ranked-recording", i))
+                        Button::new(("reveal-ranked-track", i))
                             .ghost()
                             .xsmall()
                             .w(px(22.))
@@ -1201,7 +1201,7 @@ fn ranking(
                             .accessibility_label(format!("Show {} in Music Browser", rank.name))
                             .tooltip("Show in Music Browser")
                             .on_click(
-                                cx.listener(move |s, _, w, cx| s.reveal_recording(id, w, cx)),
+                                cx.listener(move |s, _, w, cx| s.reveal_track(id, w, cx)),
                             ),
                     )
                 })

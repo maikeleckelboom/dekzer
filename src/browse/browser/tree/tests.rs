@@ -821,7 +821,7 @@ fn seed_music_browser_qualification() {
 }
 
 #[test]
-fn every_sheet_of_a_paged_folder_owns_its_recordings() {
+fn every_sheet_of_a_paged_folder_owns_its_tracks() {
     // Sheets and their sources land on different pages.
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();

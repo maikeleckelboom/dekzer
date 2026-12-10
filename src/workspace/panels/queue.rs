@@ -581,7 +581,7 @@ mod tests {
     }
 
     #[test]
-    fn upcoming_duplicates_of_the_active_recording_stay_listed() {
+    fn upcoming_duplicates_of_the_active_track_stay_listed() {
         let track = Track::file(std::path::PathBuf::from(r"C:\Music\same.flac"));
         let mut q = Queue::default();
         q.replace([track.clone(), track].into_iter().collect(), 0);
