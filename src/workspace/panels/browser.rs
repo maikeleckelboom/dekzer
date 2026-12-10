@@ -211,9 +211,18 @@ impl BrowserState {
     fn confined_to(mut self, root: &std::path::Path) -> Self {
         use crate::browse::places::is_inside;
         let before = (self.back.len(), self.forward.len(), self.recent.len());
-        let outside = self.folder.as_deref().is_some_and(|path| !is_inside(path, root))
-            | self.root.as_deref().is_some_and(|path| !is_inside(path, root))
-            | self.current.as_ref().is_some_and(|visit| !visit.is_within(root));
+        let outside = self
+            .folder
+            .as_deref()
+            .is_some_and(|path| !is_inside(path, root))
+            | self
+                .root
+                .as_deref()
+                .is_some_and(|path| !is_inside(path, root))
+            | self
+                .current
+                .as_ref()
+                .is_some_and(|visit| !visit.is_within(root));
         self.folder = Some(
             self.folder
                 .take()

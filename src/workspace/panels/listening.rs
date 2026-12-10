@@ -1200,9 +1200,7 @@ fn ranking(
                             .icon(IconName::FolderOpen)
                             .accessibility_label(format!("Show {} in Music Browser", rank.name))
                             .tooltip("Show in Music Browser")
-                            .on_click(
-                                cx.listener(move |s, _, w, cx| s.reveal_track(id, w, cx)),
-                            ),
+                            .on_click(cx.listener(move |s, _, w, cx| s.reveal_track(id, w, cx))),
                     )
                 })
                 .when(show_actions && rank.track.is_none(), |row| {

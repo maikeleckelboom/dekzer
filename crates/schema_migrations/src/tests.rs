@@ -138,7 +138,9 @@ fn a_fresh_store_runs_every_migration_and_records_it() {
 fn refusals_leave_the_file_unchanged() {
     let dir = tempfile::tempdir().unwrap();
     let cases: [(&str, &Prepare); 6] = [
-        ("older", &|db| schema(&[FIRST]).open(wal(db), "old").unwrap()),
+        ("older", &|db| {
+            schema(&[FIRST]).open(wal(db), "old").unwrap()
+        }),
         ("newer", &|db| {
             schema(&[FIRST, SECOND, REBUILD])
                 .open(wal(db), "new")
@@ -389,7 +391,11 @@ fn fresh_creation_matches_successive_upgrades_before_a_rebuild() {
         .unwrap();
 
     let path = dir.path().join("upgraded.sqlite3");
-    drop(schema(&[CASCADE_BASELINE]).open_file(&path, "test").unwrap());
+    drop(
+        schema(&[CASCADE_BASELINE])
+            .open_file(&path, "test")
+            .unwrap(),
+    );
     let mut upgraded = open(&path);
     schema(&[CASCADE_BASELINE, CASCADE_REPLACE])
         .upgrade(&mut upgraded, "test")
@@ -398,7 +404,9 @@ fn fresh_creation_matches_successive_upgrades_before_a_rebuild() {
 
     let expected = canonical(&fresh);
     assert!(
-        expected.iter().any(|line| line == "parents: Integer(1), Text(\"kept\")")
+        expected
+            .iter()
+            .any(|line| line == "parents: Integer(1), Text(\"kept\")")
             && !expected.iter().any(|line| line.starts_with("children:")),
         "{expected:#?}"
     );
@@ -412,7 +420,10 @@ fn fresh_creation_matches_successive_upgrades_before_a_rebuild() {
             .query_row("SELECT count(*) FROM children", [], |r| r.get(0))
             .unwrap();
         assert_eq!(children, 0, "deleting the parent cascades");
-        assert!(db.execute("INSERT INTO children VALUES(3, 99)", []).is_err());
+        assert!(
+            db.execute("INSERT INTO children VALUES(3, 99)", [])
+                .is_err()
+        );
     }
 }
 
@@ -457,7 +468,10 @@ fn a_file_store_is_created_only_with_write_ahead_logging() {
     let path = dir.path().join("store.sqlite3");
     let mut db = open(&path);
     let error = schema(&[FIRST]).open(&mut db, "test").unwrap_err();
-    assert!(error.to_string().contains("write-ahead logging"), "{error:#}");
+    assert!(
+        error.to_string().contains("write-ahead logging"),
+        "{error:#}"
+    );
     assert_eq!(schema(&[FIRST]).inspect(&db).unwrap(), State::Empty);
 }
 
