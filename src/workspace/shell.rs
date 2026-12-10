@@ -1951,6 +1951,27 @@ impl Shell {
                             });
                         }),
                     )
+                    .item(PopupMenuItem::new("About Dekzer").on_click(|_, w, cx| {
+                        w.open_dialog(cx, |dialog, _, cx| {
+                            const VERSION: &str = concat!("Version ", env!("CARGO_PKG_VERSION"));
+                            dialog.w(px(300.)).title("About Dekzer").child(
+                                h_flex()
+                                    .gap_3()
+                                    .child(img("brand/luminous-graphite-96.png").size(px(48.)))
+                                    .child(
+                                        v_flex().child("Dekzer").child(
+                                            div()
+                                                .id("about-version")
+                                                .role(Role::Label)
+                                                .aria_label(VERSION)
+                                                .text_sm()
+                                                .text_color(materials(cx).text_muted)
+                                                .child(VERSION),
+                                        ),
+                                    ),
+                            )
+                        });
+                    }))
                     .separator()
                     .item(PopupMenuItem::new("Hide to Tray").disabled(!tray).on_click(
                         move |_, w, cx| {

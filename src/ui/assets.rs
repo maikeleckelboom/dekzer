@@ -110,6 +110,7 @@ impl AssetSource for Assets {
             ($($name:literal),*)=>{match path {$($name=>Some(include_bytes!(concat!("../../assets/",$name)).as_slice()),)* _=>None}}
         }
         let custom = embedded!(
+            "brand/luminous-graphite-96.png",
             "icons/heart-fill.svg",
             "icons/play-fill.svg",
             "icons/playback-play.svg",

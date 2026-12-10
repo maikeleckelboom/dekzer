@@ -2,7 +2,7 @@ fn main() {
     #[cfg(windows)]
     {
         println!("cargo:rerun-if-changed=assets/dekzer.rc");
-        println!("cargo:rerun-if-changed=assets/brand/dekzer.ico");
+        println!("cargo:rerun-if-changed=assets/brand/luminous-graphite.ico");
         println!("cargo:rerun-if-changed=assets/dekzer.manifest");
         embed_resource::compile_for_everything("assets/dekzer.rc", embed_resource::NONE)
             .manifest_required()
