@@ -21,7 +21,8 @@ from ctypes import wintypes as W
 
 from private_desktop import run
 from qualify_music_browser import close, panel, tabs, wait_for
-from qualify_spectrum import click_control, find_window, screenshot
+from qualify_spectrum import click_control, screenshot
+from ui_automation import MissingControl, window_query
 from workspace_layout import LAYOUT_VERSION
 
 user32 = C.windll.user32
@@ -30,10 +31,6 @@ user32 = C.windll.user32
 def control_rects(hwnd, labels, min_y=None, *, focus=False):
     """Find the first control named each label and optionally focus it."""
     script = r"""
-$ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName UIAutomationClient
-Add-Type -AssemblyName UIAutomationTypes
-$root = [Windows.Automation.AutomationElement]::FromHandle([IntPtr]HWND)
 foreach ($label in (ConvertFrom-Json $env:DEKZER_CONTROL_LABELS)) {
     $match = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $label)
     $found = $root.FindAll([Windows.Automation.TreeScope]::Descendants, $match)
@@ -57,23 +54,16 @@ foreach ($label in (ConvertFrom-Json $env:DEKZER_CONTROL_LABELS)) {
     Write-Output ([int]$r.Height)
 }
 """
-    output = subprocess.check_output(
-        ["powershell", "-NoProfile", "-Command", script.replace("HWND", str(hwnd))],
-        env=dict(os.environ, DEKZER_CONTROL_LABELS=json.dumps(labels),
-                 DEKZER_CONTROL_MIN_Y="" if min_y is None else str(min_y),
-                 DEKZER_CONTROL_FOCUS="1" if focus else "0"),
-        creationflags=subprocess.CREATE_NO_WINDOW, timeout=20)
-    values = list(map(int, output.split()))
+    output = window_query(hwnd, script, timeout=20, DEKZER_CONTROL_LABELS=json.dumps(labels),
+                          DEKZER_CONTROL_MIN_Y="" if min_y is None else str(min_y),
+                          DEKZER_CONTROL_FOCUS="1" if focus else "0")
+    values = [int(value) for line in output for value in line.split()]
     return [tuple(values[i:i + 4]) for i in range(0, len(values), 4)]
 
 
 def accessibility(hwnd, labels):
     """Read the patterns Windows exposes for the controls of this window."""
     script = r"""
-[Console]::OutputEncoding = [Text.Encoding]::UTF8
-Add-Type -AssemblyName UIAutomationClient
-Add-Type -AssemblyName UIAutomationTypes
-$root = [Windows.Automation.AutomationElement]::FromHandle([IntPtr]HWND)
 $states = @{}
 foreach ($label in (ConvertFrom-Json $env:DEKZER_CONTROL_LABELS)) {
     $name = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $label)
@@ -96,11 +86,8 @@ foreach ($label in (ConvertFrom-Json $env:DEKZER_CONTROL_LABELS)) {
 }
 $states | ConvertTo-Json -Depth 5
 """
-    raw = subprocess.check_output(
-        ["powershell", "-NoProfile", "-Command", script.replace("HWND", str(hwnd))],
-        env=dict(os.environ, DEKZER_CONTROL_LABELS=json.dumps(labels)),
-        creationflags=subprocess.CREATE_NO_WINDOW, timeout=20)
-    return json.loads(raw)
+    raw = window_query(hwnd, script, timeout=20, DEKZER_CONTROL_LABELS=json.dumps(labels))
+    return json.loads("\n".join(raw))
 
 
 def press(hwnd, key):
@@ -150,7 +137,7 @@ def reverse_tab(hwnd):
 def try_rect(hwnd, label, min_y=None):
     try:
         return control_rects(hwnd, [label], min_y)[0]
-    except subprocess.CalledProcessError:
+    except MissingControl:
         return None
 
 

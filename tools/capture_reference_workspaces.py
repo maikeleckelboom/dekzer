@@ -37,6 +37,7 @@ from private_desktop import run
 from qualify_music_browser import close, panel, tabs, wait_for
 from qualify_spectrum import click_control, screenshot
 from workspace_layout import LAYOUT_VERSION
+from ui_automation import window_query
 
 user32 = C.windll.user32
 RATE = 44100
@@ -202,30 +203,16 @@ def launch(exe, profile, center, scale, *, workspace=None, source=None):
         return subprocess.Popen(args, env=env, stdout=log, stderr=log)
 
 
-UIA_PRELUDE = r"""
-[Console]::OutputEncoding = [Text.Encoding]::UTF8
-Add-Type -AssemblyName UIAutomationClient
-Add-Type -AssemblyName UIAutomationTypes
-$root = [Windows.Automation.AutomationElement]::FromHandle([IntPtr][long]$env:DEKZER_WINDOW)
-"""
-
-
-def powershell(hwnd, script, **env):
-    probe = subprocess.run(["powershell", "-NoProfile", "-Command", UIA_PRELUDE + script],
-                           env=dict(os.environ, DEKZER_WINDOW=str(hwnd), **{k: str(v) for k, v in env.items()}),
-                           creationflags=subprocess.CREATE_NO_WINDOW, timeout=30, text=True, encoding="utf-8",
-                           capture_output=True)
-    return probe.stdout.splitlines()
-
-
 def named_controls(hwnd, top=-10**6, bottom=10**6):
     """Every named UIA element whose top edge lies in [top, bottom) screen pixels."""
-    lines = powershell(hwnd, r"""
+    lines = window_query(hwnd, r"""
 $all = $root.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition)
 foreach ($e in $all) {
-    $b = $e.Current.BoundingRectangle
-    if ($e.Current.Name -and $b.Width -gt 0 -and $b.Y -ge [int]$env:DEKZER_TOP -and $b.Y -lt [int]$env:DEKZER_BOTTOM) {
-        "{0}|{1}|{2}|{3}|{4}|{5}" -f $e.Current.Name, [int]$b.X, [int]$b.Y, [int]$b.Width, [int]$b.Height, $e.Current.ControlType.ProgrammaticName
+    # An element removed after FindAll is absent now; any other error fails the query.
+    try { $c = $e.Current } catch [Windows.Automation.ElementNotAvailableException] { continue }
+    $b = $c.BoundingRectangle
+    if ($c.Name -and $b.Width -gt 0 -and $b.Y -ge [int]$env:DEKZER_TOP -and $b.Y -lt [int]$env:DEKZER_BOTTOM) {
+        "{0}|{1}|{2}|{3}|{4}|{5}" -f $c.Name, [int]$b.X, [int]$b.Y, [int]$b.Width, [int]$b.Height, $c.ControlType.ProgrammaticName
     }
 }
 """, DEKZER_TOP=top, DEKZER_BOTTOM=bottom)
@@ -239,7 +226,7 @@ foreach ($e in $all) {
 
 def focused_name(hwnd):
     """The element of this window that holds keyboard focus."""
-    lines = powershell(hwnd, r"""
+    lines = window_query(hwnd, r"""
 $c = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::HasKeyboardFocusProperty, $true)
 $f = $root.FindFirst([Windows.Automation.TreeScope]::Descendants, $c)
 if ($f) { "{0}|{1}" -f $f.Current.Name, $f.Current.ControlType.ProgrammaticName }
@@ -398,7 +385,7 @@ def split_journey(exe, output, profile, center, results):
 
 def focus(hwnd, name):
     """Give keyboard focus to the first control called `name`."""
-    lines = powershell(hwnd, r"""
+    lines = window_query(hwnd, r"""
 $c = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $env:DEKZER_NAME)
 $e = $root.FindFirst([Windows.Automation.TreeScope]::Descendants, $c)
 if ($e) { $e.SetFocus(); "ok" }
@@ -409,7 +396,7 @@ if ($e) { $e.SetFocus(); "ok" }
 
 def selected_tab(hwnd, names):
     """Which of the tabs `names` is selected."""
-    lines = powershell(hwnd, r"""
+    lines = window_query(hwnd, r"""
 $tab = [Windows.Automation.PropertyCondition]::new(
     [Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::TabItem)
 foreach ($name in (ConvertFrom-Json $env:DEKZER_NAMES)) {

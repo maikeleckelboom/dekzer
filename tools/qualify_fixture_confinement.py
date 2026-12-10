@@ -20,6 +20,7 @@ from capture_music_presentation import settings
 from private_desktop import run, verify_worker
 from qualify_music_browser import close, launch, wait_for
 from qualify_spectrum import control_centers
+from ui_automation import MissingControl
 from workspace_layout import LAYOUT_VERSION
 
 ROOT_NAME = "Confinement Root"
@@ -54,7 +55,7 @@ def opens_fixture(exe, profile, workspace):
         hwnd, _ = wait_for(process, SENTINEL, timeout=25)
         try:
             control_centers(hwnd, [OUTSIDE_NAME])
-        except subprocess.CalledProcessError:
+        except MissingControl:
             return True
         raise AssertionError("A folder outside the fixture root appeared")
     finally:

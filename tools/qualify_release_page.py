@@ -9,12 +9,13 @@ import traceback
 
 from capture_interface import accessibility, control_rects, held_modifier, hover, modified_key, press
 from capture_music_presentation import scenarios, seed, settings
-from capture_reference_workspaces import capture, named_controls, powershell, resize
+from capture_reference_workspaces import capture, named_controls, resize
 from private_desktop import run, verify_worker
 from qualify_identities import until
 from qualify_music_browser import browser_states, click, close, history, launch, right_click, wait_for
 from qualify_spectrum import click_control, print_window
 from qualify_waveform import screen_point, wheel
+from ui_automation import window_query
 
 
 def heart_contrast(hwnd, bounds):
@@ -29,7 +30,7 @@ def heart_contrast(hwnd, bounds):
 
 
 def selected_rows(hwnd):
-    return powershell(hwnd, r"""
+    return window_query(hwnd, r"""
 $rows = [Windows.Automation.PropertyCondition]::new(
     [Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::DataItem)
 foreach ($row in $root.FindAll([Windows.Automation.TreeScope]::Descendants, $rows)) {

@@ -13,10 +13,8 @@ only read.
 import argparse
 import ctypes as C
 import json
-import os
 from pathlib import Path
 import sqlite3
-import subprocess
 import sys
 import time
 import traceback
@@ -27,6 +25,7 @@ from capture_interface import control_rects, press
 from private_desktop import run
 from qualify_music_browser import close, launch, panel, right_click, tabs, wait_for
 from qualify_spectrum import click_control, control_centers, find_window, screenshot
+from ui_automation import MissingControl, window_query
 from workspace_layout import LAYOUT_VERSION
 
 
@@ -52,17 +51,12 @@ def rows(output, playlist):
 def sidebar_row(hwnd, label):
     """The leftmost control named `label` below the tabs: its Library row."""
     script = r"""
-Add-Type -AssemblyName UIAutomationClient
-Add-Type -AssemblyName UIAutomationTypes
-$root = [Windows.Automation.AutomationElement]::FromHandle([IntPtr]HWND)
 $match = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $env:DEKZER_LABEL)
 $all = $root.FindAll([Windows.Automation.TreeScope]::Descendants, $match)
 for ($i=0; $i -lt $all.Count; $i++) { $r = $all.Item($i).Current.BoundingRectangle; Write-Output ("{0} {1} {2} {3}" -f [int]$r.X,[int]$r.Y,[int]$r.Width,[int]$r.Height) }
 """
-    found = subprocess.check_output(["powershell", "-NoProfile", "-Command", script.replace("HWND", str(hwnd))],
-                                    env=dict(os.environ, DEKZER_LABEL=label), text=True,
-                                    creationflags=subprocess.CREATE_NO_WINDOW, timeout=20)
-    rects = [tuple(map(int, line.split())) for line in found.splitlines() if line.strip()]
+    found = window_query(hwnd, script, timeout=20, DEKZER_LABEL=label)
+    rects = [tuple(map(int, line.split())) for line in found if line.strip()]
     top = min(r[1] for r in rects) + 1
     x, y, w, h = min((r for r in rects if r[1] > top and r[2] > 0), key=lambda r: r[0])
     return W.POINT(x + w // 2, y + h // 2)
@@ -143,7 +137,7 @@ def present(process, label):
     try:
         control_centers(find_window(process.pid), [label])
         return True
-    except subprocess.CalledProcessError:
+    except MissingControl:
         return False
 
 

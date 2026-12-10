@@ -23,10 +23,11 @@ from pathlib import Path
 
 from capture_interface import modified_key
 from capture_reference_workspaces import (capture, focused_name, launch, named_controls, play, playing,
-                                          powershell, press, resize, seed, tabs_shown, workspaces)
+                                          press, resize, seed, tabs_shown, workspaces)
 from private_desktop import run
 from qualify_music_browser import close, wait_for
 from qualify_spectrum import click_control
+from ui_automation import window_query
 
 PAGES = ["Appearance", "Playback", "Audio", "Workspace", "Window", "Keyboard"]
 BACK = "Back to Workspace"
@@ -64,7 +65,7 @@ def choice(hwnd, group, value):
 
 def selected_choice(hwnd, group, value):
     """Read the selected state Windows exposes for a named radio option."""
-    lines = powershell(hwnd, r"""
+    lines = window_query(hwnd, r"""
 $name = [Windows.Automation.AutomationElement]::NameProperty
 $groups = $root.FindAll([Windows.Automation.TreeScope]::Descendants,
     [Windows.Automation.PropertyCondition]::new($name, $env:DEKZER_GROUP))

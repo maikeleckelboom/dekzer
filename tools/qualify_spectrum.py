@@ -13,6 +13,7 @@ import time
 import sys
 
 from PIL import Image, ImageFilter, ImageStat
+from ui_automation import window_query
 from workspace_layout import LAYOUT_VERSION
 
 user32 = C.windll.user32
@@ -231,9 +232,6 @@ def profile(scenario, source):
 def control_centers(hwnd, labels, *, min_y=None, min_x=None, role=None):
     # Query once. Every input message below targets this private HWND.
     script = r"""
-Add-Type -AssemblyName UIAutomationClient
-Add-Type -AssemblyName UIAutomationTypes
-$root = [Windows.Automation.AutomationElement]::FromHandle([IntPtr]HWND)
 foreach ($label in (ConvertFrom-Json $env:DEKZER_CONTROL_LABELS)) {
     $match = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $label)
     if ($env:DEKZER_CONTROL_ROLE) {
@@ -261,13 +259,11 @@ foreach ($label in (ConvertFrom-Json $env:DEKZER_CONTROL_LABELS)) {
     Write-Output ([int]($r.Y+$r.Height/2))
 }
 """
-    output = subprocess.check_output(["powershell", "-NoProfile", "-Command", script.replace("HWND", str(hwnd))],
-                                     env=dict(os.environ, DEKZER_CONTROL_LABELS=json.dumps(labels),
-                                              DEKZER_CONTROL_MIN_Y='' if min_y is None else str(min_y),
-                                              DEKZER_CONTROL_MIN_X='' if min_x is None else str(min_x),
-                                              DEKZER_CONTROL_ROLE=role or ''),
-                                     creationflags=subprocess.CREATE_NO_WINDOW, timeout=15)
-    coords = list(map(int, output.split()))
+    output = window_query(hwnd, script, timeout=15, DEKZER_CONTROL_LABELS=json.dumps(labels),
+                          DEKZER_CONTROL_MIN_Y='' if min_y is None else str(min_y),
+                          DEKZER_CONTROL_MIN_X='' if min_x is None else str(min_x),
+                          DEKZER_CONTROL_ROLE=role or '')
+    coords = [int(value) for line in output for value in line.split()]
     return [W.POINT(x, y) for x, y in zip(coords[::2], coords[1::2], strict=True)]
 
 

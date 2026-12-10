@@ -19,11 +19,12 @@ from ctypes import wintypes as W
 from pathlib import Path
 
 from capture_interface import accessibility, hover, modified_key
-from capture_reference_workspaces import (capture, drag, focus, launch, named_controls, play, playing, powershell,
+from capture_reference_workspaces import (capture, drag, focus, launch, named_controls, play, playing,
                                           press, resize, seed, workspaces)
 from private_desktop import run
 from qualify_music_browser import click, close, right_click, wait_for
 from qualify_spectrum import click_control
+from ui_automation import window_query
 
 user32 = C.windll.user32
 SLIDER = "Playback position"
@@ -32,7 +33,7 @@ TOGGLE = "Show Overview Waveform"
 
 def value(hwnd, name):
     """The value a control reports through UI Automation."""
-    lines = powershell(hwnd, r"""
+    lines = window_query(hwnd, r"""
 $c = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $env:DEKZER_NAME)
 $e = $root.FindFirst([Windows.Automation.TreeScope]::Descendants, $c)
 $p = $null

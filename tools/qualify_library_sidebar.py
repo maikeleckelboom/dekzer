@@ -8,7 +8,6 @@ import ctypes as C
 import json
 import os
 from pathlib import Path
-import subprocess
 import sys
 import time
 import traceback
@@ -20,6 +19,7 @@ from qualify_music_browser import right_click
 from private_desktop import run
 from qualify_music_browser import browser_states, close, launch, layout_regions, profile, wait_for
 from qualify_spectrum import click_control, control_centers, find_window, screenshot
+from ui_automation import MissingControl
 from ctypes import wintypes as W
 
 
@@ -38,7 +38,7 @@ def present(process, label):
     try:
         control_centers(hwnd, [label])
         return True
-    except subprocess.CalledProcessError:
+    except MissingControl:
         return False
 
 

@@ -17,6 +17,7 @@ import traceback
 from private_desktop import run, verify_worker
 from qualify_spectrum import click_control, control_centers, find_window, screenshot
 from ctypes import wintypes as W
+from ui_automation import QueryError, window_query
 from workspace_layout import LAYOUT_VERSION
 
 
@@ -49,7 +50,7 @@ def wait_for(process, label=None, min_y=None, timeout=12, *, min_x=None, role=No
         if hwnd:
             try:
                 return hwnd, control_centers(hwnd, [label], min_y=min_y, min_x=min_x, role=role)[0]
-            except subprocess.CalledProcessError as exc:
+            except QueryError as exc:
                 last_error = exc
         time.sleep(0.1)
     raise RuntimeError(f"Native window did not show {label!r}") from last_error
@@ -213,10 +214,6 @@ def favorites_journey(exe, output):
 
 def toolbar_geometry(hwnd):
     script = r"""
-Add-Type -AssemblyName UIAutomationClient
-Add-Type -AssemblyName UIAutomationTypes
-$ErrorActionPreference = 'Stop'
-$root = [Windows.Automation.AutomationElement]::FromHandle([IntPtr][long]$env:DEKZER_RESIZE_WINDOW)
 foreach ($label in @("Location", "Earlier locations", "Filter this view")) {
     $match = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $label)
     foreach ($entry in $root.FindAll([Windows.Automation.TreeScope]::Descendants, $match)) {
@@ -229,14 +226,7 @@ foreach ($label in @("Location", "Earlier locations", "Filter this view")) {
     }
 }
 """
-    probe = subprocess.run(
-        ["powershell", "-NoProfile", "-Command", script],
-        env=dict(os.environ, DEKZER_RESIZE_WINDOW=str(hwnd)),
-        creationflags=subprocess.CREATE_NO_WINDOW, timeout=15, text=True, capture_output=True,
-    )
-    if probe.returncode:
-        raise RuntimeError(probe.stderr.strip())
-    entries = [line.split("|") for line in probe.stdout.splitlines()]
+    entries = [line.split("|") for line in window_query(hwnd, script, timeout=15)]
     # Both browser toolbars share this row. Assign disclosures and filters
     # to the location on their left, before the next browser's location.
     locations = sorted((int(x), int(width)) for name, x, width in entries if name == "Location")

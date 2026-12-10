@@ -24,6 +24,7 @@ from qualify_artwork_carousel import expect_position, find_states, write_scans
 from qualify_identities import until
 from qualify_music_browser import click, close, launch, right_click, tabs, wait_for
 from qualify_spectrum import click_control, print_window
+from ui_automation import MissingControl
 from workspace_layout import LAYOUT_VERSION
 
 # Page Down steps forward whichever way the panel's sequence runs.
@@ -226,7 +227,7 @@ def journey(exe, test_exe, output):
 def try_rects(hwnd, label):
     try:
         return control_rects(hwnd, [label])
-    except Exception:
+    except MissingControl:
         return None
 
 
