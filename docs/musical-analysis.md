@@ -41,7 +41,7 @@ A missing prerequisite inherits execution interest from runnable consumers. Paus
 
 ## Frontend integration
 
-The desktop adapter adds bounded catalog-and-track observation, profile totals and scope-explicit commands. Music Browser cells and inspectors use viewport observations. The Analysis panel owns its request list and member pages. [Frontend integration](analysis-observation-frontend.md)
+The desktop adapter adds bounded catalog-and-track observation, profile totals and scope-explicit commands. Music Browser cells and inspectors use viewport observations. The Activity panel owns its request list and member pages. [Frontend integration](analysis-observation-frontend.md)
 
 Read engine descriptors and validate outputs against a bound target. Use `availability` for lightweight indexed presence. `Committed` describes an artifact for that bound revision. It records the verification at publication. Rebinding the live source and opening the typed payload supply fresh source and integrity checks.
 

@@ -1,4 +1,4 @@
-"""Exercise the native row inspector, analysis commands and Analysis panel on a private desktop."""
+"""Exercise the native row inspector, analysis commands and Activity panel on a private desktop."""
 import argparse
 import ctypes
 import json
