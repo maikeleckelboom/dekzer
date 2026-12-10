@@ -6,6 +6,7 @@ that lists rows (the playback trace's navigation_to_rows_max_us). Only the
 second excludes the automation's own process and tree queries.
 """
 import argparse
+from contextlib import closing
 import csv
 import json
 import os
@@ -24,11 +25,11 @@ from qualify_spectrum import click_control, control_centers
 CARDINALITY = 40960
 
 
-def detached_catalog(profile):
+def detached_catalog(profile, cardinality=CARDINALITY):
     # Model an indexed drive that is absent during startup. The real audio
     # played in this journey comes from the separate, online CUE fixture.
     music = profile / "Detached collection"
-    with sqlite3.connect(profile / "dekzer-library.sqlite3") as db:
+    with closing(sqlite3.connect(profile / "dekzer-library.sqlite3")) as db, db:
         root = db.execute("INSERT INTO roots(path,path_key,name,added_at) VALUES (?,?,?,1)",
                           (str(music), str(music).lower(), music.name)).lastrowid
         db.execute("""
@@ -36,9 +37,9 @@ def detached_catalog(profile):
             INSERT INTO files(id,path,path_key,name,kind,root_id,size,modified)
             SELECT i+100000, ?||printf('/scale-%06d.wav',i), ?||printf('/scale-%06d.wav',i),
                    printf('scale-%06d.wav',i),0,?,400,1 FROM n
-            """, (CARDINALITY, str(music), str(music).lower(), root))
+            """, (cardinality, str(music), str(music).lower(), root))
         db.execute("""
-            INSERT INTO artists(id,key,name)
+            INSERT INTO artist_credits(id,key,name)
             SELECT id,printf('aa artist %06d',id-100000),printf('AA Artist %06d',id-100000)
             FROM files WHERE root_id=?""", (root,))
         db.execute("""
@@ -50,7 +51,7 @@ def detached_catalog(profile):
                                title_key,artist_key,album_key,search,added_at)
             SELECT f.id,0,f.id,f.root_id,a.id,f.name,p.name,a.title,'WAV',f.name,p.key,
                    lower(a.title),f.path,1
-            FROM files f JOIN artists p ON p.id=f.id JOIN discs a ON a.id=f.id
+            FROM files f JOIN artist_credits p ON p.id=f.id JOIN discs a ON a.id=f.id
             WHERE f.root_id=?""", (root,))
 
 
