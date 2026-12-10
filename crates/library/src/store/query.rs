@@ -814,6 +814,7 @@ impl Store {
                  LEFT JOIN artist_credits source_credit ON source_credit.id=t.performer_credit_id
                  LEFT JOIN artist_credit_members performer ON performer.credit=t.performer_credit_id AND performer.position=0 AND t.root_id IS NOT NULL
                     AND NOT EXISTS (SELECT 1 FROM artist_credit_members next WHERE next.credit=performer.credit AND next.position>0)
+                 LEFT JOIN artist_links link ON link.source=performer.artist
                  WHERE {key} IN ({marks}) {scope_filter}"
             );
             let mut stmt = self.db.prepare_cached(&sql)?;

@@ -76,6 +76,23 @@ CREATE TRIGGER artist_primary_name AFTER INSERT ON artists BEGIN
     INSERT INTO artist_aliases(artist,name,key) VALUES(new.id,new.name,coalesce(new.provisional_key,lower(new.name)));
 END;
 
+-- One explicit decision covers every use of a credited identity, including future
+-- ingestion. A flat group has one browse destination. Removing a link restores
+-- the original membership without touching observed names or personal Track IDs.
+CREATE TABLE artist_links (
+    source INTEGER PRIMARY KEY REFERENCES artists(id),
+    target INTEGER NOT NULL REFERENCES artists(id),
+    CHECK(source <> target)
+) STRICT;
+CREATE INDEX artist_links_target ON artist_links(target,source);
+CREATE TRIGGER artist_links_flat BEFORE INSERT ON artist_links
+WHEN EXISTS(SELECT 1 FROM artist_links WHERE source=new.target OR target=new.source)
+BEGIN SELECT raise(ABORT,'Separate the credited names before regrouping them'); END;
+
+CREATE VIEW artist_sources(artist,source) AS
+    SELECT id,id FROM artists WHERE id NOT IN (SELECT source FROM artist_links)
+    UNION ALL SELECT target,source FROM artist_links;
+
 CREATE TABLE artist_credits (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL CHECK(trim(name) <> ''),
@@ -173,6 +190,7 @@ CREATE TABLE track_artist_edits (
     PRIMARY KEY(track,observed)
 ) STRICT, WITHOUT ROWID;
 
+CREATE INDEX tracks_album_performer ON tracks(album_artist_credit_id) WHERE present=1 AND root_id IS NOT NULL;
 CREATE INDEX tracks_performer ON tracks(performer_credit_id,disc_id) WHERE present=1 AND root_id IS NOT NULL;
 
 -- User-owned data. RESTRICT keeps every referenced track alive through
@@ -297,6 +315,12 @@ WHEN old.name IS NOT new.name BEGIN
     INSERT INTO roots_fts(roots_fts, rowid, name) VALUES('delete', old.id, old.name);
     INSERT INTO roots_fts(rowid, name) VALUES(new.id, new.name);
 END;
+
+CREATE VIRTUAL TABLE tracks_terms USING fts5vocab(tracks_fts,'row');
+CREATE VIRTUAL TABLE artist_names_terms USING fts5vocab(artist_names_fts,'row');
+CREATE VIRTUAL TABLE discs_terms USING fts5vocab(discs_fts,'row');
+CREATE VIRTUAL TABLE playlists_terms USING fts5vocab(playlists_fts,'row');
+CREATE VIRTUAL TABLE roots_terms USING fts5vocab(roots_fts,'row');
 
 -- Personal activity survives catalog detachment and source relocation. The
 -- snapshot describes the Track as it was at the time of playback.

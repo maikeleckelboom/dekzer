@@ -91,6 +91,10 @@ const SECTIONS: &[(&str, &str)] = &[
          LEFT JOIN images m ON m.file = i.image ORDER BY i.kind, i.subject",
     ),
     (
+        "linked artists",
+        "SELECT l.source,s.name,l.target,t.name FROM artist_links l JOIN artists s ON s.id=l.source JOIN artists t ON t.id=l.target ORDER BY l.source",
+    ),
+    (
         "confirmed artists",
         "SELECT id,name FROM artists WHERE provisional_key IS NULL ORDER BY id",
     ),

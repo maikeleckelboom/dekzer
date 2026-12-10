@@ -130,14 +130,14 @@ const LIVE_ALBUM: &str = "a.is_release=1 AND a.root_id IS NOT NULL AND EXISTS (
     SELECT 1 FROM tracks t WHERE t.disc_id=a.id AND t.root_id=a.root_id AND t.present=1)";
 
 fn members(artist: &str) -> String {
-    format!("SELECT credit FROM artist_credit_members WHERE artist={artist}")
+    format!("SELECT credit FROM artist_credit_members WHERE artist IN (SELECT source FROM artist_sources WHERE artist={artist})")
 }
 
 pub(super) fn active() -> String {
     format!("(EXISTS (SELECT 1 FROM artist_credit_members m JOIN tracks t ON t.performer_credit_id=m.credit
-               WHERE m.artist=p.id AND {LIVE}) OR EXISTS (
+               WHERE m.artist IN (SELECT source FROM artist_sources WHERE artist=p.id) AND {LIVE}) OR EXISTS (
         SELECT 1 FROM artist_credit_members m JOIN discs a ON a.album_artist_credit_id=m.credit
-        WHERE m.artist=p.id AND {LIVE_ALBUM}))")
+        WHERE m.artist IN (SELECT source FROM artist_sources WHERE artist=p.id) AND {LIVE_ALBUM}))")
 }
 
 impl Store {
@@ -157,18 +157,18 @@ impl Store {
         mut visit: impl FnMut(ArtistRow) -> Result<()>,
     ) -> Result<()> {
         let sql = format!("SELECT p.id,p.name,
-            (SELECT count(*) FROM (SELECT DISTINCT credit FROM artist_credit_members WHERE artist=p.id) m JOIN tracks t ON t.performer_credit_id=m.credit WHERE {LIVE}),
+            (SELECT count(*) FROM (SELECT DISTINCT credit FROM artist_credit_members WHERE artist IN (SELECT source FROM artist_sources WHERE artist=p.id)) m JOIN tracks t ON t.performer_credit_id=m.credit WHERE {LIVE}),
             (SELECT count(*) FROM (
                 SELECT coalesce(d.first_id,a.id) FROM (
                     SELECT DISTINCT t.disc_id FROM artist_credit_members m
-                    JOIN tracks t ON t.performer_credit_id=m.credit WHERE m.artist=p.id AND {LIVE}
+                    JOIN tracks t ON t.performer_credit_id=m.credit WHERE m.artist IN (SELECT source FROM artist_sources WHERE artist=p.id) AND {LIVE}
                 ) performed JOIN discs a ON a.id=performed.disc_id AND a.is_release=1
                 LEFT JOIN release_discs d ON d.disc_id=a.id
                 UNION
                 SELECT coalesce(d.first_id,a.id) FROM artist_credit_members m JOIN discs a ON a.album_artist_credit_id=m.credit
-                LEFT JOIN release_discs d ON d.disc_id=a.id WHERE m.artist=p.id AND {LIVE_ALBUM}
+                LEFT JOIN release_discs d ON d.disc_id=a.id WHERE m.artist IN (SELECT source FROM artist_sources WHERE artist=p.id) AND {LIVE_ALBUM}
             ))
-            FROM artists p WHERE (?1='' OR EXISTS (SELECT 1 FROM artist_aliases n WHERE n.artist=p.id AND instr(n.key,?1)>0))
+            FROM artists p WHERE (?1='' OR EXISTS (SELECT 1 FROM artist_aliases n WHERE n.artist IN (SELECT source FROM artist_sources WHERE artist=p.id) AND instr(n.key,?1)>0))
             AND {} ORDER BY coalesce(p.provisional_key,lower(p.name)),p.id", active());
         let mut stmt = self.db.prepare_cached(&sql)?;
         let rows = stmt.query_map([search.trim().to_lowercase()], |r| {
@@ -305,5 +305,24 @@ impl Store {
         }
         tx.commit()?;
         Ok(ArtistCreditId(credit))
+    }
+}
+
+impl Store {
+    /// Compare the observed link inside the write transaction, including undo.
+    pub fn set_artist_link(&self, source: ArtistId, previous: Option<ArtistId>, target: Option<ArtistId>) -> Result<()> {
+        let tx = WriteTransaction::begin(&self.db)?;
+        let current: Option<i64> = tx.query_row("SELECT target FROM artist_links WHERE source=?1", [source.0], |r| r.get(0)).optional()?;
+        ensure!(current == previous.map(|id| id.0), "This credited name has changed.");
+        tx.execute("DELETE FROM artist_links WHERE source=?1", [source.0])?;
+        if let Some(target) = target {
+            tx.execute("INSERT INTO artist_links(source,target) VALUES(?1,?2)", (source.0,target.0))?;
+        }
+        tx.commit()
+    }
+
+    pub fn linked_names(&self, artist: ArtistId) -> Result<Vec<(ArtistId,String)>> {
+        Ok(self.db.prepare_cached("SELECT a.id,a.name FROM artist_links l JOIN artists a ON a.id=l.source WHERE l.target=?1 ORDER BY a.name,a.id")?
+            .query_map([artist.0], |r| Ok((ArtistId(r.get(0)?),r.get(1)?)))?.collect::<rusqlite::Result<_>>()?)
     }
 }

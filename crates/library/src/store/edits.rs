@@ -31,6 +31,7 @@ impl Direction {
 pub enum Domain {
     Marks,
     CollectionName,
+    ArtistLinks,
 }
 
 struct Table {
@@ -38,7 +39,8 @@ struct Table {
     name: &'static str,
     columns: &'static [&'static str],
 }
-const TABLES: [Table; 3] = [
+const TABLES: [Table; 4] = [
+    Table { name: "artist_links", domain: Domain::ArtistLinks, columns: &["source","target"] },
     Table {
         name: "likes",
         domain: Domain::Marks,
