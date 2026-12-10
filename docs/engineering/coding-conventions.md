@@ -245,7 +245,11 @@ native journey.
   Tests run in parallel; serialize only a genuinely exclusive resource,
   such as the output device.
 - Every `#[ignore = "…"]` says what it needs. Opt-in measurements and
-  hardware checks run explicitly, by name, with `--ignored`.
+  hardware checks run explicitly, by package and full name, with
+  `--exact --ignored`. Without `-p`, Cargo tests only the root package, and
+  a filter that matches nothing still exits 0: a selection that runs no test
+  proves nothing. Scripts run selections through `tools/libtest.py`, which
+  requires exactly one passing test.
 - Extend meaningful existing coverage before adding a scenario. Add a test
   for a contract a change creates or a named gap in
   [mechanisms](mechanisms.md); consolidate tests that prove the same thing.
@@ -254,7 +258,7 @@ native journey.
 | --- | --- | --- |
 | Focused | `cargo test --locked -p <crate> <filter>` | One owner's unit and integration tests |
 | Workspace | `cargo test --workspace --locked` | Every non-ignored test; the merge gate |
-| Opt-in | `cargo test --locked <name> -- --ignored --exact` | Hardware, NTFS, private-desktop and scale checks |
+| Opt-in | `cargo test --locked -p <crate> --lib <module::test> -- --exact --ignored` | Hardware, NTFS, private-desktop and scale checks |
 | Native journeys | `python -B tools/qualify_<journey>.py …` with `dekzer-qualification.exe` | Silent, isolated-profile interaction on a private desktop |
 | Static checks | `cargo fmt --check`, `cargo clippy … -D warnings`, `tools/check_names.py`, `tools/check_architecture.py`, `typos` | Format, lints, naming, feature graph and pins, spelling |
 | Development loop | `python tools/measure_dev_loop.py <output.json>` | Fixed edits timed against compile, link and execution |

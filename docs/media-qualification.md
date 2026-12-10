@@ -64,12 +64,12 @@ typos .
 cargo build --locked --release
 cargo build --locked --release -p media-core --example inspect
 python -B tools/qualify_media.py target/release/examples/inspect.exe NEW_CORPUS
-cargo test --release --locked encoded_formats_open_decode_and_seek -- --ignored --nocapture
+cargo test --release --locked -p audio-core --lib tests::encoded_formats_open_decode_and_seek -- --exact --ignored --nocapture
 cargo test --release --locked six_figure_collection_projection -- --ignored --nocapture
 cargo build --locked --release --features qualification --target-dir .local/native
-python -B tools/qualify_media_playback.py .local/native/release/dekzer.exe NEW_PROFILE_ROOT AUDIO_FILES
-python -B tools/qualify_waveform_scrub.py .local/native/release/dekzer.exe NEW_SCRUB_RUN
-python -B tools/qualify_catalog_playback.py .local/native/release/dekzer.exe TEST_EXECUTABLE NEW_CATALOG_RUN
+python -B tools/qualify_media_playback.py .local/native/release/dekzer-qualification.exe NEW_PROFILE_ROOT AUDIO_FILES
+python -B tools/qualify_waveform_scrub.py .local/native/release/dekzer-qualification.exe NEW_SCRUB_RUN
+python -B tools/qualify_catalog_playback.py .local/native/release/dekzer-qualification.exe TEST_EXECUTABLE NEW_CATALOG_RUN
 ```
 
 Use a new output directory per run. The corpus tool retains inputs and a JSON result for each case. The Windows large-file case uses NTFS sparse-file control. The native tools require the existing Python image and accessibility tooling. Supply files of at least ten seconds for the three-interval native observer. The standalone package also builds outside the Dekzer workspace with CMake and a C/C++ compiler for the pinned libopus dependency.

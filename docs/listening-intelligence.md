@@ -104,7 +104,7 @@ The optimized Windows fixture on a Ryzen 7 8845HS contains 100,000 catalog recor
 
 The fixture reconciled to 1,000,000 qualified plays, 25,000 listening hours, 100,000 recordings, 3,000 artist credits and 6,000 releases. The history view keeps one page of 100 occurrences. The browser holds ordered keys and hydrates visible tracks. The statistics reader processes bounded calendar ranges and uses materialized totals for all-time ranking. Totals and compact time-series results are published to the dock.
 
-Run `cargo test --locked --release listening_scale -- --ignored --nocapture` to reproduce the database measurements. Set `DEKZER_LISTENING_SCALE_DIR` to an existing scratch directory to keep a copy of that fixture for the native workload.
+Run `cargo test --locked --release -p library-core --lib store::listening::tests::listening_scale -- --exact --ignored --nocapture` to reproduce the database measurements. Set `DEKZER_LISTENING_SCALE_DIR` to an existing scratch directory to keep a copy of that fixture for the native workload.
 
 ## Audio measurements
 

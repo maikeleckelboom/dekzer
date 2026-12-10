@@ -62,5 +62,5 @@ Reproduce the isolated control run with the existing qualification flag and a fr
 
 ```powershell
 cargo build --release --locked --features qualification
-python tools/qualify_waveform.py target/release/dekzer.exe .local/waveform-mission/fixtures/control.wav .local/waveform-mission/native-replay
+python tools/qualify_waveform.py target/release/dekzer-qualification.exe .local/waveform-mission/fixtures/control.wav .local/waveform-mission/native-replay
 ```

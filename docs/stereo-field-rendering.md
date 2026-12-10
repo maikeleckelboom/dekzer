@@ -85,7 +85,7 @@ Build the live binary in a separate target directory and use a new output direct
 
 ```powershell
 cargo build --release --locked --features qualification --target-dir .local/live-target
-python tools/qualify_spectrum.py field .local/live-target/release/dekzer.exe C:/fixtures/disc.cue .local/live-field --exercise-resize
+python tools/qualify_spectrum.py field .local/live-target/release/dekzer-qualification.exe C:/fixtures/disc.cue .local/live-field --exercise-resize
 ```
 
 The reference photographs came from a source-instrumented player that held exactly two seconds of observed samples and recorded the GPUI geometry. That builder patched the pre-refactor single-executable layout and was retired with its capture tool; both are archived with the architecture refactor evidence outside the repository, with the recipe for a revision before 2bd93c6. The music fixture used two-second extracts at 12, 24 and 48 seconds of the local 60-second *Kick A Hole* excerpt; its post-observer hashes are in the capture manifest.

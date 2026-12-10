@@ -206,8 +206,8 @@ Unattended analysis policy and additional engine resource capabilities remain fu
 `tools/capture_reference_workspaces.py` opens the Listening, Library and Analysis reference workspaces on a private desktop with a seeded fixture library, generated artwork and a synthetic musical CD image. It captures them at 1440 × 900 and 1100 × 720 while the fixture plays silently. At the display's own scale it also records the Music Browser toolbar through a continuous window resize and a continuous divider drag, records the keyboard focus order, and checks that playback continues.
 
 ```powershell
-python tools/capture_reference_workspaces.py <dekzer.exe> <test.exe> <output>
-python tools/capture_reference_workspaces.py <dekzer.exe> <test.exe> <output> --scale 100 --journeys listening,library,analysis
+python tools/capture_reference_workspaces.py <dekzer-qualification.exe> <test.exe> <output>
+python tools/capture_reference_workspaces.py <dekzer-qualification.exe> <test.exe> <output> --scale 100 --journeys listening,library,analysis
 ```
 
 `--scale 100` runs the player DPI-unaware, so it lays out at 96 DPI whatever the display's scale; the tool sizes the window in the display's pixels and keeps only the player's own surface. Other scales need the display itself set to them. The player must be built with the `qualification` feature.

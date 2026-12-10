@@ -10,7 +10,7 @@ Build the qualification executable separately from the production player. Supply
 
 ~~~powershell
 cargo build --locked --release --features qualification
-python -B tools/qualify_waveform_parity.py --exe target/release/dekzer.exe --fixtures .local/waveform-parity/checkpoint --output .local/native-waveform-replay
+python -B tools/qualify_waveform_parity.py --exe target/release/dekzer-qualification.exe --fixtures .local/waveform-parity/checkpoint --output .local/native-waveform-replay
 ~~~
 
 Use a new output directory for each run. The harness creates an isolated profile, starts the headless native renderer on a private desktop, and records the graphics adapter. A missing or different file fails the gate. The result records the tested binary digest, baseline revisions, number of comparisons and differing paths. Regenerating expected digests requires independent approval of a new visual baseline.

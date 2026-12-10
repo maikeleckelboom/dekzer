@@ -67,10 +67,10 @@ Build the production and qualification players into separate targets. Use a new 
 ~~~powershell
 cargo build --release --locked --target-dir target/production-review
 cargo build --release --locked --features qualification --target-dir target/qualification
-python -B tools/qualify_overview_latency.py target/qualification/release/dekzer.exe "$flac" "$results/flac" --cues
-python -B tools/qualify_overview_latency.py target/qualification/release/dekzer.exe "$cdImageCue" "$results/cd" --disc
-python -B tools/qualify_overview_latency.py target/qualification/release/dekzer.exe "$mp3" "$results/mp3"
-python -B tools/qualify_overview_latency.py target/qualification/release/dekzer.exe "$multiFileCue" "$results/multi" --disc --cues
+python -B tools/qualify_overview_latency.py target/qualification/release/dekzer-qualification.exe "$flac" "$results/flac" --cues
+python -B tools/qualify_overview_latency.py target/qualification/release/dekzer-qualification.exe "$cdImageCue" "$results/cd" --disc
+python -B tools/qualify_overview_latency.py target/qualification/release/dekzer-qualification.exe "$mp3" "$results/mp3"
+python -B tools/qualify_overview_latency.py target/qualification/release/dekzer-qualification.exe "$multiFileCue" "$results/multi" --disc --cues
 ~~~
 
 From a Visual Studio Developer Command Prompt, compile the independent observer with `cl /nologo /EHsc /std:c++17 /O2 tools\overviewPresentProbe.cpp d3d11.lib dxgi.lib user32.lib`. Pass `--warm-profile "$results/flac" --cues --foreground-probe PATH` to the latency driver for the foreground comparison. Instrument the original PR head with the supplied patch when reproducing the baseline. [Baseline instrumentation](evidence/waveform/overview-baseline.patch)

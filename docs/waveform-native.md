@@ -64,7 +64,7 @@ wheel events against the first changed viewport and the scene paint carrying
 that span. It writes the raw QPC trace and per-event results to a fresh profile.
 
 ```powershell
-python -B tools/qualify_waveform_wheel.py target/release/dekzer.exe .local/paused-wheel
+python -B tools/qualify_waveform_wheel.py target/release/dekzer-qualification.exe .local/paused-wheel
 ```
 
 ## Derived data

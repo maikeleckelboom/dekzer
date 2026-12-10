@@ -19,7 +19,7 @@ choices. [Captured player menu](https://github.com/maikeleckelboom/dekzer/blob/0
 
 ~~~powershell
 cargo build --release --locked --features qualification
-python -B tools/qualify_waveform_zoom.py target/release/dekzer.exe .local/zoom-up --axis up
+python -B tools/qualify_waveform_zoom.py target/release/dekzer-qualification.exe .local/zoom-up --axis up
 ~~~
 
 The fixture also supports `right`, `left` and `down` axes. Each run writes a full-window PNG for each step, the registered projection and a pixel comparison report to a new output directory. [Panel orientation](waveform-panel-orientation.md)

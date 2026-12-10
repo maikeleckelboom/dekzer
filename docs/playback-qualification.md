@@ -21,9 +21,9 @@ A release fixture resolved **100,001** ordered recording keys into an independen
 Run the instrumented checks from the repository root on Windows.
 
 ```powershell
-cargo test --locked --release --features qualification separate_file -- --ignored --nocapture --test-threads=1
-cargo test --locked --release --features qualification output_levels_follow_transport -- --ignored
-cargo test --locked --release --features qualification six_figure_listening_snapshot -- --ignored --nocapture
+cargo test --locked --release -p audio-core --features qualification --lib -- --exact --ignored --nocapture --test-threads=1 tests::separate_file_transition_observation tests::separate_files_continue_past_source_and_decoder_failures
+cargo test --locked --release -p audio-core --features qualification --lib tests::output_levels_follow_transport_and_contiguous_chapters -- --exact --ignored
+cargo test --locked --release -p dekzer --features qualification --lib catalog::library_tests::six_figure_listening_snapshot -- --exact --ignored --nocapture
 ```
 
 ## Optimized desktop comparison
@@ -78,13 +78,13 @@ The following commands run from the repository root on Windows. The codec fixtur
 
 ```powershell
 .\build.ps1 -Release
-cargo test --locked --release signal::tests
-cargo test --locked --release time_observation -- --ignored --nocapture
-cargo test --locked --release encoded_formats_open_decode_and_seek -- --ignored --nocapture
-cargo test --locked --release output_levels_follow_transport_and_contiguous_chapters -- --ignored
+cargo test --locked --release -p audio-core --lib signal::tests
+cargo test --locked --release -p audio-core --lib signal::tests::time_observation -- --exact --ignored --nocapture
+cargo test --locked --release -p audio-core --lib tests::encoded_formats_open_decode_and_seek -- --exact --ignored --nocapture
+cargo test --locked --release -p audio-core --lib tests::output_levels_follow_transport_and_contiguous_chapters -- --exact --ignored
 $env:DEKZER_SOAK_SOURCE = 'C:\fixtures\disc.cue'
 $env:DEKZER_PLAYBACK_TRACE = Join-Path $env:TEMP ("dekzer-soak-" + [guid]::NewGuid() + ".csv")
-cargo test --locked --release sustained_output_observation -- --ignored --nocapture
+cargo test --locked --release -p dekzer --lib instruments::spectrum_worker::output_tests::sustained_output_observation -- --exact --ignored --nocapture
 ```
 
 To repeat the desktop comparison, build production and the PR from separate worktrees and retain each release executable. Generate the shared stimulus once.

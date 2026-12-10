@@ -91,15 +91,15 @@ cargo build --locked --release
 cargo fmt --all -- --check
 cargo clippy --locked --release --all-targets -- -D warnings
 cargo test --locked --release
-cargo test --locked --release signal::tests::time_observation -- --ignored --nocapture
+cargo test --locked --release -p audio-core --lib signal::tests::time_observation -- --exact --ignored --nocapture
 
 $disc = 'D:\Music\disc.cue'
 cargo build --locked --release --features qualification
-python tools/qualify_spectrum.py two target/release/dekzer.exe $disc .local/spectrum-two
-python tools/qualify_spectrum.py soak target/release/dekzer.exe $disc .local/spectrum-soak
+python tools/qualify_spectrum.py two target/release/dekzer-qualification.exe $disc .local/spectrum-two
+python tools/qualify_spectrum.py soak target/release/dekzer-qualification.exe $disc .local/spectrum-soak
 $env:DEKZER_SOAK_SOURCE = $disc
 $env:DEKZER_PLAYBACK_TRACE = "$PWD/.local/engine-soak.csv"
-cargo test --locked --release audio::tests::sustained_output_observation -- --exact --ignored --nocapture
+cargo test --locked --release -p dekzer --lib instruments::spectrum_worker::output_tests::sustained_output_observation -- --exact --ignored --nocapture
 ```
 
 The optimized suite passed 126 tests with five opt-in fixtures. The real-device transport, codec/seek, timed observer and sustained fixtures were exercised separately. Formatting and all-target Clippy passed. Tests cover sine amplitude and step size, FFT frequencies and leakage, DC and Nyquist, rate and window changes, fractional smoothing, display tilt, peak timing, channel separation, anti-phase content, mono retention, capture overflow and source discontinuity.

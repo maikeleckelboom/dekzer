@@ -75,7 +75,7 @@ cargo test --release --locked mixed_file_metadata -- --ignored --nocapture
 $env:DEKZER_CANCEL_CORPUS = (Resolve-Path LONG_FIXTURES).Path
 cargo test --release --locked preparation_responsiveness -- --ignored --nocapture
 cargo test --release --locked -p media-core --test preparation -- --ignored --nocapture
-cargo test --release --locked resuming_a_saved_position_uses_the_measured_endpoint -- --ignored --nocapture
+cargo test --release --locked -p audio-core --lib tests::resuming_a_saved_position_uses_the_measured_endpoint -- --exact --ignored --nocapture
 ```
 
 For the long-input runs, create a new directory and use the reference corpus as input. Keep ADTS and MPEG elementary, with the MPEG Xing header disabled. The reference WebM contains VP8 at 64 × 48 and 5 fps alongside 48 kHz stereo Opus.
