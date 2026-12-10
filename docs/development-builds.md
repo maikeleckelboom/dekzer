@@ -100,14 +100,23 @@ one string literal in the named file. Times are wall seconds, single
 samples, serial, on a Ryzen 7 8845HS with 32 GiB under Windows 11. Results
 and raw reports are kept with the mission evidence outside the repository.
 
-| Scenario | Command after the edit | Before the refactor (`a85e47d`, Rust 1.99.1) | After mission 1 (Rust 1.100.1) |
-| --- | --- | ---: | ---: |
-| No change | `cargo check --locked` | 1.0 | 0.9–1.1 |
-| Interface edit, development player | `cargo build --locked --bin dekzer` | 12.6 | 12.4–17.4 |
-| Library edit, focused test (compile + run) | `cargo test --locked -p dekzer --lib <store test>` | 23.4 + 1.1 | 20.1–22.5 + 1.1 |
-| Audio edit, focused test (compile + run) | `cargo test --locked -p dekzer --lib <audio test>` | 15.9 + 0.9 | 17.7–18.4 + 1.0 |
-| Interface edit, production player | `cargo build --locked --release --bin dekzer` | 122.1 | 81.6–111.1 |
-| Workspace suite, warm (compile + run) | `cargo test --workspace --locked` | 0.9 + 22.6 | 0.9 + 22.0–22.8 |
+| Scenario | Command after the edit | Before the refactor (`a85e47d`, Rust 1.99.1) | After mission 1 (Rust 1.100.1) | After mission 5 (`c0cf14b`) | Dependencies optimized (`b1877bd`) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| No change | `cargo check --locked` | 1.0 | 0.9–1.1 | 0.8–0.9 | 1.5–1.6 |
+| Interface edit, development player | `cargo build --locked --bin dekzer` | 12.6 | 12.4–17.4 | 10.8–11.8 | 10.1–16.3 |
+| Library edit, focused test (compile + run) | `cargo test --locked -p library-core --lib <store test> -- --exact` | 23.4 + 1.1 | 20.1–22.5 + 1.1 | 2.8–3.0 + 0.5 | 4.7–5.6 + 0.9 |
+| Audio edit, focused test (compile + run) | `cargo test --locked -p audio-core --lib <audio test> -- --exact` | 15.9 + 0.9 | 17.7–18.4 + 1.0 | 2.4–2.5 + 0.5 | 3.8 + 0.8 |
+| Interface edit, production player | `cargo build --locked --release --bin dekzer` | 122.1 | 81.6–111.1 | 52.6–52.9 | 76.0–91.7 |
+| Workspace suite, warm (compile + run) | `cargo test --workspace --locked` | 0.9 + 22.6 | 0.9 + 22.0–22.8 | 0.9 + 19.1–19.8 | 0.9–1.6 + 13.2–20.6 |
+
+Mission 5 moved the focused tests into their own crates, so their edits no
+longer rebuild the application. The `b1877bd` samples ran while the machine
+was slower overall: the release build, which development optimization
+levels do not affect, took 44–74% longer. Judge the dependency change by its
+interleaved comparison instead (medians of three on one warm machine): the
+lifecycle tests ran in 6.8 s instead of 12.7 s and the library tests in 4.2 s
+instead of 5.2 s. A cold build of the optimized dependencies costs about a
+minute once. Doc tests are off, which removes a rustdoc pass that ran none.
 
 Repeated runs vary by about two seconds on this machine. An interface
 edit spends roughly 7 s in the front end, 3 s in code generation and 4.5 s
@@ -115,5 +124,5 @@ linking the player (Cargo `--timings`), equally before and after the
 library and executables were separated and the toolchain upgraded.
 
 At `a85e47d` the application was a binary crate, so its focused tests used
-`--bin dekzer` in place of `--lib`. When code moves, update the scenario's
+`-p dekzer --bin dekzer`; mission 1 used `-p dekzer --lib`. When code moves, update the scenario's
 file and filter in the tool and note it beside the comparison.
