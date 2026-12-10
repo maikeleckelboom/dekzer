@@ -234,6 +234,7 @@ impl ListeningList {
 
 #[derive(Clone)]
 pub struct Collection {
+    cover_revision: u64,
     pub root: store::Root,
     pub online: bool,
     /// What the indexer is doing, while it is busy with this collection.
@@ -424,9 +425,8 @@ pub struct Catalog {
     pub playlists: Vec<store::Playlist>,
     /// Each subject's artwork candidates, as [`store::artwork`] chooses them.
     artwork: HashMap<Subject, Arc<[ReleaseCoverCandidate]>>,
-    /// Advances whenever the candidates are read again, so cover files that
-    /// appeared since are found.
-    pub artwork_revision: u64,
+    /// Last observed durable artwork edit.
+    artwork_revision: i64,
     /// Issues generations for reading every subject's candidates, so a
     /// burst of scans reads them once.
     artwork_reads: store::Ticket,
@@ -695,6 +695,7 @@ impl Catalog {
     /// A single scalar read runs on the catalog worker; idle artwork never
     /// triggers directory enumeration, image verification or browser refresh.
     fn watch_artwork(&mut self, mut seen: i64, cx: &mut Context<Self>) {
+        self.set_artwork_revision(seen, cx);
         let Some(store) = self.store.clone() else {
             return;
         };
@@ -706,22 +707,45 @@ impl Catalog {
                 let Ok(revision) = store.call(|s| s.artwork_revision()).await else {
                     continue;
                 };
-                if revision != seen {
-                    seen = revision;
-                    if this
-                        .update(cx, |c, cx| {
-                            c.artwork_revision += 1;
-                            cx.emit(CatalogEvent::ArtworkChanged);
-                            cx.notify();
-                        })
-                        .is_err()
-                    {
-                        break;
-                    }
+                if revision == seen {
+                    continue;
+                }
+                seen = revision;
+                if this
+                    .update(cx, |c, cx| c.set_artwork_revision(revision, cx))
+                    .is_err()
+                {
+                    break;
                 }
             }
         }));
     }
+    fn set_artwork_revision(&mut self, revision: i64, cx: &mut Context<Self>) {
+        if self.artwork_revision != revision {
+            self.artwork_revision = revision;
+            cx.emit(CatalogEvent::ArtworkChanged);
+            cx.notify();
+        }
+    }
+
+    /// Reconciliation can discover moved files, new cover files or revised owners.
+    /// A listing refresh by itself supplies no new evidence about artwork.
+    pub fn cover_revision(&self, root: Option<RootId>, folder_revision: u64) -> u64 {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let collection = root.and_then(|id| self.collection(id));
+        let media = collection.map_or(folder_revision, |c| c.cover_revision);
+        let mut hash = DefaultHasher::new();
+        (
+            self.instance,
+            root,
+            collection.map(|c| c.online),
+            media,
+            self.artwork_revision,
+        )
+            .hash(&mut hash);
+        hash.finish()
+    }
+
     fn set_roots(&mut self, roots: Vec<store::Root>) {
         let previous = std::mem::take(&mut self.collections);
         self.collections = roots
@@ -729,6 +753,7 @@ impl Catalog {
             .map(|root| {
                 let old = previous.iter().find(|c| c.root.id == root.id);
                 Collection {
+                    cover_revision: old.map_or(0, |c| c.cover_revision),
                     online: old.is_none_or(|c| c.online),
                     status: old.and_then(|c| c.status),
                     root,
@@ -736,10 +761,8 @@ impl Catalog {
             })
             .collect();
     }
-    /// Reads every subject's candidates again, after the library itself was
-    /// read, and looks for cover files anew. Artwork is derived presentation:
-    /// while it is read, and if reading it fails, the previous candidates
-    /// stay, and nothing else waits for it.
+    /// Refresh candidate membership after reading the library. Keep the
+    /// current candidates visible until their replacements are ready.
     fn reload_artwork(&mut self, cx: &mut Context<Self>) {
         let Some(store) = self.store.clone() else {
             return;
@@ -755,7 +778,6 @@ impl Catalog {
                     c.artwork.clear();
                     c.replace_artwork(|_| false, playlists, Subject::Playlist);
                     c.replace_artwork(|_| false, collections, Subject::Collection);
-                    c.artwork_revision += 1;
                     cx.notify();
                 }
                 Ok(_) => {}
@@ -1747,6 +1769,9 @@ impl Catalog {
         let publishing = matches!(message, Ok(Progress::Publishing(_)));
         if let Some(c) = self.collections.iter_mut().find(|c| c.root.id == id) {
             c.status = status;
+            if matches!(message, Ok(Progress::Indexed(_)) | Err(_)) {
+                c.cover_revision += 1;
+            }
             if let Some(ScanStatus::Publishing(counts)) = status {
                 c.root.tracks = counts.indexed_tracks;
             }

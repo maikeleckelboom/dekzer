@@ -117,14 +117,14 @@ fn release_covers(
     cx: &mut App,
 ) -> Div {
     let m = *materials(cx);
-    let catalog = identities.read(cx).catalog.read(cx);
-    let revision = catalog.artwork_revision;
-    let sources = catalog.artwork(subject);
+    let catalog = identities.read(cx).catalog.clone();
+    let sources = catalog.read(cx).artwork(subject);
     // Request each cover at the tile's full size: whether it will fill the
     // tile or a cell depends on which others have artwork. At sidebar
     // sizes both share one decoded edge. Covers are told apart by what
     // they show, so the same picture in two places appears once.
     let lookups = sources.iter().map(|source| {
+        let revision = catalog.read(cx).cover_revision(source.root, 0);
         let cover = if let Some(member) = source.disc {
             CoverQuery {
                 subject: CoverSubject::CatalogAlbum(member),

@@ -1376,7 +1376,7 @@ impl Browser {
         let bytes = delegate.page_source_bytes;
         let discs = delegate.page_discs.clone();
         let first = discs.first()?.clone();
-        let revision = delegate.cover_revision(cx);
+        let revision = delegate.cover_revision(first.root, cx);
         let playback = discs
             .iter()
             .find_map(|disc| delegate.disc_playback(disc, cx));

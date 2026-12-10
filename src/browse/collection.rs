@@ -288,10 +288,19 @@ impl Disc {
                 cover: self.folder_cover.clone(),
             },
         };
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut evidence = DefaultHasher::new();
+        (
+            revision,
+            &self.folder,
+            &self.cue_image,
+            self.release.as_ref().map(|m| (&m.key, m.number)),
+        )
+            .hash(&mut evidence);
         Some(CoverQuery {
             subject,
             view,
-            revision,
+            revision: evidence.finish(),
         })
     }
 
@@ -923,7 +932,9 @@ impl TableDelegate for Discs {
             .tracks
             .as_ref()
             .and_then(|table| table.upgrade())
-            .map_or(0, |table| table.read(cx).delegate().cover_revision(cx));
+            .map_or(0, |table| {
+                table.read(cx).delegate().cover_revision(first.root, cx)
+            });
         let cover = first
             .cover_query(view, revision)
             .and_then(|query| query.image(None, SHELF_COVER, window, cx))

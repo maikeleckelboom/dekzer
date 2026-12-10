@@ -89,7 +89,6 @@ impl Browser {
         let mut choices = self.disc_choices().into_iter();
         let all = choices.next()?;
         let m = *materials(cx);
-        let revision = self.table.read(cx).delegate().cover_revision(cx);
         let entries: Vec<Entry> = choices
             .map(|choice| {
                 let disc = choice.disc.as_ref().and_then(|id| self.choice_disc(id, cx));
@@ -150,7 +149,12 @@ impl Browser {
                 let face = entry
                     .disc
                     .as_ref()
-                    .and_then(|disc| disc.cover_query(crate::artwork::cover::View::Disc, revision))
+                    .and_then(|disc| {
+                        disc.cover_query(
+                            crate::artwork::cover::View::Disc,
+                            self.table.read(cx).delegate().cover_revision(disc.root, cx),
+                        )
+                    })
                     .and_then(|query| query.disc_label(edge, window, cx).flatten());
                 let disc = ringed(disc_face(face, edge, &m), edge, ring, current, &group, &m);
                 let description = [

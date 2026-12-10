@@ -17,6 +17,7 @@ pub const CANDIDATES: usize = 8;
 /// A release that can contribute a cover to an identity.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ReleaseCoverCandidate {
+    pub root: Option<RootId>,
     pub disc: Option<DiscId>,
     pub source: PathBuf,
 }
@@ -277,7 +278,7 @@ impl Store {
                 SELECT p, track, row_number() OVER (PARTITION BY p ORDER BY at) AS n
                 FROM firsts
              )
-             SELECT picks.p, coalesce(rd.first_id, t.disc_id), s.path
+             SELECT picks.p, coalesce(rd.first_id, t.disc_id), s.path, t.root_id
              FROM picks JOIN tracks t ON t.id = picks.track
              JOIN files s ON s.id = t.source
              LEFT JOIN release_discs rd ON rd.disc_id = t.disc_id
@@ -288,6 +289,7 @@ impl Store {
             Ok((
                 r.get(0)?,
                 ReleaseCoverCandidate {
+                    root: r.get(3)?,
                     disc: r.get(1)?,
                     source: r.get::<_, String>(2)?.into(),
                 },
@@ -320,9 +322,11 @@ impl Store {
              WHERE picks.n <= ?1 ORDER BY picks.r, picks.n",
         )?;
         let rows = stmt.query_map([CANDIDATES as i64], |r| {
+            let root = r.get(0)?;
             Ok((
-                r.get(0)?,
+                root,
                 ReleaseCoverCandidate {
+                    root: Some(root),
                     disc: r.get(1)?,
                     source: r.get::<_, String>(2)?.into(),
                 },

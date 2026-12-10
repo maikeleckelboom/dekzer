@@ -280,16 +280,8 @@ impl CoverQuery {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<Option<Arc<RenderImage>>> {
-        if let Some(old) = touch(&mut cx.default_global::<Covers>().locations, &self) {
-            cx.remove_asset::<Self>(&old);
-        }
-        let Some(plan) = window.use_asset::<Self>(&self, cx)? else {
-            return Some(None);
-        };
-        let Some(label) = plan.label.as_ref() else {
-            return Some(None);
-        };
-        Some(CoverThumbnail::cover(label, size, window, cx)?.map(|cover| cover.image))
+        self.display(None, true, size, window, cx)
+            .map(|hit| hit.map(|(_, cover)| cover.image))
     }
 
     /// The outer option distinguishes pending candidates from an absent cover.
@@ -300,12 +292,67 @@ impl CoverQuery {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<Option<(ThumbnailSource, Cover)>> {
-        if let Some(old) = touch(&mut cx.default_global::<Covers>().locations, &self) {
+        self.display(recording, false, size, window, cx)
+    }
+
+    fn display(
+        &self,
+        recording: Option<(&Path, u64)>,
+        label: bool,
+        size: f32,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<Option<(ThumbnailSource, Cover)>> {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let result = self.resolve_display(recording, label, size, window, cx);
+        // Remember only the source actually shown in this window. A pending
+        // replacement may borrow its resident pixels for another frame. A
+        // definitive miss clears it and leaving the surface releases the state.
+        let mut key = DefaultHasher::new();
+        (
+            &self.subject,
+            self.view,
+            recording.map(|(path, _)| path),
+            label,
+        )
+            .hash(&mut key);
+        window.with_global_id(("displayed-cover", key.finish()).into(), |id, window| {
+            window.with_element_state(id, |previous: Option<Option<ThumbnailSource>>, window| {
+                let shown = result.or_else(|| {
+                    let source = previous.flatten()?;
+                    CoverThumbnail::resident(&source, size, window, cx)
+                        .map(|cover| Some((source, cover)))
+                });
+                let source = shown
+                    .as_ref()
+                    .and_then(|hit| hit.as_ref())
+                    .map(|(file, _)| file.clone());
+                (shown, source)
+            })
+        })
+    }
+
+    fn resolve_display(
+        &self,
+        recording: Option<(&Path, u64)>,
+        label: bool,
+        size: f32,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<Option<(ThumbnailSource, Cover)>> {
+        if let Some(old) = touch(&mut cx.default_global::<Covers>().locations, self) {
             cx.remove_asset::<Self>(&old);
         }
-        let Some(plan) = window.use_asset::<Self>(&self, cx)? else {
+        let Some(plan) = window.use_asset::<Self>(self, cx)? else {
             return Some(None);
         };
+        if label {
+            let Some(file) = &plan.label else {
+                return Some(None);
+            };
+            return CoverThumbnail::cover(file, size, window, cx)
+                .map(|cover| cover.map(|c| (file.clone(), c)));
+        }
         let recording = recording.map(|(path, revision)| plan.embedded(path, revision));
         let representative = recording
             .is_none()
@@ -313,7 +360,6 @@ impl CoverQuery {
             .flatten()
             .map(|path| plan.embedded(path, self.revision));
         for file in plan.candidates(recording).chain(representative) {
-            // Wait for the preferred candidate before requesting its fallback.
             if let Some(cover) = CoverThumbnail::cover(&file, size, window, cx)? {
                 return Some(Some((file, cover)));
             }
@@ -391,6 +437,30 @@ pub struct Cover {
 
 pub struct CoverThumbnail;
 impl CoverThumbnail {
+    /// Reuse a displayed rendition while its successor resolves. This path
+    /// never starts a decode for an old source.
+    fn resident(
+        file: &ThumbnailSource,
+        size: f32,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<Cover> {
+        let wanted = edge_index(size, window.scale_factor());
+        for &edge in EDGES[wanted..].iter().chain(EDGES[..wanted].iter().rev()) {
+            let key = Thumbnail {
+                file: file.clone(),
+                edge,
+            };
+            if Residency::contains(&key, cx)
+                && let Some(Some(cover)) = cx.fetch_asset::<Self>(&key)
+            {
+                Residency::present(&key, window, cx);
+                return Some(cover);
+            }
+        }
+        None
+    }
+
     /// The thumbnail of `file` for `size` logical pixels: `None` while it
     /// loads, `Some(None)` when the file has no usable image. A loaded larger
     /// edge is reused, and a loaded smaller one stands in while it decodes.
