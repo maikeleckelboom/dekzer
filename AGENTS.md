@@ -31,6 +31,8 @@ Choose a mission type and a focused outcome. For interface work, reference the [
 
 Use one agent by default. Optimize for confidence per test. Extend meaningful existing coverage, consolidate redundant scenarios, and keep expensive verification tied to a specific question. Expand validation when risk or a failure warrants it. Preserve failed runs and repeat affected checks. Reuse applicable evidence and warm builds. [Windows development builds](docs/development-builds.md)
 
+When a mission produces a usable executable, include its actual path or link, build configuration and source revision in the completion report.
+
 Preserve accepted product and interaction decisions across missions. Maintain their implementation status in the [design specification](docs/design-foundations.md) and [frontend handoff](docs/design-review-handoff.md).
 
 For work spanning sessions, keep one short handoff with the branch, revision, objective, decisions, completed work, evidence, open failures, deferred items and exact next action. Update it before an expensive run and when a meaningful result changes the next action. Stop at the mission’s acceptance criteria.

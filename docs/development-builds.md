@@ -75,20 +75,21 @@ so. Never read a skipped trusted job as a pass.
 
 The routing condition lives in the candidate's own workflow file, so it is
 not the security boundary. The boundary is GitHub's environment protection,
-which the owner configures: the read-only engine key
-`WAVEFORM_NATIVE_DEPLOY_KEY` is stored only as a secret of the
-`waveform-native` environment, not as a repository secret, and that
-environment requires the owner's approval with administrator bypass
-disabled. GitHub then releases the key only to a job the owner approved, and
-a workflow edited to drop the `environment` never receives it. Fork pull
-requests receive no secrets.
+which the owner must configure before promotion. Require the repository
+owner as reviewer of `waveform-native`, permit self-review and disable
+administrator bypass. Store a dedicated read-only Waveform Native deploy
+key exclusively in that environment as `WAVEFORM_NATIVE_DEPLOY_KEY`.
+When moving from a repository secret, rotate the key, remove the
+repository secret and revoke its old deploy key. Verify the live settings
+before requesting the trusted job. The owner approves the reviewed
+revision in GitHub.
 
 Trusted logs can contain private engine source. The job prints only test
 identities, locations in repository-owned files (the root package and every
 workspace member in `Cargo.toml`), diagnostic codes and totals, through
 `tools/ci_diagnostics.py`.
 
-When GitHub blocks the trusted job before execution, follow `AGENTS.md`:
+When billing blocks the trusted job before execution, follow `AGENTS.md`:
 record the run and diagnostic, and run the same commands locally on the
 exact reviewed revision.
 
