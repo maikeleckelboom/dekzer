@@ -21,7 +21,7 @@ import capture_reference_workspaces as native
 from capture_reference_workspaces import browser, seed, split
 from capture_visual_review import docked, workspace
 from private_desktop import run
-from qualify_music_browser import close, panel, tabs, wait_for
+from qualify_music_browser import click, close, panel, tabs, wait_for
 from qualify_panel_constraints import control
 
 # Pointer travel in logical pixels from the press, held throughout. Positive
@@ -86,6 +86,44 @@ def folded_journey(exe, profile, root, output):
         result["restored_tabs"] = native.tabs_shown(hwnd)
         restored = grid_left(native.named_controls(hwnd))
         assert abs(restored - initial - result["released"]) <= 2
+
+        # Resize the window while the pointer still owns the divider. The
+        # opposite dock folds, then the active seam resumes from the new layout.
+        grip = start + restored - initial
+        at = grip
+        native.mouse(hwnd, 0x200, W.POINT(at, y), 0)
+        native.mouse(hwnd, 0x201, W.POINT(at, y), 1)
+        try:
+            for travel in (6, 6, 22):
+                at = grip + round(travel * scale)
+                native.mouse(hwnd, 0x200, W.POINT(at, y), 1)
+            before_fold = grid_left(native.named_controls(hwnd))
+            assert abs(before_fold - restored - round(22 * scale)) <= 2
+            native.resize(hwnd, 800, 700, move=False)
+            folded = sample()
+            at += round(4 * scale)
+            native.mouse(hwnd, 0x200, W.POINT(at, y), 1)
+            anchored = sample()
+            at -= round(12 * scale)
+            native.mouse(hwnd, 0x200, W.POINT(at, y), 1)
+            followed = sample()
+            result["active_fold"] = dict(before=restored, before_fold=before_fold, folded=folded,
+                                         anchored=anchored, followed=followed)
+            assert abs(anchored - folded) <= 2 and abs(followed - anchored + round(12 * scale)) <= 2
+        finally:
+            native.mouse(hwnd, 0x202, W.POINT(at, y), 0)
+        native.resize(hwnd, 1440, 900, move=False)
+        wait_for(process, "Queue", role="TabItem")
+        final = grid_left(native.named_controls(hwnd))
+        click(process, "Dekzer menu")
+        click(process, "Undo Resize Sidebar")
+        undone = grid_left(native.named_controls(hwnd))
+        click(process, "Dekzer menu")
+        click(process, "Redo Resize Sidebar")
+        redone = grid_left(native.named_controls(hwnd))
+        result["active_fold"].update(final=final, undone=undone, redone=redone)
+        assert abs(final - restored) > 2 and abs(undone - restored) <= 2 and abs(redone - final) <= 2
+
     finally:
         (output / "folded.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
         close(process)

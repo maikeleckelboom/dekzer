@@ -1450,8 +1450,8 @@ impl DockArea {
         if self.sides.drag.as_ref().is_none_or(|d| d.side != side) {
             self.begin_dock_resize(placement, pointer);
         }
-        let requests = self.side_requests(cx);
-        let range = side_layout::drag_range(self.sides.area, self.center_needs(cx), requests, side);
+        let layout = self.side_layout(self.sides.area, side, cx);
+        let range = layout.drag_range(self.renderer.side_dock_widths(layout));
         let toward_center = match placement.physical(crate::LayoutDirection::global(cx)) {
             DockPlacement::Left => 1.,
             _ => -1.,
@@ -1772,6 +1772,15 @@ impl DockArea {
 
 /// Dekzer change: side dock resolution.
 impl DockArea {
+    fn side_layout(&self, area: Pixels, last_touched: usize, cx: &App) -> side_layout::SideLayout {
+        side_layout::SideLayout {
+            area,
+            center: self.center_needs(cx),
+            requests: self.side_requests(cx),
+            last_touched,
+        }
+    }
+
     /// Each open side dock's preference and operating width.
     fn side_requests(&self, cx: &App) -> Sides<Option<SideRequest>> {
         [DockPlacement::Left, DockPlacement::Right].map(|placement| {
@@ -1784,9 +1793,9 @@ impl DockArea {
     }
 
     fn resolve_sides(&mut self, area: Pixels, window: &mut Window, cx: &mut Context<Self>) {
-        let requests = self.side_requests(cx);
-        let widths = side_layout::resolve(area, self.center_needs(cx), requests, self.sides.keeper);
-        let folded = [0, 1].map(|side| requests[side].is_some() && widths[side].is_none());
+        let layout = self.side_layout(area, self.sides.keeper, cx);
+        let widths = self.renderer.side_dock_widths(layout);
+        let folded = [0, 1].map(|side| layout.requests[side].is_some() && widths[side].is_none());
         self.sides.area = area;
         self.sides.widths = widths;
         if folded != self.sides.folded {
@@ -2248,6 +2257,14 @@ pub fn dock_frame(dock: &DockContext, size: Pixels) -> Div {
 /// [`DockContext::resize_to`].
 #[allow(unused_variables)]
 pub trait DockAreaRenderer: 'static {
+    /// Return the widths to present. A skin may fold an open dock by returning
+    /// None for its width. The area retains ownership of its saved preference.
+    fn side_dock_widths(&self, layout: side_layout::SideLayout) -> Sides<Option<Pixels>> {
+        layout
+            .requests
+            .map(|request| request.map(|r| r.preferred.max(r.min)))
+    }
+
     /// Minimum slot extent, including this skin's tab bar and panel chrome.
     fn panel_min_size(&self, _panel: &dyn PanelView, _cx: &App) -> Size<Pixels> {
         size(PANEL_MIN_SIZE, PANEL_MIN_SIZE)

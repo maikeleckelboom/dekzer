@@ -475,7 +475,7 @@ impl ResizableState {
             self.begin_resize(drag.left, seam + drag.grip);
         }
         let Some(drag) = &self.drag else { return };
-        let (sizes, bases) = drag.fit(pointer - drag.pointer, self.proportional);
+        let (sizes, bases) = drag.fit(pointer - drag.pointer);
         let mut changed = false;
         for (ix, basis) in bases.into_iter().enumerate() {
             if self.panels[ix].size != basis {
@@ -521,9 +521,9 @@ impl ResizableState {
             .collect();
         let delta = size - sizes[ix];
         if delta > px(0.) {
-            self.transfer_size(&mut sizes, ix, next..self.panels.len(), delta);
+            Self::transfer_size(&self.panels, &mut sizes, ix, next..self.panels.len(), delta);
         } else if delta < px(0.) {
-            self.transfer_size(&mut sizes, next, (0..=ix).rev(), -delta);
+            Self::transfer_size(&self.panels, &mut sizes, next, (0..=ix).rev(), -delta);
         }
 
         if sizes != self.sizes {
@@ -557,19 +557,19 @@ impl ResizableState {
     }
 
     fn transfer_size(
-        &self,
+        panels: &[ResizablePanelState],
         sizes: &mut [Pixels],
         receiver: usize,
         donors: impl Iterator<Item = usize>,
         delta: Pixels,
     ) {
-        let capacity = (self.panels[receiver].size_range.end - sizes[receiver]).max(px(0.));
+        let capacity = (panels[receiver].size_range.end - sizes[receiver]).max(px(0.));
         let mut remaining = delta.min(capacity);
         for (index, donor) in donors.enumerate() {
             if remaining.is_zero() {
                 break;
             }
-            let panel = &self.panels[donor];
+            let panel = &panels[donor];
             // A fixed panel can shrink only if it borders the dragged handle.
             if panel.hidden || (panel.fixed && index != 0) {
                 continue;
@@ -694,16 +694,8 @@ struct DividerDrag {
     pointer: Pixels,
     grip: Pixels,
     container: Pixels,
-    slots: Vec<DragSlot>,
-}
-
-#[derive(Debug, Clone)]
-struct DragSlot {
-    extent: Pixels,
-    basis: Option<Pixels>,
-    range: Range<Pixels>,
-    hidden: bool,
-    fixed: bool,
+    axis: Axis,
+    slots: Vec<ResizablePanelState>,
 }
 
 impl DividerDrag {
@@ -712,65 +704,47 @@ impl DividerDrag {
         let axis = group.axis;
         let right = (left + 1..panels.len()).find(|&i| !panels[i].hidden)?;
         let seam = (panels[right].bounds.origin - group.bounds.origin).along(axis);
-        let slots = panels
-            .iter()
-            .map(|p| DragSlot {
-                extent: if p.hidden {
-                    px(0.)
-                } else {
-                    p.bounds.size.along(axis)
-                },
-                basis: p.size,
-                range: p.size_range.clone(),
-                fixed: p.fixed,
-                hidden: p.hidden,
-            })
-            .collect();
         Some(Self {
             left,
             right,
             pointer,
             grip: pointer - seam,
             container: group.container_size(),
-            slots,
+            axis,
+            slots: panels.clone(),
         })
     }
 
-    fn fit(&self, travel: Pixels, proportional: bool) -> (Vec<Pixels>, Vec<Option<Pixels>>) {
-        let mut sizes: Vec<_> = self.slots.iter().map(|s| s.extent).collect();
-        let mut bases: Vec<_> = self.slots.iter().map(|s| s.basis).collect();
-        let expanding = travel >= px(0.);
-        let (receiver, donor) = if expanding {
-            (self.left, self.right)
-        } else {
-            (self.right, self.left)
-        };
-        let capacity = (self.slots[receiver].range.end - sizes[receiver]).max(px(0.));
-        let mut remaining = travel.abs().min(capacity);
-        let count = if expanding {
-            sizes.len() - donor
-        } else {
-            donor + 1
-        };
-        for distance in 0..count {
-            if remaining <= px(0.) {
-                break;
-            }
-            let ix = if expanding {
-                donor + distance
+    fn fit(&self, travel: Pixels) -> (Vec<Pixels>, Vec<Option<Pixels>>) {
+        let extent = |slot: &ResizablePanelState| {
+            if slot.hidden {
+                px(0.)
             } else {
-                donor - distance
-            };
-            let slot = &self.slots[ix];
-            if slot.hidden || (slot.fixed && ix != donor) {
-                continue;
+                slot.bounds.size.along(self.axis)
             }
-            let amount = remaining.min((slot.extent - slot.range.start).max(px(0.)));
-            sizes[ix] -= amount;
-            sizes[receiver] += amount;
-            remaining -= amount;
-        }
-        if sizes[receiver] == self.slots[receiver].extent {
+        };
+        let mut sizes: Vec<_> = self.slots.iter().map(extent).collect();
+        let mut bases: Vec<_> = self.slots.iter().map(|slot| slot.size).collect();
+        let receiver = if travel >= px(0.) {
+            ResizableState::transfer_size(
+                &self.slots,
+                &mut sizes,
+                self.left,
+                self.right..self.slots.len(),
+                travel,
+            );
+            self.left
+        } else {
+            ResizableState::transfer_size(
+                &self.slots,
+                &mut sizes,
+                self.right,
+                (0..=self.left).rev(),
+                -travel,
+            );
+            self.right
+        };
+        if sizes[receiver] == extent(&self.slots[receiver]) {
             return (sizes, bases);
         }
 
@@ -781,8 +755,8 @@ impl DividerDrag {
         let unit = self
             .slots
             .iter()
-            .filter(|slot| !slot.hidden && slot.extent > px(0.))
-            .map(|slot| slot.basis.unwrap_or(slot.extent) / slot.extent)
+            .filter(|slot| !slot.hidden && extent(slot) > px(0.))
+            .map(|slot| slot.size.unwrap_or(extent(slot)) / extent(slot))
             .fold(0.0_f32, f32::max);
         let mut old_total = px(0.);
         let mut new_total = px(0.);
@@ -792,10 +766,8 @@ impl DividerDrag {
             .enumerate()
             .filter(|(_, slot)| !slot.hidden)
         {
-            let old = slot.basis.unwrap_or(slot.extent);
-            let weight = if !proportional {
-                sizes[ix]
-            } else if sizes[ix] == slot.extent {
+            let old = slot.size.unwrap_or(extent(slot));
+            let weight = if sizes[ix] == extent(slot) {
                 old
             } else {
                 sizes[ix] * unit
@@ -805,7 +777,7 @@ impl DividerDrag {
             bases[ix] = Some(weight);
         }
         // Keep the visible slots' combined share relative to hidden siblings.
-        if proportional && new_total > px(0.) {
+        if new_total > px(0.) {
             for (basis, slot) in bases.iter_mut().zip(&self.slots) {
                 if !slot.hidden {
                     *basis = basis.map(|weight| weight * (old_total / new_total));
@@ -850,17 +822,17 @@ mod tests {
                 size_range: px(min)..Pixels::MAX,
                 bounds: gpui::Bounds::new(point(px(0.), px(0.)), size(px(extent), px(200.))),
                 hidden,
-                fixed: false,
+                ..Default::default()
             });
         }
         let drag = super::DividerDrag::new(0, px(198.), &group).unwrap();
-        let (expected, bases) = drag.fit(px(100.), true);
+        let (expected, bases) = drag.fit(px(100.));
         assert_eq!(expected, [px(300.), px(0.), px(364.), px(336.)]);
         assert_eq!(bases, [300., 250., 100., 336.].map(|w| Some(px(w))));
-        let (limited, _) = drag.fit(px(-500.), true);
+        let (limited, _) = drag.fit(px(-500.));
         assert_eq!(limited, [px(168.), px(0.), px(396.), px(436.)]);
-        assert_eq!(drag.fit(px(100.), true), (expected, bases));
-        let (_, restored) = drag.fit(px(0.), true);
+        assert_eq!(drag.fit(px(100.)), (expected, bases));
+        let (_, restored) = drag.fit(px(0.));
         assert_eq!(restored, [200., 250., 100., 436.].map(|w| Some(px(w))));
     }
 
