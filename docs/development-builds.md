@@ -49,15 +49,8 @@ changed and its dependents.
   rebuilds the GPUI stack.
 - Put any other scratch target under `target/`, never as a new folder at the
   repository root.
-- Linked worktrees may share dependencies by pointing
-  `CARGO_BUILD_BUILD_DIR` at the main checkout's `target`. Keep the
-  toolchain, target triple, features and flags identical, and run writers in
-  sequence: Cargo serializes them anyway.
-- A shared build directory can reuse a test binary compiled in another
-  checkout. Tests therefore find fixtures with
-  `std::env::var_os("CARGO_MANIFEST_DIR")` at run time. Before attributing a
-  production result to a revision, give the candidate a fresh build
-  directory and verify the executable digest and a changed behavior.
+- Use one Cargo build directory per checkout when comparing revisions that change build scripts, resource files or other local inputs. A shared `CARGO_BUILD_BUILD_DIR` can return a library or executable built from another worktree. Two different target directories can still share this intermediate state.
+- Reuse the registry, Git downloads and an unchanged checkout’s warm targets. For a qualified Windows image record the source revision, configuration and executable digest. Check the embedded host manifest and launch the exact binary with an isolated profile. Tests find fixtures with the runtime `CARGO_MANIFEST_DIR`.
 
 ## Hosted CI
 
