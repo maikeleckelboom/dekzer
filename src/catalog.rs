@@ -248,10 +248,20 @@ pub enum ScanStatus {
     Waiting,
     /// Walking the collection's folders.
     Walking,
+    Publishing(store::ScanCounts),
+    Completed,
+    Incomplete,
+    Canceled,
+    Failed,
     /// The collection is browsable; tags are still being read.
-    Indexed { tracks: usize },
+    Indexed {
+        tracks: usize,
+    },
     /// Reading tags: `done` of `total` files.
-    Reading { done: usize, total: usize },
+    Reading {
+        done: usize,
+        total: usize,
+    },
 }
 
 impl ScanStatus {
@@ -259,25 +269,59 @@ impl ScanStatus {
     pub fn label(self) -> String {
         match self {
             Self::Waiting => "Waiting to scan".into(),
-            Self::Walking => "Scanning".into(),
+            Self::Walking => "Discovering files".into(),
+            Self::Publishing(c) => {
+                let (available, discovery) = Self::publication_labels(c);
+                format!("{available} · {discovery}")
+            }
+            Self::Completed => "Scan complete".into(),
+            Self::Incomplete => "Scan incomplete · some files could not be read".into(),
+            Self::Canceled => "Scan canceled".into(),
+            Self::Failed => "Scan failed".into(),
             Self::Indexed { tracks } => format!("Reading tags · {tracks} tracks"),
             Self::Reading { done, total } => format!("Reading tags · {done} of {total}"),
         }
     }
 
+    pub fn publication_labels(c: store::ScanCounts) -> (String, String) {
+        let quantity = |n, noun| format!("{n} {noun}{}", if n == 1 { "" } else { "s" });
+        (
+            format!(
+                "{} indexed · {} newly available",
+                quantity(c.indexed_tracks, "track"),
+                c.available_tracks
+            ),
+            format!(
+                "{} found · {} verified",
+                quantity(c.discovered_files, "audio or CUE file"),
+                quantity(c.verified_sources, "source")
+            ),
+        )
+    }
+
     /// How far along the scan is: known only while tags are read.
-    pub fn phase(self) -> crate::ui::activity::Phase {
+    fn phase(self) -> Option<crate::ui::activity::Phase> {
         use crate::ui::activity::Phase;
         match self {
-            Self::Waiting => Phase::Queued,
-            Self::Walking | Self::Indexed { .. } => Phase::Running,
-            Self::Reading { done, total } => Phase::Progress(done as f32 / total.max(1) as f32),
+            Self::Completed | Self::Incomplete | Self::Canceled | Self::Failed => None,
+            Self::Waiting => Some(Phase::Queued),
+            Self::Walking | Self::Publishing(_) | Self::Indexed { .. } => Some(Phase::Running),
+            Self::Reading { done, total } => {
+                Some(Phase::Progress(done as f32 / total.max(1) as f32))
+            }
         }
     }
 
     /// The scan's indicator.
-    pub fn activity(self, id: impl Into<gpui_kit::ElementId>) -> crate::ui::activity::Activity {
-        crate::ui::activity::Activity::new(id, self.label(), self.phase())
+    pub fn activity(
+        self,
+        id: impl Into<gpui_kit::ElementId>,
+    ) -> Option<crate::ui::activity::Activity> {
+        Some(crate::ui::activity::Activity::new(
+            id,
+            self.label(),
+            self.phase()?,
+        ))
     }
 }
 
@@ -354,6 +398,8 @@ pub enum CatalogEvent {
     Changed,
     /// Library rows changed; open views should query again.
     Content,
+    ScanActivity,
+    Published(RootId),
     Listening(Vec<library_core::listening::Change>),
     ListeningRemoved,
     SourcesMoved(Vec<PathBuf>),
@@ -1511,7 +1557,7 @@ impl Catalog {
     ) {
         self.set_roots(roots);
         if register {
-            self.rescan(id, cx);
+            self.queue_scan(id, store::ScanMode::Discover, cx);
         } else {
             self.reload_artwork(cx);
             self.refresh_listening_locations();
@@ -1607,6 +1653,7 @@ impl Catalog {
             c.status = Some(ScanStatus::Waiting);
         }
         self.next_scan(cx);
+        cx.emit(CatalogEvent::ScanActivity);
         cx.notify();
     }
     fn next_scan(&mut self, cx: &mut Context<Self>) {
@@ -1644,12 +1691,18 @@ impl Catalog {
             .expect("start library indexer");
         cx.spawn(async move |this, cx| {
             let mut last_refresh = std::time::Instant::now();
+            let mut shown = None;
             while let Ok(message) = rx.recv().await {
                 let finished = message.is_err();
                 let refresh = match &message {
                     Ok(Progress::Indexed(_)) | Err(_) => true,
                     Ok(Progress::Reading { done, total }) => {
                         done == total || last_refresh.elapsed().as_millis() > 750
+                    }
+                    Ok(Progress::Publishing(counts)) => {
+                        let changed = shown != Some(counts.available_tracks);
+                        shown = Some(counts.available_tracks);
+                        changed
                     }
                     Ok(Progress::Walking) => false,
                 };
@@ -1671,17 +1724,33 @@ impl Catalog {
         refresh: bool,
         cx: &mut Context<Self>,
     ) {
+        if message.is_ok()
+            && !self
+                .scanning
+                .as_ref()
+                .is_some_and(|(active, _, alive)| *active == id && alive.load(Ordering::SeqCst))
+        {
+            return;
+        }
         let status = match &message {
             Ok(Progress::Walking) => Some(ScanStatus::Walking),
+            Ok(Progress::Publishing(counts)) => Some(ScanStatus::Publishing(*counts)),
             Ok(Progress::Indexed(s)) => Some(ScanStatus::Indexed { tracks: s.tracks }),
             Ok(Progress::Reading { done, total }) => Some(ScanStatus::Reading {
                 done: *done,
                 total: *total,
             }),
-            Err(_) => None,
+            Err(Ok(summary)) if summary.complete => Some(ScanStatus::Completed),
+            Err(Ok(_)) => Some(ScanStatus::Incomplete),
+            Err(Err(e)) if store::is_canceled(e) => Some(ScanStatus::Canceled),
+            Err(Err(_)) => Some(ScanStatus::Failed),
         };
+        let publishing = matches!(message, Ok(Progress::Publishing(_)));
         if let Some(c) = self.collections.iter_mut().find(|c| c.root.id == id) {
             c.status = status;
+            if let Some(ScanStatus::Publishing(counts)) = status {
+                c.root.tracks = counts.indexed_tracks;
+            }
         }
         if let Err(result) = message {
             self.scanning = None;
@@ -1707,8 +1776,13 @@ impl Catalog {
                 cx.emit(CatalogEvent::SourcesMoved(summary.relocated_folders));
             }
         }
+        cx.emit(CatalogEvent::ScanActivity);
         if refresh {
-            cx.emit(CatalogEvent::Content);
+            cx.emit(if publishing {
+                CatalogEvent::Published(id)
+            } else {
+                CatalogEvent::Content
+            });
         }
         cx.notify();
     }

@@ -1,2 +1,5 @@
 # Preserve the supplied brand masters byte for byte across platforms.
 assets/brand/*.svg -text -whitespace
+
+# These exact bytes are hashed into each store's migration history.
+crates/*/migrations/*.sql text eol=lf

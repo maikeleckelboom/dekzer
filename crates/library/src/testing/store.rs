@@ -45,17 +45,25 @@ pub fn collection(root: &Path) {
         fs::create_dir_all(d).unwrap();
     }
     fs::write(a.join("a.cue"), ALBUM_A).unwrap();
-    fs::write(a.join("a.flac"), b"image of album a").unwrap();
+    media_core::fixtures::stereo_wav(&a.join("a.flac"), 8000, 121 * 8000);
     fs::write(
         b.join("b.cue"),
         "TITLE \"Album B\"\nFILE \"b1.wav\" WAVE\nTRACK 01 AUDIO\nTITLE \"B1\"\nINDEX 01 00:00:00\n\
          FILE \"b2.wav\" WAVE\nTRACK 02 AUDIO\nTITLE \"B2\"\nINDEX 01 00:00:00\n",
     )
     .unwrap();
-    fs::write(b.join("b1.wav"), b"first file of b").unwrap();
-    fs::write(b.join("b2.wav"), b"second file of album b").unwrap();
-    fs::write(singles.join("x.mp3"), b"single x").unwrap();
-    fs::write(singles.join("y.flac"), b"single y, longer").unwrap();
+    media_core::fixtures::stereo_wav(&b.join("b1.wav"), 8000, 8000);
+    media_core::fixtures::stereo_wav(&b.join("b2.wav"), 8000, 8500);
+    fs::write(
+        singles.join("x.mp3"),
+        include_bytes!("../../../media_core/tests/fixtures/headerless.mp3"),
+    )
+    .unwrap();
+    fs::write(
+        singles.join("y.flac"),
+        include_bytes!("../../../media_core/tests/fixtures/impulses.flac"),
+    )
+    .unwrap();
 }
 
 /// Two two-disc volumes side by side and a single disc: discs of one volume
@@ -78,7 +86,7 @@ pub fn releases(root: &Path) {
             ),
         )
         .unwrap();
-        fs::write(dir.join("disc.flac"), format!("image of {title}")).unwrap();
+        media_core::fixtures::stereo_wav(&dir.join("disc.flac"), 8000, 61 * 8000);
     }
 }
 

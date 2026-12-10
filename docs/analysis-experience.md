@@ -1,6 +1,6 @@
 # Analyzing music in Dekzer
 
-Analysis prepares each registered track’s waveform preview, waveform overview and spectral summary before the listener needs them. **Analyze** always prepares all three and reuses every result that is still valid. Track rows show each track’s state. The Analysis panel shows only work in progress and problems that need the listener. Finished work leaves the panel and its results stay with the tracks. [Current product contracts](musical-analysis.md)
+Analysis prepares each registered track’s waveform preview, waveform overview and spectral summary before the listener needs them. **Analyze** always prepares all three and reuses every result that is still valid. Track rows show each track’s state. The Activity panel shows collection operations, requested artwork thumbnails, unfinished analysis and problems that need the listener. Finished work leaves the panel and its results stay with the tracks. [Current product contracts](musical-analysis.md)
 
 ## Admission and reuse qualification
 
@@ -33,7 +33,7 @@ In a Music Browser Tracks table, open a column header menu and enable **Analysis
 | Analyzing 42% with a short line | Running. The percentage appears when the producer reports a total |
 | Warning mark and reason | Storage limit reached, File unavailable, File changed or Could not be analyzed |
 
-Click the cell, or focus it and press Enter or Space, to inspect that track. The inspector is nonmodal and stays anchored to the activated row occurrence. Escape closes it. It names each product with its state, keeps the stored diagnostic as a tooltip and accessible description, and offers **Analyze**, **Analyze Next**, **Retry** and **Show in Analysis** when they apply. Opening it reads status only. It creates no work and leaves the transport alone. The track can be paused, playing elsewhere or present twice in the same playlist.
+Click the cell, or focus it and press Enter or Space, to inspect that track. The inspector is nonmodal and stays anchored to the activated row occurrence. Escape closes it. It names each product with its state, keeps the stored diagnostic as a tooltip and accessible description, and offers **Analyze**, **Analyze Next**, **Retry** and **Show in Activity** when they apply. Opening it reads status only. It creates no work and leaves the transport alone. The track can be paused, playing elsewhere or present twice in the same playlist.
 
 ## Choosing what to analyze
 
@@ -43,15 +43,16 @@ Click the cell, or focus it and press Enter or Space, to inspect that track. The
 | The filtered result | **Analyze 37 Filtered Tracks** | Music Browser panel menu while a filter is active, up to 4,096 tracks |
 | A CD or release | **Analyze CD**, **Analyze Release**, and each with **Next** | The CD or release menu |
 | A playlist or collection | **Analyze Playlist**, **Analyze Collection**, and each with **Next** | Music Browser panel menu |
-| The library | **Analyze Library** | Analysis panel, or the Music Browser panel menu at the library root |
+| The library | **Analyze Library** | Activity panel, or the Music Browser panel menu at the library root |
 
 **Choose Product for …** in a scope menu prepares waveform preview, waveform overview or spectral summary independently. **Analyze** prepares all three. The command names its scope, so it runs at once without a confirmation. A notification confirms it, for example “Analyzing Library.” A named scope resolves one catalog snapshot. Fully prepared members attach their verified committed products directly. Missing products require a fresh media binding. A later playlist edit, search or closed browser leaves its membership intact. Duplicate playlist occurrences share one result. Repeating a command for music that is still being analyzed joins the existing work instead of starting a second copy.
 
-## The Analysis panel
+## The Activity panel
 
-Open **Analysis** from the workspace panel menu, or choose **Show in Analysis** in a row inspector.
+Open **Activity** from the workspace panel menu, or choose **Show in Activity** in a row inspector.
 
-- **Header.** “2 in progress”, “1 in progress · 1 paused”, “Nothing in progress” or “All analysis paused”, with **Pause All Analysis**. On a machine with more than one analysis lane, the options menu holds **Use More Processor Cores**.
+- **Collections.** Each scanned root shows its current operation or last outcome. During discovery the panel reports observed audio and CUE files, verified recording sources, indexed Tracks and newly available Tracks. An operation with unknown extent has no percentage. [Collection ingestion](collection-ingestion.md)
+- **Header.** “2 in progress”, “1 in progress · 1 paused”, “Analysis idle” or “All analysis paused”, with **Pause All Analysis**. On a machine with more than one analysis lane, the options menu holds **Use More Processor Cores**.
 - **Library.** The track count, a note that analyzed tracks are reused, and **Analyze Library**. When the retained results would exceed the storage limit, an estimate says so before the command is used. While the library is being analyzed, its progress takes this place.
 - **In progress.** One entry for each piece of music the listener asked for, with its name, phase, one progress line and controls: **Analyze Next**, **Pause** or **Resume**, and **Stop**. When only one workload is open, the header controls pause. An individually paused workload keeps its own **Resume** action. A prioritized entry is marked **Next**. Beneath it are the ready, reused and problem counts, the measured rate, the remaining time and the track being analyzed now.
 - **Needs attention.** Finished work with tracks that could not be analyzed, with **Retry** and **Dismiss**. Selecting one lists those tracks with their reasons. Each track name reveals the track in the active Music Browser.
@@ -71,7 +72,7 @@ Request numbers, per-product requests, batch numbers, completed history, reclaim
 
 **Pause** holds one piece of work. **Pause All Analysis** persists across restarts and stops discretionary binding and execution at checked boundaries. New commands are still acknowledged, retained results still display, and an interactive playback overview can still acquire its own lease. **Stop** withdraws unfinished work. Finished results stay. A sealed workload continues where it left off after a restart. A workload that is still finding tracks starts finding again from a fresh snapshot.
 
-If an exact publication or center/residual checkpoint cannot fit, the coordinator records the required bytes with the affected job. Discretionary admissions wait. A running lane may finish its current batch and interactive waveform leases keep their own admission path. The Analysis panel shows **Storage is full** and **Raise Limit**. Releasing eligible cache space or raising the limit lets the job resume once it fits. The storage setting persists with the profile. **No limit** removes the optional cap and keeps prepared products. Missing sources retain their original diagnostics and can be retried independently.
+If an exact publication or center/residual checkpoint cannot fit, the coordinator records the required bytes with the affected job. Discretionary admissions wait. A running lane may finish its current batch and interactive waveform leases keep their own admission path. The Activity panel shows **Storage is full** and **Raise Limit**. Releasing eligible cache space or raising the limit lets the job resume once it fits. The storage setting persists with the profile. **No limit** removes the optional cap and keeps prepared products. Missing sources retain their original diagnostics and can be retried independently.
 
 ### Storage ownership, free space and placement
 

@@ -384,6 +384,24 @@ impl Browser {
                     }
                 }
                 CatalogEvent::Content => b.library_changed(cx),
+                CatalogEvent::Published(root)
+                    if b.library_root() == Some(*root)
+                        || matches!(
+                            b.location,
+                            Location::Library(None)
+                                | Location::Releases
+                                | Location::Collections
+                                | Location::ArtistCredits
+                                | Location::ArtistCredit { .. }
+                        ) =>
+                {
+                    if b.scope().is_some() && !b.listing_discs() && !b.listing_tree() {
+                        b.table
+                            .update(cx, |t, cx| t.delegate_mut().query_additions(cx));
+                    } else {
+                        b.library_changed(cx);
+                    }
+                }
                 CatalogEvent::ArtworkChanged => {
                     if matches!(b.location, Location::Artwork { .. }) {
                         b.open_visual_library(cx);

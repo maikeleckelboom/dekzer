@@ -579,8 +579,8 @@ mod tests {
         for disc in 1..=2 {
             let path = dir.path().join(format!("Set/CD {disc}"));
             std::fs::create_dir_all(&path).unwrap();
-            std::fs::write(path.join("a.wav"), b"source").unwrap();
-            std::fs::write(path.join("b.wav"), b"another source").unwrap();
+            media_core::fixtures::stereo_wav(&path.join("a.wav"), 8000, 8000);
+            media_core::fixtures::stereo_wav(&path.join("b.wav"), 8000, 8001);
             std::fs::write(path.join("image.cue"), format!("TITLE \"Set (CD{disc})\"\nFILE a.wav WAVE\nTRACK 01 AUDIO\nINDEX 01 00:00:00\nFILE b.wav WAVE\nTRACK 02 AUDIO\nINDEX 01 00:00:00")).unwrap();
         }
         let mut store = Store::memory();

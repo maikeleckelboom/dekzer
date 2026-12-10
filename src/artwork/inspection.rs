@@ -264,7 +264,7 @@ mod tests {
         let folder = temp.path().join("Album");
         fs::create_dir(&folder).unwrap();
         fs::write(folder.join("disc.cue"),"TITLE \"Disc\"\nFILE \"disc.wav\" WAVE\nTRACK 01 AUDIO\n TITLE \"One\"\n INDEX 01 00:00:00\n").unwrap();
-        fs::write(folder.join("disc.wav"), "fixture").unwrap();
+        media_core::fixtures::stereo_wav(&folder.join("disc.wav"), 8000, 8000);
         let file = folder.join("album-proof.png");
         fs::write(&file, image_bytes(20)).unwrap();
         let db = temp.path().join(library_core::schema::FILE_NAME);

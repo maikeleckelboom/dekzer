@@ -1099,10 +1099,20 @@ impl Store {
             "DELETE FROM release_discs WHERE disc_id IN (SELECT id FROM discs WHERE root_id = ?1)",
             [root],
         )?;
+        Self::publish_release_index(tx, root, |_| true)
+    }
+
+    // Only closed families have enough evidence for sibling exclusivity.
+    // Previously published families retain their first-disc identity.
+    pub(super) fn publish_release_index(
+        tx: &rusqlite::Transaction<'_>,
+        root: RootId,
+        closed: impl Fn(&std::path::Path) -> bool,
+    ) -> Result<()> {
         let discs = Self::structure_candidates(tx, Some(root))?;
         let mut mark = tx.prepare_cached("UPDATE discs SET is_release = 1 WHERE id = ?1")?;
         for disc in &discs {
-            if disc.is_release() {
+            if disc.is_release() && closed(&disc.folder) {
                 mark.execute([disc.id])?;
             }
         }
@@ -1116,9 +1126,12 @@ impl Store {
             .collect();
         let mut insert = tx.prepare_cached(
             "INSERT INTO release_discs(disc_id,first_id,title,number,subtitle)
-             VALUES(?1,?2,?3,?4,?5)",
+             VALUES(?1,?2,?3,?4,?5) ON CONFLICT(disc_id) DO NOTHING",
         )?;
         for g in release_structure::releases(&candidates) {
+            if !g.discs.iter().all(|i| closed(&discs[*i].folder)) {
+                continue;
+            }
             let first = discs[g.discs[0]].id;
             for (n, &i) in g.discs.iter().enumerate() {
                 insert.execute(params![

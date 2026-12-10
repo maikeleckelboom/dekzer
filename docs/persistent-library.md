@@ -31,6 +31,10 @@ The Artists destination indexes explicit performer and album-artist credits. An 
 
 Dekzer starts from a fresh profile. Stores from before the clean baseline are refused unchanged, and the one-time converter for them is archived outside the repository. [Historical profiles](engineering/persistence.md#historical-profiles)
 
+## Progressive registration
+
+Verified CUE programs can be opened while the rest of the collection is still being scanned. Tracks backed by whole files wait until the scanner has resolved possible CUE references. Open **Activity** to follow a collection or request musical analysis. [Pipeline guarantees and measurements](collection-ingestion.md)
+
 ## Paging and ownership
 
 The browser owns navigation and search. The table delegate owns the ordered keys, painted rows and selection. The catalog sends personal edits to SQLite and projects the resulting marks and playlist summaries into GPUI. The audio engine consumes independent track snapshots.

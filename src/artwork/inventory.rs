@@ -172,8 +172,8 @@ mod tests {
         for n in 1..=2 {
             let folder = music.join(format!("CD{n}"));
             fs::create_dir_all(&folder).unwrap();
-            fs::write(audio.join(format!("disc{n}.flac")), format!("fixture {n}")).unwrap();
-            fs::write(folder.join("disc.cue"),format!("TITLE \"Volume (CD{n})\"\nFILE \"../../audio/disc{n}.flac\" WAVE\nTRACK 01 AUDIO\n TITLE \"One\"\n INDEX 01 00:00:00\n")).unwrap();
+            media_core::fixtures::stereo_wav(&audio.join(format!("disc{n}.wav")), 8000, 8000 + n);
+            fs::write(folder.join("disc.cue"),format!("TITLE \"Volume (CD{n})\"\nFILE \"../../audio/disc{n}.wav\" WAVE\nTRACK 01 AUDIO\n TITLE \"One\"\n INDEX 01 00:00:00\n")).unwrap();
         }
         fs::write(audio.join("front.jpg"), []).unwrap();
         fs::create_dir(music.join("Covers")).unwrap();

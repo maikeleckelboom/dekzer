@@ -1,19 +1,9 @@
-//! Indexing a registered collection, in three steps:
-//!
-//! 1. **Walk.** The walker that browses folders finds every playable track,
-//!    with the same CUE program deduplication. Nothing is written yet.
-//! 2. **Reconcile.** Match recordings and authored slices. Files the walk did
-//!    not find become missing, unless their folder or sheet could not be
-//!    read. A new path takes over a missing file's identity only with
-//!    verified evidence and a one-to-one match. Anything ambiguous becomes a
-//!    new identity, and the missing one stays missing together with its
-//!    likes, ratings and playlist entries.
-//! 3. **Enrich.** Tags and durations are read for new or
-//!    changed files in small batches, after the collection is browsable.
-//!
-//! Nothing here writes to music files or sheets.
+//! A collection scan admits independently verified programs as it walks. Whole-file
+//! Tracks wait for the walk's CUE claims and stay out of unresolved program scopes.
+//! A completed inventory owns missing-file and one-to-one relocation decisions.
 #[cfg(windows)]
 mod journal;
+mod publication;
 
 use super::{DiscId, RootId, Store, now, path_key};
 use crate::{
@@ -52,6 +42,7 @@ pub struct Summary {
 #[derive(Clone, Debug)]
 pub enum Progress {
     Walking,
+    Publishing(ScanCounts),
     /// The collection is browsable; headers are still being read.
     Indexed(Summary),
     Reading {
@@ -60,7 +51,10 @@ pub enum Progress {
     },
 }
 
+pub use publication::ScanCounts;
+
 struct FileInfo {
+    header: Option<ObservedHeader>,
     path: PathBuf,
     key: String,
     name: String,
@@ -74,6 +68,73 @@ struct FileInfo {
     /// The collection whose folder contains the file.
     owner: Option<RootId>,
 }
+struct ObservedHeader {
+    tags_complete: bool,
+    track: Track,
+    revision: crate::cache::Revision,
+    rate: u32,
+    frames: u64,
+}
+
+impl ObservedHeader {
+    fn read(
+        path: &Path,
+        file: std::fs::File,
+        alive: &dyn Fn() -> bool,
+    ) -> std::io::Result<Option<Self>> {
+        use std::io::ErrorKind;
+        match Self::probe(path, file, alive) {
+            Ok(header) => Ok(Some(header)),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    ErrorKind::InvalidData | ErrorKind::Unsupported | ErrorKind::UnexpectedEof
+                ) =>
+            {
+                Ok(None)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    fn probe(path: &Path, file: std::fs::File, alive: &dyn Fn() -> bool) -> std::io::Result<Self> {
+        // A non-Windows verified reader may be a snapshot. Fingerprint the
+        // locator whose tags will be enriched, then revalidate the binding.
+        let revision = crate::cache::Revision::read(path)
+            .ok_or_else(|| std::io::Error::other("Source revision unavailable"))?;
+        let source = media_core::MediaSource::from_file_while(file, alive)?;
+        let stream = source.default_stream_id();
+        let mut reader = source.select_with_cache(stream, None, alive)?;
+        let rate = reader.sample_rate();
+        let frames = reader.require_length_while(alive)?;
+        if reader.next_block_while(alive)?.is_none() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "Empty audio stream",
+            ));
+        }
+        let mut track = Track::file(path.to_owned());
+        let tags_complete = track.read_tags_while(alive).ok() == Some(library::TagRead::Complete);
+        Ok(Self {
+            tags_complete,
+            track,
+            revision,
+            rate,
+            frames,
+        })
+    }
+
+    fn contains(&self, t: &Track) -> bool {
+        let (start, end) = t
+            .cue
+            .as_ref()
+            .map_or((0, None), |d| (d.start_tick, d.end_tick));
+        let frame = |tick| crate::playback_reader::cue_tick_frame(tick, self.rate) as u64;
+        let end = end.map_or(self.frames, frame);
+        frame(start) < end && end <= self.frames
+    }
+}
+
 impl FileInfo {
     fn audio(path: &Path, root: Option<(&str, RootId)>, alive: &dyn Fn() -> bool) -> Option<Self> {
         let binding = media_core::VerifiedSource::open_while(path, alive).ok()?;
@@ -92,8 +153,14 @@ impl FileInfo {
         let key = path_key(path);
         let owner = root.and_then(|(prefix, id)| inside(prefix, &key).then_some(id));
         let evidence = Evidence::read(path, kind == SHEET, &stamp)?;
+        let header = if kind == AUDIO && root.is_some() {
+            ObservedHeader::read(path, binding.reader().ok()?, alive).ok()?
+        } else {
+            None
+        };
         binding.revalidate_while(alive).ok()?;
         Some(Self {
+            header,
             evidence,
             container: *binding.revision().as_bytes(),
             audio_scheme: binding.audio_revision().scheme().to_owned(),
@@ -117,19 +184,23 @@ enum SheetAudio {
     Journal(Box<FileInfo>, std::fs::File),
 }
 
+fn open_sheet(path: &Path, alive: &dyn Fn() -> bool) -> Result<media_core::VerifiedSource> {
+    ensure!(
+        std::fs::metadata(path)?.len() <= crate::cue::MAX_SHEET_BYTES,
+        "Sheet exceeds 1 MiB"
+    );
+    Ok(media_core::VerifiedSource::open_while(path, alive)?)
+}
+
 fn read_sheet(
     reader: &mut crate::cue::SheetReader<'_>,
     path: &Path,
+    source: &media_core::VerifiedSource,
     owner: Option<(&str, RootId)>,
     files: &mut HashMap<PathBuf, FileInfo>,
     scan: ScanCache<'_>,
     alive: &dyn Fn() -> bool,
 ) -> Result<(crate::cue::SheetProgram, FileInfo)> {
-    ensure!(
-        std::fs::metadata(path)?.len() <= crate::cue::MAX_SHEET_BYTES,
-        "Sheet exceeds 1 MiB"
-    );
-    let source = media_core::VerifiedSource::open_while(path, alive)?;
     // Keep an exceptional filename recovery tied to the exact audio whose
     // recording tags and selected timeline corroborated the association.
     let mut candidate = None;
@@ -173,7 +244,9 @@ fn read_sheet(
                     journal::same_locator(&pin, &path),
                     "The recovered CUE audio file moved during verification"
                 );
-                *info
+                let mut info = *info;
+                info.header = ObservedHeader::read(&path, pin, alive)?;
+                info
             }
         };
         ensure!(
@@ -184,7 +257,7 @@ fn read_sheet(
         );
         files.insert(path, info);
     }
-    let info = FileInfo::from_verified(path, &source, SHEET, owner, alive)
+    let info = FileInfo::from_verified(path, source, SHEET, owner, alive)
         .with_context(|| format!("CUE observation changed at {}", path.display()))?;
     Ok((program, info))
 }
@@ -195,6 +268,7 @@ fn inside(folder: &str, key: &str) -> bool {
 }
 
 /// One anchor and the tracks it anchors, in program order.
+#[derive(Clone)]
 struct Group {
     anchor: PathBuf,
     sheet: bool,
@@ -270,12 +344,12 @@ impl Missing {
 }
 
 fn scan_transaction<'db>(
-    db: &'db mut Connection,
+    db: &'db Connection,
     root: RootId,
     generation: i64,
     alive: &dyn Fn() -> bool,
 ) -> Result<Transaction<'db>> {
-    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let tx = Transaction::new_unchecked(db, TransactionBehavior::Immediate)?;
     let current: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM roots WHERE id = ?1 AND generation = ?2)",
         params![root, generation],
@@ -329,9 +403,10 @@ fn index_from_walk(
         Option<(&str, RootId)>,
         &dyn Fn() -> bool,
         ScanCache<'_>,
-    ) -> Option<Found>,
+        &mut publication::Publication<'_>,
+    ) -> Result<Found>,
 ) -> Result<Summary> {
-    let db = &mut store.db;
+    let db = &store.db;
     let (path, root_key): (String, String) = db
         .query_row(
             "SELECT path, path_key FROM roots WHERE id = ?1",
@@ -348,51 +423,48 @@ fn index_from_walk(
     )?;
     progress(Progress::Walking);
     let owner = Some((root_key.as_str(), root));
-    let mut found = discover(&path, owner, alive, cache.map(|c| (&*db, c, mode)))
-        .ok_or(super::worker::Canceled)?;
-    let mut uncertain = found.failed_sheets;
-    // Every file the walk found, with its size and time.
+    let before: i64 = db.query_row("SELECT count(*) FROM tracks", [], |r| r.get(0))?;
+    let mut publication = publication::Publication::new(
+        db, root, generation, cache, mode, &root_key, alive, progress,
+    )?;
+    let mut found = discover(
+        &path,
+        owner,
+        alive,
+        cache.map(|c| (db, c, mode)),
+        &mut publication,
+    )?;
     let groups = groups(found.tracks);
-    let mut files: HashMap<String, FileInfo> = HashMap::new();
-    let mut by_path: HashMap<PathBuf, String> = HashMap::new();
-    for g in &groups {
-        let anchor_kind = if g.sheet { SHEET } else { AUDIO };
-        let paths = std::iter::once((&g.anchor, anchor_kind))
-            .chain(g.tracks.iter().map(|t| (&t.source, AUDIO)));
-        for (p, kind) in paths {
-            if !alive() {
-                return Err(super::worker::Canceled.into());
-            }
-            if by_path.contains_key(p) {
-                continue;
-            }
-            let observation = match found.observations.remove(p) {
-                None if kind == AUDIO => {
-                    #[cfg(windows)]
-                    {
-                        journal::audio(db, cache, mode, p, owner, alive)
-                    }
-                    #[cfg(not(windows))]
-                    {
-                        let _ = mode;
-                        FileInfo::audio(p, owner, alive)
-                    }
-                }
-                known => known,
-            };
-            if let Some(info) = observation {
-                by_path.insert(p.clone(), info.key.clone());
-                files.entry(info.key.clone()).or_insert(info);
-            } else {
-                uncertain.insert(path_key(p));
-            }
+    if found.gaps.is_empty() && !found.verification_failed {
+        publication.inventory(&groups);
+    }
+    for group in &groups {
+        if group.sheet || !found.gaps.may_claim(&group.anchor) {
+            publication.observe(
+                group,
+                &mut found.observations,
+                &mut found.verification_failed,
+            )?;
         }
     }
+    let published = publication.finish(&found.observations)?;
+    let referenced: HashSet<_> = groups
+        .iter()
+        .flat_map(|g| std::iter::once(&g.anchor).chain(g.tracks.iter().map(|t| &t.source)))
+        .collect();
+    found.observations.retain(|p, _| referenced.contains(p));
+    let by_path = found
+        .observations
+        .iter()
+        .map(|(p, f)| (p.clone(), f.key.clone()))
+        .collect::<HashMap<_, _>>();
+    let files = found
+        .observations
+        .into_values()
+        .map(|f| (f.key.clone(), f))
+        .collect::<HashMap<_, _>>();
 
-    let complete = found.incomplete.is_empty() && uncertain.is_empty();
-    let unreadable = |key: &str| {
-        uncertain.contains(key) || found.incomplete.iter().any(|d| d == key || inside(d, key))
-    };
+    let complete = found.gaps.is_empty() && !found.verification_failed;
     // Known paths, and the collection's files this walk did not find.
     let mut known = HashSet::new();
     {
@@ -428,7 +500,7 @@ fn index_from_walk(
         })?;
         for row in rows {
             let (m, key) = row?;
-            if !files.contains_key(&key) && !unreadable(&key) {
+            if !files.contains_key(&key) {
                 missing.entry((m.kind, m.size)).or_default().push(m);
             }
         }
@@ -438,7 +510,7 @@ fn index_from_walk(
     // the library can no longer find, here or anywhere else.
     let mut relocated = HashMap::new();
     let mut ambiguous = 0;
-    {
+    if complete {
         let mut elsewhere = db.prepare_cached(
             "SELECT id, kind, size, modified, name, volume, file_index, digest, path, sample
              FROM files WHERE present = 0 AND path_key IS NOT NULL AND kind = ?1 AND size = ?2
@@ -503,7 +575,6 @@ fn index_from_walk(
     }
 
     // Write in chunks. Relocations first, so their tracks keep identities.
-    let before: i64 = db.query_row("SELECT count(*) FROM tracks", [], |r| r.get(0))?;
     {
         let tx = scan_transaction(db, root, generation, alive)?;
         for (key, (old, _, e)) in &relocated {
@@ -530,7 +601,10 @@ fn index_from_walk(
         }
         tx.commit()?;
     }
-    let mut pending = groups.iter().peekable();
+    let mut pending = groups
+        .iter()
+        .filter(|g| complete && !published.contains(&g.anchor))
+        .peekable();
     while pending.peek().is_some() {
         if !alive() {
             return Err(super::worker::Canceled.into());
@@ -569,38 +643,21 @@ fn index_from_walk(
     let mut newly_missing = 0;
     {
         let tx = scan_transaction(db, root, generation, alive)?;
-        let stale_files: Vec<(i64, String)> = tx
-            .prepare(
-                "SELECT id, path_key FROM files WHERE root_id = ?1 AND present = 1 AND seen != ?2",
-            )?
-            .query_map(params![root, generation], |r| Ok((r.get(0)?, r.get(1)?)))?
-            .collect::<rusqlite::Result<_>>()?;
-        for (id, key) in stale_files {
-            if !unreadable(&key) {
-                tx.execute("UPDATE files SET present = 0 WHERE id = ?1", [id])?;
-            }
+        if complete {
+            tx.execute(
+                "UPDATE files SET present=0 WHERE root_id=? AND present=1 AND seen<>?",
+                params![root, generation],
+            )?;
+            newly_missing = tx.execute(
+                "UPDATE tracks SET present=0 WHERE root_id=? AND present=1 AND seen<>?",
+                params![root, generation],
+            )?;
+            tx.execute("DELETE FROM discs WHERE id NOT IN (SELECT disc_id FROM tracks WHERE disc_id IS NOT NULL)",[])?;
+            tx.execute(
+                "UPDATE roots SET scanned_at=?2 WHERE id=?1",
+                params![root, now()],
+            )?;
         }
-        let stale_tracks: Vec<(i64, String, String)> = tx
-            .prepare(
-                "SELECT t.id, a.path_key, s.path_key FROM tracks t JOIN files a ON a.id = t.anchor JOIN files s ON s.id = t.source
-                 WHERE t.root_id = ?1 AND t.present = 1 AND t.seen != ?2",
-            )?
-            .query_map(params![root, generation], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-            .collect::<rusqlite::Result<_>>()?;
-        for (id, key, source) in stale_tracks {
-            if !unreadable(&key) && !unreadable(&source) {
-                tx.execute("UPDATE tracks SET present = 0 WHERE id = ?1", [id])?;
-                newly_missing += 1;
-            }
-        }
-        tx.execute(
-            "DELETE FROM discs WHERE id NOT IN (SELECT disc_id FROM tracks WHERE disc_id IS NOT NULL)",
-            [],
-        )?;
-        tx.execute(
-            "UPDATE roots SET scanned_at = ?2 WHERE id = ?1",
-            params![root, now()],
-        )?;
         // A collection can disconnect after enumeration. Roll back the missing
         // transitions and keep the last completed reconciliation in that case.
         ensure!(path.is_dir(), "{} is not available", path.display());
@@ -608,7 +665,11 @@ fn index_from_walk(
     }
     let after: i64 = db.query_row("SELECT count(*) FROM tracks", [], |r| r.get(0))?;
     let summary = Summary {
-        tracks: groups.iter().map(|g| g.tracks.len()).sum(),
+        tracks: db.query_row(
+            "SELECT count(*) FROM tracks WHERE root_id=? AND present",
+            [root],
+            |r| r.get::<_, i64>(0),
+        )? as usize,
         added: (after - before).max(0) as usize,
         missing: newly_missing,
         relocated: relocated.len(),
@@ -624,7 +685,7 @@ fn index_from_walk(
         complete,
     };
     progress(Progress::Indexed(summary.clone()));
-    enrich(db, root, generation, cache, alive, progress)?;
+    enrich(db, root, generation, cache, &files, alive, progress)?;
     let tx = Transaction::new_unchecked(&store.db, TransactionBehavior::Immediate)?;
     let current: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM roots WHERE id=?1 AND generation=?2)",
@@ -634,7 +695,9 @@ fn index_from_walk(
     if !current || !alive() {
         return Err(super::worker::Canceled.into());
     }
-    Store::refresh_release_index(&tx, root)?;
+    if complete {
+        Store::refresh_release_index(&tx, root)?;
+    }
     super::catalog_owners::reconcile(&tx, root, generation, complete)?;
     store.remember_listening_releases(&tx, root)?;
     tx.commit()?;
@@ -645,21 +708,82 @@ fn index_from_walk(
 struct Found {
     tracks: Vec<Arc<Track>>,
     observations: HashMap<PathBuf, FileInfo>,
-    incomplete: Vec<String>,
-    failed_sheets: HashSet<String>,
+    gaps: InventoryGaps,
+    verification_failed: bool,
+}
+
+#[derive(Default)]
+struct InventoryGaps {
+    // These folders could not be fully listed or contain an unresolved sheet
+    // which might need local filename recovery.
+    folders: HashSet<PathBuf>,
+    // A readable FILE line in an otherwise invalid sheet can name a sibling
+    // folder's recording, including through an alias.
+    references: HashSet<String>,
+}
+
+impl InventoryGaps {
+    fn is_empty(&self) -> bool {
+        self.folders.is_empty() && self.references.is_empty()
+    }
+
+    /// True when every FILE resolves and only those recordings need to wait.
+    /// A missing or unreadable declaration leaves local recovery ambiguous.
+    fn reserve_sheet(
+        &mut self,
+        sheet: &Path,
+        source: &media_core::VerifiedSource,
+        alive: &dyn Fn() -> bool,
+    ) -> bool {
+        let Some(refs) = source
+            .reader()
+            .ok()
+            .and_then(|input| crate::cue::file_references(sheet, input).ok())
+        else {
+            return false;
+        };
+        let mut resolved = !refs.is_empty();
+        for reference in refs {
+            if !alive() {
+                return false;
+            }
+            if let Some(path) = reference {
+                self.references.insert(path_key(&path));
+                if let Ok(canonical) = path.canonicalize() {
+                    self.references.insert(path_key(&canonical));
+                    continue;
+                }
+            }
+            resolved = false;
+        }
+        resolved
+    }
+
+    fn may_claim(&self, source: &Path) -> bool {
+        source.parent().is_some_and(|p| self.folders.contains(p))
+            || (!self.references.is_empty()
+                && (self.references.contains(&path_key(source))
+                    || source
+                        .canonicalize()
+                        .map_or(true, |p| self.references.contains(&path_key(&p)))))
+    }
 }
 fn walk(
     root: &Path,
     owner: Option<(&str, RootId)>,
     alive: &dyn Fn() -> bool,
     scan: ScanCache<'_>,
-) -> Option<Found> {
+    publication: &mut publication::Publication<'_>,
+) -> Result<Found> {
+    let observations = std::cell::RefCell::new(HashMap::new());
+    let mut error = None;
+    let mut unreadable_dirs = Vec::new();
     let mut slots: Vec<Option<Arc<Track>>> = vec![];
     let mut found = Found {
         tracks: vec![],
         observations: HashMap::new(),
-        incomplete: vec![],
-        failed_sheets: HashSet::new(),
+        gaps: InventoryGaps::default(),
+        verification_failed: false,
     };
     crate::discovery::walk_bounded(
         root,
@@ -667,6 +791,27 @@ fn walk(
         None,
         alive,
         &mut |batch| {
+            publication.discovered(batch.media_files);
+            let programs = groups(
+                batch
+                    .rows
+                    .iter()
+                    .filter_map(|(_, t)| t.as_ref().filter(|t| t.cue.is_some()).cloned())
+                    .collect(),
+            );
+            for group in &programs {
+                if !publication.needs_first_program() {
+                    break;
+                }
+                if let Err(e) = publication.observe(
+                    group,
+                    &mut observations.borrow_mut(),
+                    &mut found.verification_failed,
+                ) {
+                    error = Some(e);
+                    return false;
+                }
+            }
             for (i, t) in batch.rows {
                 if i == slots.len() {
                     slots.push(t);
@@ -674,32 +819,46 @@ fn walk(
                     slots[i] = t;
                 }
             }
-            found
-                .incomplete
-                .extend(batch.incomplete.iter().map(|p| path_key(p)));
-            found
-                .failed_sheets
-                .extend(batch.failed_sheets.iter().map(|p| path_key(p)));
+            unreadable_dirs.extend(batch.incomplete);
             true
         },
         &mut |dir| {
             let mut reader = crate::cue::SheetReader::new(dir);
-            library::browse_with(dir, alive, |sheet| {
+            let mut reserved = HashSet::new();
+            let folder = library::browse_with(dir, alive, |sheet| {
+                let source = open_sheet(sheet, alive)?;
                 let (program, info) = read_sheet(
                     &mut reader,
                     sheet,
+                    &source,
                     owner,
-                    &mut found.observations,
+                    &mut observations.borrow_mut(),
                     scan,
                     alive,
-                )?;
-                found.observations.insert(sheet.to_owned(), info);
+                )
+                .inspect_err(|_| {
+                    if alive() && found.gaps.reserve_sheet(sheet, &source, alive) {
+                        reserved.insert(sheet.to_owned());
+                    }
+                })?;
+                observations.borrow_mut().insert(sheet.to_owned(), info);
                 Ok(program)
-            })
+            })?;
+            if folder
+                .failed_sheets
+                .iter()
+                .any(|sheet| !reserved.contains(sheet))
+            {
+                found.gaps.folders.insert(dir.to_owned());
+            }
+            Ok(folder)
         },
-    )?;
+    )
+    .ok_or_else(|| error.unwrap_or_else(|| super::Canceled.into()))?;
+    found.observations = observations.into_inner();
+    found.gaps.folders.extend(unreadable_dirs);
     found.tracks = slots.into_iter().flatten().collect();
-    Some(found)
+    Ok(found)
 }
 
 /// The best metadata available without reading the file: cached tags for
@@ -708,6 +867,24 @@ fn enriched(db: &Connection, t: &Arc<Track>, source: Option<&FileInfo>) -> Resul
     let Some(source) = source else {
         return Ok(t.clone());
     };
+    if let Some(header) = source.header.as_ref().filter(|h| h.tags_complete) {
+        if t.cue.is_none() {
+            return Ok(Arc::new(header.track.clone()));
+        }
+        let mut chapter = (**t).clone();
+        chapter
+            .detected_format
+            .clone_from(&header.track.detected_format);
+        if let Some(cue) = &chapter.cue
+            && cue.end_tick.is_none()
+        {
+            chapter.duration = Some(
+                (header.frames as f64 / f64::from(header.rate) - cue.start_tick as f64 / 75.)
+                    .max(0.),
+            );
+        }
+        return Ok(Arc::new(chapter));
+    }
     if t.cue.is_some() {
         return Ok(t.clone());
     }
@@ -745,16 +922,21 @@ fn write_group<'a>(
     generation: i64,
 ) -> Result<()> {
     let anchor_id = upsert_file(tx, anchor, generation)?;
+    let mut ids = HashMap::from([(anchor.key.as_str(), anchor_id)]);
     let parts = parts(group);
     for (ordinal, (t, part)) in tracks.iter().zip(parts).enumerate() {
         let Some(source) = file(&t.source) else {
             continue;
         };
-        let source_id = if source.key == anchor.key {
-            anchor_id
-        } else {
-            upsert_file(tx, source, generation)?
+        let source_id = match ids.entry(source.key.as_str()) {
+            std::collections::hash_map::Entry::Occupied(entry) => *entry.get(),
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                *entry.insert(upsert_file(tx, source, generation)?)
+            }
         };
+        if generation != 0 && !source.header.as_ref().is_some_and(|h| h.contains(t)) {
+            continue;
+        }
         let album = disc_for(tx, t, group, anchor_id, anchor.owner)?;
         upsert_track(
             tx,
@@ -952,10 +1134,11 @@ fn search_text(t: &Track) -> String {
 /// Reads tags and durations for the files of this scan
 /// that need them.
 fn enrich(
-    db: &mut Connection,
+    db: &Connection,
     root: RootId,
     generation: i64,
     cache: Option<&Cache>,
+    files: &HashMap<String, FileInfo>,
     alive: &dyn Fn() -> bool,
     progress: &mut dyn FnMut(Progress),
 ) -> Result<()> {
@@ -970,7 +1153,7 @@ fn enrich(
         .prepare(
             "SELECT id, path, size, modified, verified_container
              FROM files WHERE root_id = ?1 AND present = 1 AND seen = ?2
-               AND kind = 0 AND (tagged IS NULL OR tagged != (-modified - 2))
+               AND kind = 0 AND EXISTS(SELECT 1 FROM tracks WHERE source=files.id AND present=1) AND (tagged IS NULL OR tagged != (-modified - 2))
              ORDER BY path_key",
         )?
         .query_map(params![root, generation], |r| {
@@ -998,6 +1181,22 @@ fn enrich(
                 let mut t = Track::file(f.path.clone());
                 if !alive() {
                     return None;
+                }
+                // These tags were read under the original full-content lease.
+                // Reuse only for the same catalog revision and observed locator.
+                if let Some(header) = files
+                    .get(&path_key(&f.path))
+                    .filter(|info| info.container == f.container)
+                    .and_then(|info| info.header.as_ref())
+                    .filter(|h| h.tags_complete)
+                {
+                    if crate::cache::Revision::read(&f.path).as_ref() != Some(&header.revision) {
+                        return None;
+                    }
+                    if let Some(cache) = cache {
+                        let _ = cache.store_tags(&header.track, &header.revision);
+                    }
+                    return Some(Some(header.track.clone()));
                 }
                 let pin = media_core::VerifiedSource::open_while(&f.path, alive).ok()?;
                 if pin.revision().as_bytes() != &f.container {
@@ -1109,8 +1308,16 @@ pub(super) fn adopt(
         Some(d) => {
             let mut reader =
                 crate::cue::SheetReader::new(d.sheet.parent().unwrap_or(Path::new("")));
-            let (program, anchor) =
-                read_sheet(&mut reader, &d.sheet, None, &mut sources, None, alive)?;
+            let source = open_sheet(&d.sheet, alive)?;
+            let (program, anchor) = read_sheet(
+                &mut reader,
+                &d.sheet,
+                &source,
+                None,
+                &mut sources,
+                None,
+                alive,
+            )?;
             let tracks = program
                 .tracks
                 .into_iter()
@@ -1170,6 +1377,241 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_directory_lost_during_discovery_does_not_hide_unrelated_recordings() -> Result<()> {
+        use crate::store::Scope;
+        use crate::testing::store::{all, titled};
+        use std::fs;
+
+        let temp = tempfile::tempdir()?;
+        let music = temp.path().join("music");
+        let sheets = music.join("Sheets");
+        let singles = music.join("Singles");
+        fs::create_dir_all(&sheets)?;
+        fs::create_dir(&singles)?;
+        media_core::fixtures::stereo_wav(&music.join("intro.wav"), 8000, 8000);
+        fs::write(
+            music.join("intro.cue"),
+            "FILE intro.wav WAVE\nTRACK 01 AUDIO\nINDEX 01 00:00:00",
+        )?;
+        media_core::fixtures::stereo_wav(&singles.join("whole.wav"), 8000, 16000);
+        fs::write(
+            sheets.join("program.cue"),
+            "FILE ../Singles/whole.wav WAVE\nTRACK 01 AUDIO\nINDEX 01 00:00:00\nTRACK 02 AUDIO\nINDEX 01 00:01:00",
+        )?;
+        let mut store = Store::memory();
+        let root = store.add_root(&music)?;
+        let offline = temp.path().join("offline");
+        let mut taken_offline = false;
+        let partial = index_root(&mut store, root, None, &|| true, &mut |event| {
+            if matches!(event, Progress::Publishing(c) if c.available_tracks > 0) && !taken_offline
+            {
+                // The root listing already scheduled this child. Its actual
+                // read_dir will now fail, independently of platform permissions.
+                fs::rename(&sheets, &offline).unwrap();
+                taken_offline = true;
+            }
+        })?;
+        assert!(taken_offline && !partial.complete);
+        assert_eq!(
+            (partial.tracks, partial.relocated, partial.missing),
+            (2, 0, 0)
+        );
+        let scope = Scope::Library(Some(root));
+        let rows = all(&store, scope);
+        let whole = titled(&rows, "whole");
+        assert!(whole.available && whole.track.cue.is_none());
+        store.set_liked(&[whole.id], true)?;
+        assert!(!store.roots()?[0].scanned);
+        assert!(
+            !store
+                .db
+                .prepare("SELECT 1 FROM catalog_owners")?
+                .exists([])?
+        );
+
+        fs::rename(offline, sheets)?;
+        let complete = index_root(&mut store, root, None, &|| true, &mut |_| {})?;
+        assert!(complete.complete);
+        assert_eq!(complete.tracks, 3);
+        assert!(all(&store, scope).iter().all(|r| r.track.cue.is_some()));
+        let liked = all(&store, Scope::Liked);
+        assert_eq!(liked.len(), 1);
+        assert_eq!(liked[0].id, whole.id);
+        assert!(!liked[0].available && liked[0].track.cue.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn loose_files_publish_after_enumeration_before_the_other_source_is_verified() -> Result<()> {
+        use crate::{store::Scope, testing::store::all};
+
+        let temp = tempfile::tempdir()?;
+        let music = temp.path().join("music");
+        std::fs::create_dir(&music)?;
+        std::fs::write(
+            music.join("01.mp3"),
+            include_bytes!("../../../media_core/tests/fixtures/headerless.mp3"),
+        )?;
+        std::fs::write(
+            music.join("02.flac"),
+            include_bytes!("../../../media_core/tests/fixtures/impulses.flac"),
+        )?;
+        let db = temp.path().join(crate::schema::FILE_NAME);
+        let mut store = Store::open(&db)?;
+        let foreground = Store::open(&db)?;
+        let root = store.add_root(&music)?;
+        let mut first = None;
+        let summary = index_root(&mut store, root, None, &|| true, &mut |event| {
+            if let Progress::Publishing(counts) = event
+                && counts.available_tracks > 0
+                && first.is_none()
+            {
+                let rows = all(&foreground, Scope::Library(Some(root)));
+                assert_eq!(rows.len(), 1);
+                let mut playback =
+                    crate::playback_reader::PlaybackReader::open(&rows[0].track, None).unwrap();
+                assert!(!playback.decode().unwrap().is_empty());
+                first = Some((counts.discovered_files, counts.verified_sources));
+            }
+        })?;
+        assert_eq!(first, Some((2, 1)));
+        assert!(summary.complete);
+        assert_eq!(summary.tracks, 2);
+        Ok(())
+    }
+
+    #[test]
+    fn published_program_can_play_and_keep_personal_edits_through_cancel_and_restart() -> Result<()>
+    {
+        use crate::store::Scope;
+        use crate::testing::store::{all, releases};
+        use std::cell::Cell;
+        let temp = tempfile::tempdir()?;
+        let music = temp.path().join("music");
+        releases(&music);
+        let db = temp.path().join(crate::schema::FILE_NAME);
+        let mut writer = Store::open(&db)?;
+        let mut foreground = Store::open(&db)?;
+        let root = writer.add_root(&music)?;
+        let live = Cell::new(true);
+        let mut chosen = None;
+        let scan = index_root(&mut writer, root, None, &|| live.get(), &mut |event| {
+            if let Progress::Publishing(counts) = event
+                && counts.available_tracks > 0
+            {
+                let rows = all(&foreground, Scope::Library(Some(root)));
+                assert_eq!(rows.len(), 2);
+                assert_eq!(counts.indexed_tracks, rows.len());
+                assert_eq!(counts.verified_sources, 1);
+                assert!(!foreground.roots().unwrap()[0].scanned);
+                assert!(
+                    !foreground
+                        .db
+                        .prepare("SELECT 1 FROM release_discs")
+                        .unwrap()
+                        .exists([])
+                        .unwrap()
+                );
+                let row = &rows[0];
+                let end = row.track.cue.as_ref().unwrap().end_tick;
+                let mut reader =
+                    crate::playback_reader::PlaybackReader::open(&row.track, end).unwrap();
+                assert!(!reader.decode().unwrap().is_empty());
+                foreground.set_liked(&[row.id], true).unwrap();
+                foreground.set_rating(&[row.id], 5).unwrap();
+                let playlist = foreground
+                    .create_playlist("Keep", &[row.id, row.id])
+                    .unwrap();
+                chosen = Some((row.id, playlist));
+                live.set(false);
+            }
+        });
+        assert!(super::super::is_canceled(&scan.unwrap_err()));
+        let (id, playlist) = chosen.unwrap();
+        drop(writer);
+        let mut restarted = Store::open(&db)?;
+        let summary = index_root(&mut restarted, root, None, &|| true, &mut |_| {})?;
+        assert!(summary.complete);
+        assert_eq!(summary.tracks, 10);
+        assert_eq!(all(&restarted, Scope::Liked)[0].id, id);
+        assert!(
+            all(&restarted, Scope::Playlist(playlist))
+                .iter()
+                .all(|row| row.id == id && row.available)
+        );
+        assert_eq!(restarted.marks_for(&[id])?[0].2.rating, 5);
+        Ok(())
+    }
+
+    #[test]
+    fn progressive_release_membership_matches_the_final_reconciliation() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let music = temp.path().join("music");
+        crate::testing::store::releases(&music);
+        let db = temp.path().join(crate::schema::FILE_NAME);
+        let mut writer = Store::open(&db)?;
+        let foreground = Store::open(&db)?;
+        let root = writer.add_root(&music)?;
+        let observed = || -> Result<Vec<(DiscId, DiscId)>> {
+            let mut query = foreground.db.prepare(
+                "SELECT d.id,coalesce(m.first_id,d.id) FROM discs d
+                 LEFT JOIN release_discs m ON m.disc_id=d.id WHERE d.is_release ORDER BY d.id",
+            )?;
+            Ok(query
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<rusqlite::Result<_>>()?)
+        };
+        let mut snapshots = Vec::new();
+        index_root(&mut writer, root, None, &|| true, &mut |event| {
+            if matches!(event, Progress::Publishing(_)) {
+                snapshots.push(observed().unwrap());
+            }
+        })?;
+        let complete = observed()?;
+        assert_eq!(complete.len(), 5);
+        assert_eq!(
+            complete
+                .iter()
+                .map(|(_, head)| head)
+                .collect::<HashSet<_>>()
+                .len(),
+            3
+        );
+        assert!(snapshots.first().unwrap().is_empty());
+        assert_eq!(snapshots.last(), Some(&complete));
+        for snapshot in snapshots {
+            for &(disc, head) in &snapshot {
+                assert!(complete.contains(&(disc, head)));
+                assert_eq!(
+                    snapshot.iter().filter(|(_, h)| *h == head).count(),
+                    complete.iter().filter(|(_, h)| *h == head).count()
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_verified_container_and_an_authored_title_do_not_prove_a_playable_slice() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let music = temp.path().join("music");
+        std::fs::create_dir(&music)?;
+        std::fs::write(music.join("invalid.flac"), b"not an audio stream")?;
+        media_core::fixtures::stereo_wav(&music.join("disc.wav"), 8000, 8000);
+        std::fs::write(
+            music.join("disc.cue"),
+            "FILE disc.wav WAVE\nTRACK 01 AUDIO\nINDEX 01 00:00:00\nTRACK 02 AUDIO\nINDEX 01 00:00:40\nTRACK 03 AUDIO\nINDEX 01 00:02:00\n",
+        )?;
+        let mut store = Store::memory();
+        let root = store.add_root(&music)?;
+        let scanned = index_root(&mut store, root, None, &|| true, &mut |_| {})?;
+        let rows = crate::testing::store::all(&store, super::super::Scope::Library(Some(root)));
+        assert_eq!((scanned.tracks, rows.len()), (1, 1));
+        assert_eq!(rows[0].track.cue.as_ref().unwrap().end_tick, Some(40));
+        Ok(())
+    }
+
+    #[test]
     fn disconnect_before_reconciliation_keeps_the_saved_collection() -> Result<()> {
         let temp = tempfile::tempdir()?;
         let folder = temp.path().join("music");
@@ -1185,11 +1627,11 @@ mod tests {
             ScanMode::Discover,
             &|| true,
             &mut |_| {},
-            |dir, owner, alive, cache| {
-                let mut found = walk(dir, owner, alive, cache)?;
+            |dir, owner, alive, cache, publication| {
+                let mut found = walk(dir, owner, alive, cache, publication)?;
                 std::fs::rename(dir, temp.path().join("disconnected")).unwrap();
                 found.tracks.clear();
-                Some(found)
+                Ok(found)
             },
         );
         assert!(result.is_err());
@@ -1232,11 +1674,11 @@ mod tests {
             ScanMode::Verify,
             &|| true,
             &mut |_| {},
-            |dir, owner, alive, cache| {
-                let found = walk(dir, owner, alive, cache)?;
+            |dir, owner, alive, cache, publication| {
+                let found = walk(dir, owner, alive, cache, publication)?;
                 // Same path, different timeline and no corroborating title.
                 media_core::fixtures::stereo_wav(&audio, 32000, 32000);
-                Some(found)
+                Ok(found)
             },
         )?;
         let actual:[u8;32]=store.db.query_row("SELECT s.verified_container FROM tracks t JOIN files s ON s.id=t.source WHERE t.present AND t.part=1",[],|r|r.get(0))?;
@@ -1269,10 +1711,10 @@ mod tests {
             ScanMode::Verify,
             &|| true,
             &mut |_| {},
-            |dir, owner, alive, cache| {
-                let found = walk(dir, owner, alive, cache)?;
+            |dir, owner, alive, cache, publication| {
+                let found = walk(dir, owner, alive, cache, publication)?;
                 std::fs::write(&sheet, &second).unwrap();
-                Some(found)
+                Ok(found)
             },
         )?;
         let stored = |db: &Connection| -> Result<(String, i64, [u8; 32])> {

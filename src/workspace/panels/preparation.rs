@@ -39,7 +39,7 @@ use std::{
 
 pub(super) static SPEC: PanelSpec = PanelSpec {
     key: "dekzer.analysis",
-    title: "Analysis",
+    title: "Activity",
     instances: Instances::Single,
     minimum_content: |_| size(252., 130.),
     comfortable_width: None,
@@ -136,6 +136,10 @@ pub(crate) struct AnalysisPanel {
     counting: Option<Task<()>>,
     /// Counts the library again when its tracks change.
     library_changes: Option<Subscription>,
+    artwork: Option<(
+        Entity<crate::artwork::activity::ThumbnailActivity>,
+        Subscription,
+    )>,
     rates: HashMap<i64, Rate>,
     rate_expiry: Option<Task<()>>,
 }
@@ -159,6 +163,7 @@ impl AnalysisPanel {
             library_tracks: None,
             counting: None,
             library_changes: None,
+            artwork: None,
             rates: HashMap::new(),
             rate_expiry: None,
         }
@@ -173,6 +178,7 @@ impl AnalysisPanel {
             self.lookup.take();
             self.counting.take();
             self.library_changes.take();
+            self.artwork.take();
             return;
         }
         let query = Query::Workloads(self.query);
@@ -181,6 +187,9 @@ impl AnalysisPanel {
                 o.update(cx, |o, cx| o.replace(query, cx));
             }
         } else {
+            let activity = crate::artwork::activity::observe(cx);
+            let subscription = cx.observe(&activity, |_, _, cx| cx.notify());
+            self.artwork = Some((activity, subscription));
             let o = Observer::open(query, cx);
             let sub = cx.observe(&o, |panel, _, cx| {
                 panel.observed(cx);
@@ -190,6 +199,9 @@ impl AnalysisPanel {
             self.library_changes = Some(cx.subscribe(
                 &self.catalog.clone(),
                 |panel, _, event: &CatalogEvent, cx| {
+                    if matches!(event, CatalogEvent::ScanActivity) {
+                        cx.notify();
+                    }
                     if matches!(
                         event,
                         CatalogEvent::Content | CatalogEvent::Changed | CatalogEvent::Structure(_)
@@ -946,10 +958,19 @@ impl AnalysisPanel {
             return self.workload(w, s, false, cx);
         }
         let panel = cx.weak_entity();
-        let estimate = self.library_tracks.map(|n| n * BYTES_PER_TRACK);
+        let catalog = self.catalog.read(cx);
+        let scanning = catalog
+            .collections
+            .iter()
+            .any(|c| catalog.is_scanning(c.root.id));
+        let known = self.library_tracks.filter(|_| !scanning);
+        let estimate = known.map(|n| n * BYTES_PER_TRACK);
         let over = estimate.is_some_and(|e| e > s.storage_budget);
-        let line = match self.library_tracks {
+        let line = match known {
             Some(n) => format!("{} · already analyzed tracks are reused", tracks(n)),
+            None if scanning => {
+                "Available tracks can be analyzed while the collection grows.".into()
+            }
             None => "Prepare every track in your collections.".into(),
         };
         v_flex()
@@ -1045,7 +1066,18 @@ impl AnalysisPanel {
         let (summary, detail) = match s {
             None => ("Analysis".to_owned(), String::new()),
             Some(s) if s.paused => ("All analysis paused".into(), String::new()),
-            Some(s) if s.open_page.total == 0 => ("Nothing in progress".into(), String::new()),
+            Some(s) if s.open_page.total == 0 => {
+                let catalog = self.catalog.read(cx);
+                if catalog
+                    .collections
+                    .iter()
+                    .any(|c| catalog.is_scanning(c.root.id))
+                {
+                    ("Scanning collection".into(), "Analysis idle".into())
+                } else {
+                    ("Analysis idle".into(), String::new())
+                }
+            }
             Some(s) => (
                 {
                     let held = s.paused_total;
@@ -1414,6 +1446,50 @@ impl Render for AnalysisPanel {
                                 self.notice
                                     .clone()
                                     .map(|n| div().py(px(4.)).text_color(m.warning).child(n)),
+                            )
+                            .children(self.catalog.read(cx).collections.iter().filter_map(
+                                |collection| {
+                                    let status = collection.status?;
+                                    let row = v_flex()
+                                        .py(px(size::GAP))
+                                        .border_b_1()
+                                        .border_color(m.line);
+                                    let mut name = h_flex().gap(px(size::GAP));
+                                    name = name.children(status.activity((
+                                        "collection-scan",
+                                        collection.root.id as usize,
+                                    )));
+                                    name = name.child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_color(m.text)
+                                            .child(collection.root.name.clone()),
+                                    );
+                                    let mut progress = v_flex()
+                                        .id(("collection-operation", collection.root.id as usize))
+                                        .role(Role::Status)
+                                        .aria_label(status.label());
+                                    if let crate::catalog::ScanStatus::Publishing(counts) = status {
+                                        let (available, discovery) =
+                                            crate::catalog::ScanStatus::publication_labels(counts);
+                                        progress = progress.child(available).child(discovery);
+                                    } else {
+                                        progress = progress.child(status.label());
+                                    }
+                                    Some(row.child(name).child(progress))
+                                },
+                            ))
+                            .when(
+                                self.artwork.as_ref().is_some_and(|(a, _)| a.read(cx).busy),
+                                |body| {
+                                    body.child(
+                                        div()
+                                            .py(px(size::GAP))
+                                            .child("Preparing artwork thumbnails"),
+                                    )
+                                },
                             )
                             .child(content),
                     ),

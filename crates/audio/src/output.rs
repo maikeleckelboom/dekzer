@@ -160,6 +160,8 @@ pub(crate) struct OutputDiagnostics {
 }
 
 struct Counters {
+    #[cfg(all(windows, feature = "qualification"))]
+    first_pcm: std::sync::atomic::AtomicI64,
     epoch: Instant,
     invalidated: AtomicBool,
     last_callback_us: AtomicU64,
@@ -175,6 +177,8 @@ struct Counters {
 impl Counters {
     fn new() -> Arc<Self> {
         Arc::new(Self {
+            #[cfg(all(windows, feature = "qualification"))]
+            first_pcm: Default::default(),
             epoch: Instant::now(),
             invalidated: AtomicBool::default(),
             last_callback_us: AtomicU64::default(),
@@ -513,6 +517,16 @@ impl OutputBackend {
 
     pub fn mix(&self) -> Option<MixConfig> {
         self.active.as_ref().map(Candidate::mix)
+    }
+
+    #[cfg(all(windows, feature = "qualification"))]
+    pub fn report_first_pcm(&self) {
+        if let Some(active) = &self.active {
+            let at = active.counters.first_pcm.swap(0, Ordering::Relaxed);
+            if at != 0 {
+                diagnostics::first_output_sample(at);
+            }
+        }
     }
 
     pub fn diagnostics(&self) -> OutputDiagnostics {

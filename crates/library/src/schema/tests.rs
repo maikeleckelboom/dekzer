@@ -1,6 +1,34 @@
 use super::{verify::verify_personal, *};
 use crate::store::Store;
 
+#[test]
+fn retained_migrations_keep_their_recorded_digests() {
+    let retained = [
+        (
+            &SCHEMA,
+            1_u32,
+            "initial",
+            "74c186fd38449fa959f1ffb979c9c5e627459e5232e986eddd94f2fe55453c84",
+        ),
+        (
+            &analysis_core::schema::SCHEMA,
+            1,
+            "initial",
+            "228802098052b68fc48fd9723db2ad8060a40d05e7b1ac7190b63d9dab5612b7",
+        ),
+    ];
+    for (schema, version, name, digest) in retained {
+        let migration = &schema.migrations[version as usize - 1];
+        assert_eq!((migration.version, migration.name), (version, name));
+        assert_eq!(
+            migration.digest(),
+            digest,
+            "{} migration {version:04}",
+            schema.store
+        );
+    }
+}
+
 fn objects(db: &Connection) -> Vec<(String, String, Option<String>)> {
     db.prepare(
         "SELECT type, name, sql FROM sqlite_schema

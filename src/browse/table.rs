@@ -859,6 +859,8 @@ pub struct MusicTable {
     /// It holds still while a column boundary is dragged.
     settled_cover: f32,
     pub media_revision: u64,
+    #[cfg(feature = "qualification")]
+    traced_first_indexed_row: bool,
     cover_programs: HashMap<DiscRef, Arc<Disc>>,
     pub sort: Option<(Field, ColumnSort)>,
     selection: Selection,
@@ -1205,6 +1207,8 @@ impl MusicTable {
             row_height: row_height(),
             settled_cover: THUMBNAIL,
             media_revision: 0,
+            #[cfg(feature = "qualification")]
+            traced_first_indexed_row: false,
             cover_programs: HashMap::new(),
             sort: None,
             selection: Default::default(),
@@ -1388,6 +1392,11 @@ impl MusicTable {
     /// new listing arrives.
     pub fn query(&mut self, cx: &mut Context<TableState<Self>>) {
         self.query_listing(true, cx);
+    }
+
+    /// Added keys leave metadata for resident Tracks valid.
+    pub(super) fn query_additions(&mut self, cx: &mut Context<TableState<Self>>) {
+        self.query_listing(false, cx);
     }
 
     pub fn playlist_entries_changed(
@@ -2836,6 +2845,20 @@ impl TableDelegate for MusicTable {
             && !self.unreadable.is_empty()
             && self.unreadable.contains(&t.source);
         let available = self.rows.row(row).is_none_or(|r| r.available) && !unreadable;
+        #[cfg(feature = "qualification")]
+        if !self.traced_first_indexed_row
+            && f == Field::Title
+            && available
+            && t.library_id.is_some()
+        {
+            diagnostics::stage(
+                diagnostics::begin_stage(),
+                "first_indexed_title",
+                self.view,
+                0,
+            );
+            self.traced_first_indexed_row = true;
+        }
         let playing = self.playback(row, &t, cx).is_some();
         if self.context == ContextKind::Release {
             return self.render_listing(row, &t, playing, available, window, cx);
@@ -3111,11 +3134,17 @@ impl TableDelegate for MusicTable {
             _ => Icon::new(IconName::FolderOpen),
         };
         // Rows still on their way show the work, not an empty place.
-        let pending = self.is_loading()
-            || self
-                .browser
-                .upgrade()
-                .is_some_and(|b| b.read(cx).indexing(cx));
+        let indexing = self
+            .browser
+            .upgrade()
+            .is_some_and(|b| b.read(cx).indexing(cx));
+        let filtering = self.empty.as_ref() == NO_MATCHES;
+        let pending = self.is_loading() || indexing && !filtering;
+        let message = if indexing && filtering {
+            "No matching tracks indexed yet".into()
+        } else {
+            self.empty.clone()
+        };
         gpui_kit::component::v_flex()
             .size_full()
             .items_center()
@@ -3138,8 +3167,8 @@ impl TableDelegate for MusicTable {
                         .text_size(px(crate::ui::theme::size::text()))
                         .text_color(m.text_muted)
                         .role(Role::Label)
-                        .aria_value(self.empty.clone())
-                        .child(self.empty.clone()),
+                        .aria_value(message.clone())
+                        .child(message),
                 )
             })
             .when(self.offer_subfolders, |d| {
