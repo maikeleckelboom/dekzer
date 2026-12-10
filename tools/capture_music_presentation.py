@@ -52,7 +52,7 @@ def key(path):
 def scenarios(root, albums, library):
     long_form, live_set = albums["Long Form (CD1)"], albums["Live Set (CD1)"]
     release = lambda id, title: dict(Release=dict(root=root, id=id, title=title))
-    album = lambda title: dict(Album=dict(root=root, id=albums[title], title=title))
+    disc = lambda title: dict(Disc=dict(root=root, id=albums[title], title=title))
     tree = [dict(Collection=root), dict(Release=dict(Library=long_form)),
             dict(Disc=dict(Library=albums["Northern Lines"])),
             dict(Folder=[root, key(library / "Sketches")])]
@@ -63,9 +63,9 @@ def scenarios(root, albums, library):
         "releases": (dict(location=dict(Library=root), mode="releases"), {}, "Presentation Library"),
         "release-cue": (dict(location=release(live_set, "Live Set")), {}, "Live Set"),
         "release-folders": (dict(location=release(long_form, "Long Form")), {}, "Long Form"),
-        "album": (dict(location=album("Northern Lines")), {}, "Northern Lines"),
-        "album-compilation": (dict(location=album("Night Transmissions")), {}, "Night Transmissions"),
-        "album-no-artwork": (dict(location=album("Tidal")), {}, "Tidal"),
+        "album": (dict(location=disc("Northern Lines")), {}, "Northern Lines"),
+        "album-compilation": (dict(location=disc("Night Transmissions")), {}, "Night Transmissions"),
+        "album-no-artwork": (dict(location=disc("Tidal")), {}, "Tidal"),
         "tree-library": (dict(location=dict(Library=root), mode="tree", tree_expanded=tree), {}, "Presentation Library"),
         "tree-files": (dict(location=dict(Folder=str(library)), mode="tree", root=str(library.parent),
                                 tree_expanded=places), {}, "Presentation Library"),

@@ -49,7 +49,7 @@ def compositions(root, expanded, music, albums):
             left=library_dock, right=queue_dock),
         "absent": dict(
             center=split(0, [900], tabs(browser(1, root, "tracks", location=dict(
-                Album=dict(root=root, id=albums["Archive"], title="Archive"))))),
+                Disc=dict(root=root, id=albums["Archive"], title="Archive"))))),
             left=library_dock, right=queue_dock),
         "browsers": dict(
             center=split(0, [520, 520],
