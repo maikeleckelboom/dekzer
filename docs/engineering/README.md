@@ -23,6 +23,8 @@ Persistent analysis requires a registered Track, verified source revision and ex
 
 ## Closing the player
 
-Settle accepted edits, capture workspace state and drain pending catalog and identity writes. Snapshot the queue behind accepted transport commands before committing the workspace file. Finish listening accounting and shut down the transport off the UI thread. Surface a failed save or drain.
+Close to Tray keeps the session alive. On Quit, keep the workspace visible, fence new input and cancel search. Settle accepted personal and cue edits, capture the layout and drain catalog and artwork writes. Each transport seals its command queue and supplies an ordered restoration snapshot. Replace changed workspace bytes atomically. Check listening writes before ending the voice and confirm the final checkpoint. A slow save shows a small status. A failed drain or save offers Keep open and Quit without saving.
+
+After the exit decision, wake and join the transport, stop discovery and analysis, and join their active workers off the UI thread. Committed analysis requests recover on launch. Reclaim a writer’s retired rows under the exclusive session gate when it removed a collection. Release the workspace and native resources before quitting the event loop.
 
 Historical mission reports and native captures remain available in the [pre-consolidation documentation tree](https://github.com/maikeleckelboom/dekzer/tree/4c65a3e81af0a5d6e7cbd13431867c33e8f7e73c/docs).

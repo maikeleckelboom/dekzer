@@ -413,6 +413,13 @@ pub enum CatalogEvent {
 }
 impl EventEmitter<CatalogEvent> for Catalog {}
 
+struct Scan {
+    root: RootId,
+    mode: store::ScanMode,
+    active: Arc<AtomicBool>,
+    thread: std::thread::JoinHandle<()>,
+}
+
 pub struct Catalog {
     pub(crate) instance: Option<[u8; 16]>,
     store: Option<Handle>,
@@ -437,7 +444,8 @@ pub struct Catalog {
     listening: Arc<HashMap<TrackId, library_core::listening::Totals>>,
     listening_locations: Arc<HashMap<Locator, TrackId>>,
     listening_keys: HashMap<TrackId, Locator>,
-    scanning: Option<(RootId, store::ScanMode, Arc<AtomicBool>)>,
+    scanning: Option<Scan>,
+    scans_stopped: bool,
     pending: VecDeque<(RootId, store::ScanMode)>,
     pub loaded: bool,
     playing_lookup: store::Ticket,
@@ -478,6 +486,7 @@ impl Catalog {
             listening_locations: Arc::default(),
             listening_keys: HashMap::new(),
             scanning: None,
+            scans_stopped: false,
             pending: VecDeque::new(),
             loaded: false,
             playing_lookup: Default::default(),
@@ -1664,14 +1673,22 @@ impl Catalog {
 
     fn cancel_scan(&mut self, id: RootId) {
         self.pending.retain(|(r, _)| *r != id);
-        if let Some((root, _, alive)) = &self.scanning
-            && *root == id
+        if let Some(scan) = &self.scanning
+            && scan.root == id
         {
-            alive.store(false, Ordering::SeqCst);
+            scan.active.store(false, Ordering::SeqCst);
         }
     }
+    pub(crate) fn stop_scans(&mut self) -> Option<std::thread::JoinHandle<()>> {
+        self.scans_stopped = true;
+        self.pending.clear();
+        self.scanning.take().map(|scan| {
+            scan.active.store(false, Ordering::SeqCst);
+            scan.thread
+        })
+    }
     pub fn is_scanning(&self, id: RootId) -> bool {
-        self.scanning.as_ref().is_some_and(|(r, _, _)| *r == id)
+        self.scanning.as_ref().is_some_and(|scan| scan.root == id)
             || self.pending.iter().any(|(r, _)| *r == id)
     }
     /// Queues a scan. Scans run one at a time on their own thread and
@@ -1681,16 +1698,19 @@ impl Catalog {
     }
 
     fn queue_scan(&mut self, id: RootId, mode: store::ScanMode, cx: &mut Context<Self>) {
+        if self.scans_stopped {
+            return;
+        }
         if let Some((_, queued)) = self.pending.iter_mut().find(|(root, _)| *root == id) {
             if mode == store::ScanMode::Verify {
                 *queued = mode;
             }
             return;
         }
-        if let Some((active, active_mode, alive)) = &self.scanning
-            && alive.load(Ordering::SeqCst)
-            && *active == id
-            && (*active_mode == store::ScanMode::Verify || mode == store::ScanMode::Discover)
+        if let Some(scan) = &self.scanning
+            && scan.active.load(Ordering::SeqCst)
+            && scan.root == id
+            && (scan.mode == store::ScanMode::Verify || mode == store::ScanMode::Discover)
         {
             return;
         }
@@ -1710,12 +1730,12 @@ impl Catalog {
             return;
         };
         let alive = Arc::new(AtomicBool::new(true));
-        self.scanning = Some((id, mode, alive.clone()));
+        let active = alive.clone();
         let path = store.path().to_owned();
         let cache_dir = self.cache_dir.clone();
         let (tx, rx) =
             async_channel::bounded::<Result<Progress, anyhow::Result<store::Summary>>>(4);
-        std::thread::Builder::new()
+        let thread = std::thread::Builder::new()
             .name("dekzer-indexer".into())
             .spawn(move || {
                 let result = (|| {
@@ -1735,6 +1755,12 @@ impl Catalog {
                 let _ = tx.send_blocking(Err(result));
             })
             .expect("start library indexer");
+        self.scanning = Some(Scan {
+            root: id,
+            mode,
+            active,
+            thread,
+        });
         cx.spawn(async move |this, cx| {
             let mut last_refresh = std::time::Instant::now();
             let mut shown = None;
@@ -1770,11 +1796,12 @@ impl Catalog {
         refresh: bool,
         cx: &mut Context<Self>,
     ) {
-        if message.is_ok()
-            && !self
-                .scanning
-                .as_ref()
-                .is_some_and(|(active, _, alive)| *active == id && alive.load(Ordering::SeqCst))
+        if self.scans_stopped
+            || message.is_ok()
+                && !self
+                    .scanning
+                    .as_ref()
+                    .is_some_and(|scan| scan.root == id && scan.active.load(Ordering::SeqCst))
         {
             return;
         }
@@ -1839,8 +1866,8 @@ impl Catalog {
 
 impl Drop for Catalog {
     fn drop(&mut self) {
-        if let Some((_, _, active)) = &self.scanning {
-            active.store(false, Ordering::SeqCst);
+        if let Some(scan) = &self.scanning {
+            scan.active.store(false, Ordering::SeqCst);
         }
     }
 }

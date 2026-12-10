@@ -186,21 +186,31 @@ impl Inner {
 }
 struct Owner {
     inner: Arc<Inner>,
-    workers: Vec<JoinHandle<()>>,
+    workers: Mutex<Vec<JoinHandle<()>>>,
+}
+impl Owner {
+    fn shutdown(&self) {
+        self.inner.stop.store(true, Ordering::Release);
+        self.inner.notify();
+        for worker in self.workers.lock().unwrap().drain(..) {
+            let _ = worker.join();
+        }
+    }
 }
 impl Drop for Owner {
     fn drop(&mut self) {
-        self.inner.stop.store(true, Ordering::Release);
-        self.inner.notify();
-        for worker in self.workers.drain(..) {
-            let _ = worker.join();
-        }
+        self.shutdown();
     }
 }
 
 #[derive(Clone)]
 pub struct Coordinator(Arc<Owner>);
 impl Coordinator {
+    /// Stop this executor and join its workers off the UI thread. The durable
+    /// request and execution policy remain available to the next session.
+    pub fn shutdown(&self) {
+        self.0.shutdown();
+    }
     #[cfg(any(test, feature = "test-fixtures"))]
     pub fn open(profile: &Path, limits: Limits) -> Result<Self> {
         Self::open_with_pressure(profile, limits, false)
@@ -271,7 +281,7 @@ impl Coordinator {
         });
         let mut owner = Owner {
             inner: inner.clone(),
-            workers: Vec::new(),
+            workers: Mutex::default(),
         };
         for lane in 0..limits.cpu_lanes {
             let worker = std::thread::Builder::new()
@@ -291,7 +301,7 @@ impl Coordinator {
                         inner.notify();
                     }
                 })?;
-            owner.workers.push(worker);
+            owner.workers.get_mut().unwrap().push(worker);
         }
         Ok(Self(Arc::new(owner)))
     }

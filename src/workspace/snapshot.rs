@@ -133,10 +133,16 @@ pub fn restore(p: &Path) -> anyhow::Result<(WorkspaceSnapshot, Option<String>)> 
     }
 }
 fn save(p: &Path, s: &WorkspaceSnapshot) -> anyhow::Result<()> {
+    let bytes = serde_json::to_vec_pretty(s)?;
+    if fs::metadata(p).is_ok_and(|m| m.is_file() && m.len() == bytes.len() as u64)
+        && fs::read(p).is_ok_and(|saved| saved == bytes)
+    {
+        return Ok(());
+    }
     let parent = p.parent().unwrap_or(Path::new("."));
     fs::create_dir_all(parent)?;
     let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
-    tmp.write_all(&serde_json::to_vec_pretty(s)?)?;
+    tmp.write_all(&bytes)?;
     tmp.as_file().sync_all()?;
     tmp.persist(p)?;
     Ok(())
@@ -281,6 +287,34 @@ mod tests {
         file.commit(2, &latest).unwrap();
         file.commit(1, &WorkspaceSnapshot::default()).unwrap();
         assert_eq!(restore(&path).unwrap().0.volume, 0.25);
+    }
+    #[test]
+    fn identical_snapshot_advances_revision_without_replacing_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.json");
+        let file = WorkspaceFile::new(path.clone());
+        let snapshot = WorkspaceSnapshot::default();
+        file.commit(1, &snapshot).unwrap();
+        let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(946684800);
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(time)
+            .unwrap();
+        file.commit(3, &snapshot).unwrap();
+        file.commit(
+            2,
+            &WorkspaceSnapshot {
+                volume: 0.1,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), time);
+        fs::remove_file(&path).unwrap();
+        file.commit(4, &snapshot).unwrap();
+        assert_eq!(restore(&path).unwrap().0.volume, snapshot.volume);
     }
     #[test]
     fn corrupt_bytes_survive_recovery_and_subsequent_saves() {

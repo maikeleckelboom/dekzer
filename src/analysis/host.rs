@@ -79,6 +79,7 @@ struct State {
     active: AtomicBool,
     observers: Mutex<Vec<async_channel::WeakSender<()>>>,
     resolvers: [(async_channel::Sender<()>, async_channel::Receiver<()>); 2],
+    resolver_tasks: Mutex<Vec<gpui::Task<()>>>,
     resolving: Mutex<[Option<analysis_core::RequestId>; 2]>,
     preview_binding: async_lock::Semaphore,
 }
@@ -98,6 +99,7 @@ impl AnalysisHost {
             active: AtomicBool::new(true),
             observers: Mutex::default(),
             resolvers: std::array::from_fn(|_| async_channel::bounded(1)),
+            resolver_tasks: Mutex::default(),
             resolving: Mutex::default(),
             preview_binding: async_lock::Semaphore::new(2),
         }))
@@ -111,31 +113,53 @@ impl AnalysisHost {
         cx.set_global(host.clone());
         let quitting = host.clone();
         cx.on_app_quit(move |_| {
-            quitting.0.active.store(false, Ordering::Release);
-            for (sender, _) in &quitting.0.resolvers {
-                sender.close();
-            }
+            quitting.stop_resolvers();
             async {}
         })
         .detach();
         // Recover explicit work even when no waveform column or player is open.
         for lane in 0..2 {
-            let host = host.clone();
+            let resolver = host.clone();
             let (wake, pending) = host.0.resolvers[lane].clone();
-            cx.background_executor()
-                .spawn(async move {
-                    if let Err(error) = host.coordinator() {
-                        let _ = host.0.startup_error.set(format!("{error:#}"));
-                        return;
+            let task = cx.background_executor().spawn(async move {
+                if let Err(error) = resolver.coordinator() {
+                    let _ = resolver.0.startup_error.set(format!("{error:#}"));
+                    return;
+                }
+                let _ = wake.try_send(());
+                while pending.recv().await.is_ok() && resolver.0.active.load(Ordering::Acquire) {
+                    if let Err(error) = resolver.resolve_pending(lane) {
+                        eprintln!("Resolve musical analysis: {error:#}");
                     }
-                    let _ = wake.try_send(());
-                    while pending.recv().await.is_ok() && host.0.active.load(Ordering::Acquire) {
-                        if let Err(error) = host.resolve_pending(lane) {
-                            eprintln!("Resolve musical analysis: {error:#}");
-                        }
-                    }
-                })
-                .detach();
+                }
+            });
+            host.0.resolver_tasks.lock().unwrap().push(task);
+        }
+    }
+
+    fn stop_resolvers(&self) {
+        self.0.active.store(false, Ordering::Release);
+        for (sender, _) in &self.0.resolvers {
+            sender.close();
+        }
+    }
+
+    pub(crate) fn shutdown(cx: &App) -> impl Future<Output = ()> + use<> {
+        let host = cx.try_global::<Self>().cloned();
+        if let Some(host) = &host {
+            host.stop_resolvers();
+        }
+        async move {
+            if let Some(host) = host {
+                let tasks = std::mem::take(&mut *host.0.resolver_tasks.lock().unwrap());
+                for task in tasks {
+                    task.await;
+                }
+                let _opening = host.0.opening.lock().unwrap();
+                if let Some(runtime) = host.0.runtime.get() {
+                    runtime.shutdown();
+                }
+            }
         }
     }
 
@@ -274,6 +298,7 @@ impl AnalysisHost {
             return Ok(runtime);
         }
         let _opening = self.0.opening.lock().unwrap();
+        ensure!(self.0.active.load(Ordering::Acquire), "Analysis is closing");
         if let Some(runtime) = self.0.runtime.get() {
             return Ok(runtime);
         }

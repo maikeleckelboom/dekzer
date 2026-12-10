@@ -146,12 +146,15 @@ impl Store {
         Ok((registration, roots))
     }
 
-    pub fn release_retired(&mut self) -> Result<()> {
-        if !self
+    pub(super) fn has_retired(&self) -> Result<bool> {
+        Ok(self
             .db
             .prepare("SELECT 1 FROM sqlite_temp_schema WHERE name='retired_tracks'")?
-            .exists([])?
-        {
+            .exists([])?)
+    }
+
+    pub fn release_retired(&mut self) -> Result<()> {
+        if !self.has_retired()? {
             return Ok(());
         }
         let tx = self

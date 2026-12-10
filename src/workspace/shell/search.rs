@@ -319,6 +319,11 @@ impl Shell {
     }
 }
 impl LibrarySearch {
+    pub(super) fn stop(&mut self) -> Option<impl Future<Output = anyhow::Result<()>> + use<>> {
+        self.ticket.next();
+        self.reader.take().map(|reader| reader.drain())
+    }
+
     pub(super) fn new(
         workspace: WeakEntity<Shell>,
         catalog: Entity<Catalog>,
@@ -398,7 +403,10 @@ impl LibrarySearch {
             bounds: Default::default(),
         }
     }
-    fn query(&mut self, preserve: bool, cx: &mut Context<Self>) {
+    pub(super) fn query(&mut self, preserve: bool, cx: &mut Context<Self>) {
+        if !crate::editing::accepting(cx) {
+            return;
+        }
         let generation = self.ticket.next();
         let text = self.input.read(cx).value().trim().to_owned();
         let selection = self
