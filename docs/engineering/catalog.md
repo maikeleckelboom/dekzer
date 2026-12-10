@@ -24,3 +24,11 @@ The distinction between artist, credited name and joining phrase follows the [Mu
 ## Storage and admission
 
 The library uses application ID `DZL2` and one `0001_initial.sql`. Opening a previous library generation refuses it unchanged. Integration requires a fresh library and a new catalog instance. Analysis has its own generation. Each product must meet its existing identity, verified audio, interval and producer requirements before reuse. [Persistence](persistence.md)
+
+## Incremental publication
+
+Discover directories off the UI thread. Publish verified Tracks in bounded batches as their local CUE ownership becomes known. Hold a release projection until its potential disc family is ready. Reconcile absences and durable disc and release owners after a complete scan. A canceled or unreadable subtree cannot prove removal. An unchanged NTFS journal receipt permits cheap automatic reconciliation. An explicit rescan verifies the media bytes.
+
+Artist membership is indexed in both directions. Credit updates, search projection and Track publication participate in the same store transaction. Measure the Artists list separately from scoped Tracks and releases. Recheck query plans and the time to first playable Track as the collection grows.
+
+Long result scans use cancellable reader connections so the catalog writer can continue. At 100,000 Tracks, a 16 MiB reader page cache covered an artist shelf’s repeated page visits. Planner statistics prevented sort-index scans on selective joins. Reproduce storage decisions with the library workload tests. [Original database measurements](https://github.com/maikeleckelboom/dekzer/blob/4c65a3e81af0a5d6e7cbd13431867c33e8f7e73c/docs/engineering/database-review.md)

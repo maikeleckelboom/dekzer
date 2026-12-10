@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 436" role="img" aria-labelledby="title description">
+  <title id="title">Dekzer’s native listening architecture</title>
+  <desc id="description">The GPUI workspace composes three headless engines. Library Core owns the catalog. Audio Core owns transport and output. Analysis Core owns durable musical products. All three depend on Media Core to open and verify local audio. Waveform Native supplies the D3D11 presentation.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="7" markerHeight="7" refX="5" refY="3" orient="auto" markerUnits="userSpaceOnUse"><path d="M1 0 5 3 1 6" fill="none" stroke="#9ba0ad" stroke-width="1.5"/></marker>
+    <style>
+      text { font-family: "Segoe UI", Arial, sans-serif }
+      .name { font-size: 23px; font-weight: 600; fill: #f3f2f4 }
+      .copy { font-size: 15px; fill: #c1c3ce }
+      .owner { font: 14px Consolas, monospace; fill: #dcc2ae }
+      .wire { fill: none; stroke: #8d929e; stroke-width: 1.6; marker-end: url(#arrow) }
+    </style>
+  </defs>
+  <rect x="1" y="1" width="1038" height="434" rx="15" fill="#121216" stroke="#3b3b44"/>
+  <rect x="25" y="25" width="990" height="85" rx="8" fill="#23232a" stroke="#45454f"/>
+  <rect x="25" y="25" width="5" height="85" rx="2" fill="#d9ae8b"/>
+  <text class="name" x="48" y="63">Listening workspace</text>
+  <text class="copy" x="48" y="89">Browsers, queue, transport and instruments</text>
+  <text class="owner" x="991" y="60" text-anchor="end">GPUI Kit · Windows</text>
+  <text class="copy" x="991" y="86" text-anchor="end">Waveform Native · Direct3D 11</text>
+  <path class="wire" d="M180 110v37"/><path class="wire" d="M520 110v37"/><path class="wire" d="M860 110v37"/>
+  <g>
+    <rect x="25" y="150" width="310" height="123" rx="8" fill="#1e1e24" stroke="#45454f"/>
+    <text class="owner" x="48" y="180">library-core</text>
+    <text class="name" x="48" y="217">Catalog</text>
+    <text class="copy" x="48" y="247">Tracks, credits and local releases</text>
+  </g>
+  <g>
+    <rect x="365" y="150" width="310" height="123" rx="8" fill="#1e1e24" stroke="#45454f"/>
+    <text class="owner" x="388" y="180">audio-core</text>
+    <text class="name" x="388" y="217">Playback</text>
+    <text class="copy" x="388" y="247">Queue, transport clock and output</text>
+  </g>
+  <g>
+    <rect x="705" y="150" width="310" height="123" rx="8" fill="#1e1e24" stroke="#45454f"/>
+    <text class="owner" x="728" y="180">analysis-core</text>
+    <text class="name" x="728" y="217">Analysis</text>
+    <text class="copy" x="728" y="247">Requests, evidence and products</text>
+  </g>
+  <path class="wire" d="M180 273v40"/><path class="wire" d="M520 273v40"/><path class="wire" d="M860 273v40"/>
+  <rect x="25" y="316" width="990" height="94" rx="8" fill="#23232a" stroke="#45454f"/>
+  <text class="owner" x="48" y="347">media-core</text>
+  <text class="name" x="48" y="382">Local audio sources</text>
+  <text class="copy" x="991" y="365" text-anchor="end">Stream selection, source verification and frame-accurate reads</text>
+</svg>

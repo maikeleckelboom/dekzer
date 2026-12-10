@@ -29,4 +29,8 @@ Library writers enable WAL, full synchronous commits, a bounded busy timeout and
 
 A profile backup includes both durable stores, their committed WAL content, authored artwork and the workspace. Close the owning processes or take consistent SQLite backups. Select a separate directory when resetting a development profile. Opening a rejected database never authorizes deleting it or its sidecars.
 
-[Catalog relationships](catalog.md) · [Storage workload measurements](database-review.md) · [Shared migration runner](../../crates/schema_migrations/src/lib.rs)
+[Catalog relationships](catalog.md) · [Shared migration runner](../../crates/schema_migrations/src/lib.rs)
+
+## Dependencies
+
+Pin crates that change persisted bytes, decoder behavior or analysis identity. Review producer revisions when updating them. Library and Analysis own independent baselines, digests and compatibility decisions.
