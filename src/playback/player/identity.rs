@@ -8,7 +8,7 @@ pub(super) enum IdentityLayout {
     Bar { compact: bool, tall: bool },
     /// Beneath artwork the stack shows above it: the title and credits on
     /// the column's leading edge, the actions on its trailing edge.
-    Lead,
+    Lead { title_lines: usize },
     /// A stack without large artwork: the small artwork leads the row and
     /// the actions close it.
     Inline,
@@ -23,7 +23,7 @@ impl Player {
         window: &Window,
         cx: &Context<Self>,
     ) -> Div {
-        let art = (layout != IdentityLayout::Lead).then(|| self.artwork(art, cx));
+        let art = (!matches!(layout, IdentityLayout::Lead { .. })).then(|| self.artwork(art, cx));
         self.identity_with(art, geometry, layout, window, cx)
     }
 
@@ -208,9 +208,8 @@ impl Player {
             .map(|n| n.title.clone())
             .unwrap_or_else(|| "Nothing playing".into());
         let (text, fit) = crate::ui::tooltips::fitted(title.clone());
-        // Beneath large artwork a long title wraps once rather than lose its
-        // end; a row keeps it to one line.
-        let lead = layout == IdentityLayout::Lead;
+        // Beneath large artwork the title can use the lines the column fits.
+        let lead = matches!(layout, IdentityLayout::Lead { .. });
         let wrap = lead || matches!(layout, IdentityLayout::Bar { tall: true, .. });
         let title = div()
             .id("now-playing-title")
@@ -218,7 +217,12 @@ impl Player {
             .mr(px(4.))
             .map(|d| {
                 if wrap {
-                    d.overflow_hidden().text_ellipsis().line_clamp(2)
+                    d.overflow_hidden()
+                        .text_ellipsis()
+                        .line_clamp(match layout {
+                            IdentityLayout::Lead { title_lines } => title_lines,
+                            _ => 2,
+                        })
                 } else {
                     d.truncate()
                 }
@@ -451,7 +455,7 @@ impl Player {
                 ),
             // Stacked, the actions keep to the column's trailing edge so the
             // title and credits share one leading edge with everything else.
-            IdentityLayout::Lead | IdentityLayout::Inline => h_flex()
+            IdentityLayout::Lead { .. } | IdentityLayout::Inline => h_flex()
                 .w_full()
                 .min_w_0()
                 .gap(px(12.))

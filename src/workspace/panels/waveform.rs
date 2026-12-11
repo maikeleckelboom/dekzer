@@ -786,7 +786,7 @@ impl Waveform {
         let track = self.player.read(cx).wave_track()?;
         let title = zoom::scale_label(self.requested_seconds(track.source.rate));
         let status = if self.player.read(cx).overview_unprepared() {
-            Some("No prepared waveform")
+            Some("Waveform unavailable")
         } else if self.texture.unavailable() {
             Some("Waveform display unavailable")
         } else if self.texture.limited() {
@@ -895,11 +895,25 @@ impl Render for Waveform {
             }));
         let Some(track) = self.player.read(cx).wave_track() else {
             self.release_surface();
+            let player = self.player.read(cx);
+            let message = if player.unavailable.is_some() {
+                "Waveform unavailable"
+            } else if player.status.track.is_some() {
+                "Preparing waveform…"
+            } else {
+                "No track selected"
+            };
             return layout.child(
                 div()
-                    .p_3()
+                    .id("waveform-status")
+                    .role(gpui_kit::Role::Status)
+                    .aria_label(message)
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
                     .text_color(material.text_muted)
-                    .child("Play a recording to see its waveform."),
+                    .child(message),
             );
         };
         let grabbed = self.grabbed();

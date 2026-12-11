@@ -620,18 +620,10 @@ impl Player {
             .is_some_and(|shape| shape.unprepared)
     }
 
-    pub(crate) fn presented_timeline(&self) -> Timeline {
-        if self.overview_unprepared() {
-            Timeline::Slider
-        } else {
-            self.timeline
-        }
-    }
-
     /// The player's height with its overview waveform `overview` tall. The
     /// controls follow the interface's density; the waveform does not.
     pub fn allocated_height(&self, overview: f32) -> f32 {
-        let timeline = self.presented_timeline();
+        let timeline = self.timeline;
         let controls_and_divider = 1. + PlayerGeometry::new(timeline).controls;
         match timeline {
             Timeline::Slider => controls_and_divider,
@@ -972,6 +964,7 @@ struct StackParts<'a> {
     art: Option<f32>,
     column: f32,
     identity: Div,
+    title_lines: usize,
     shuffle: Option<Button>,
     repeat: Option<Button>,
     play: Button,
@@ -992,6 +985,7 @@ impl Player {
             art,
             column,
             identity,
+            title_lines,
             shuffle,
             repeat,
             play,
@@ -1075,7 +1069,7 @@ impl Player {
                 div()
                     .w_full()
                     .when(art.is_some(), |d| {
-                        d.h(px(Composition::lead_text_height(geometry)))
+                        d.h(px(Composition::lead_text_height(geometry, title_lines)))
                     })
                     .child(identity),
             )
@@ -1107,13 +1101,13 @@ impl Render for Player {
         let _timer = diagnostics::Timer::measure(|d| &d.ui_us);
         diagnostics::stage(diagnostics::begin_stage(), "player_render", 0, 0);
         let m = *materials(cx);
-        let slider = self.presented_timeline() == Timeline::Slider;
+        let slider = self.timeline == Timeline::Slider;
         if slider {
             // No strip draws a playhead of its own, so position redraws the
             // slider.
             self.cursor_retained.set(false);
         }
-        let geometry = PlayerGeometry::new(self.presented_timeline());
+        let geometry = PlayerGeometry::new(self.timeline);
         // The room measured in the last frame; before that, a bar as wide as
         // the window.
         let room = self.room.get();
@@ -1175,6 +1169,9 @@ impl Render for Player {
             position
         };
 
+        let title_lines = stack.and_then(|(art, _)| art).map_or(1, |art| {
+            Composition::title_lines(&geometry, self.room.get().height.into(), art)
+        });
         let identity = self.identity(
             &geometry,
             match stack {
@@ -1182,7 +1179,7 @@ impl Render for Player {
                     compact,
                     tall: bar_art >= 2. * geometry.artwork - 12.,
                 },
-                Some((Some(_), _)) => IdentityLayout::Lead,
+                Some((Some(_), _)) => IdentityLayout::Lead { title_lines },
                 Some((None, _)) => IdentityLayout::Inline,
             },
             bar_art,
@@ -1341,6 +1338,7 @@ impl Render for Player {
                         art,
                         column,
                         identity,
+                        title_lines,
                         shuffle,
                         repeat,
                         play,

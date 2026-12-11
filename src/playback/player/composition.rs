@@ -81,7 +81,7 @@ impl Composition {
         let column = (width - 2. * EDGE).min(STACK_COLUMN_MAX).floor();
         let room = height - 2. * EDGE;
         if width < bar && cover {
-            let rest = Self::stack_rest(geometry, Self::lead_text_height(geometry));
+            let rest = Self::stack_rest(geometry, Self::lead_text_height(geometry, 2));
             let art = (room - rest - STACK_ART_GAP).min(column).floor();
             if art >= STACK_LEAD_MIN {
                 return Self::Stack {
@@ -120,13 +120,27 @@ impl Composition {
             + 2. * METADATA_LINE_GAP
     }
 
-    /// Beneath large artwork: up to two lines of title, then the credit and
+    /// Beneath large artwork: the title lines, then the credit and
     /// the release. The block keeps this height for every Track, so the
     /// controls beneath it never move when the Track changes.
-    pub(super) fn lead_text_height(geometry: &PlayerGeometry) -> f32 {
-        2. * (crate::ui::theme::size::title() * 1.25).ceil()
+    pub(super) fn lead_text_height(geometry: &PlayerGeometry, lines: usize) -> f32 {
+        lines as f32 * (crate::ui::theme::size::title() * 1.25).ceil()
             + 2. * geometry.clock_line
             + 3. * METADATA_LINE_GAP
+    }
+
+    /// A narrow cover column can give a long remix title another line when
+    /// the allocated height already fits the artwork and transport.
+    pub(super) fn title_lines(geometry: &PlayerGeometry, height: f32, art: f32) -> usize {
+        let required = 2. * EDGE
+            + art
+            + STACK_ART_GAP
+            + Self::stack_rest(geometry, Self::lead_text_height(geometry, 3));
+        if art < STACK_COLUMN_MAX && height >= required {
+            3
+        } else {
+            2
+        }
     }
 
     /// The stacked timeline as drawn: the rail or waveform with the clocks

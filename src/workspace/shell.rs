@@ -389,16 +389,10 @@ impl Shell {
         } else {
             System::new(events_tx, transport.sender())
         };
-        let mut presented = (
-            player.read(cx).presented_timeline(),
-            player.read(cx).docked(),
-        );
+        let mut presented = (player.read(cx).timeline(), player.read(cx).docked());
         let subscriptions = vec![
             cx.observe(&player, move |_: &mut Self, player, cx| {
-                let now = (
-                    player.read(cx).presented_timeline(),
-                    player.read(cx).docked(),
-                );
+                let now = (player.read(cx).timeline(), player.read(cx).docked());
                 if now != presented {
                     presented = now;
                     cx.notify();
@@ -2078,8 +2072,8 @@ impl Render for Shell {
         }
         let m = *materials(cx);
         let docked = self.services.player.read(cx).docked();
-        let resizable = self.services.player.read(cx).presented_timeline()
-            == crate::playback::player::Timeline::Waveform;
+        let resizable =
+            self.services.player.read(cx).timeline() == crate::playback::player::Timeline::Waveform;
         let player_height = self
             .services
             .player
