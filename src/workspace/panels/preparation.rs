@@ -4,6 +4,7 @@
 //! only its observation.
 use super::{Content, Instances, Panel, PanelContent, PanelSpec, Router, Services};
 use crate::analysis::controls::{ActivateAnalysisControl, action, leading_action};
+use crate::analysis::pace::{Pace, remaining};
 use crate::ui::facts::count;
 use crate::ui::header;
 use crate::{
@@ -32,11 +33,7 @@ use gpui_kit::{
     prelude::*,
     *,
 };
-use std::{
-    collections::{HashMap, VecDeque},
-    rc::Rc,
-    time::{Duration, Instant},
-};
+use std::{collections::HashMap, rc::Rc, time::Instant};
 
 pub(super) static SPEC: PanelSpec = PanelSpec {
     key: "dekzer.analysis",
@@ -59,50 +56,6 @@ pub(crate) fn show(pane: &Entity<Panel>, workload: Option<([u8; 16], RequestId)>
 /// overview dominates. Used only for the Library estimate.
 const BYTES_PER_TRACK: u64 = 448 << 10;
 const STORAGE_CHOICES: [u64; 6] = [2, 5, 10, 25, 50, 100];
-/// Rates average over this window so bursts of reuse or short files do not
-/// swing the estimate.
-const RATE_WINDOW: Duration = Duration::from_secs(120);
-const RATE_SETTLE: Duration = Duration::from_secs(20);
-
-/// Completed results of one running workload over time.
-#[derive(Default)]
-struct Rate {
-    samples: VecDeque<(Instant, u64)>,
-    /// When the result count last grew.
-    advanced: Option<Instant>,
-}
-
-impl Rate {
-    fn sample(&mut self, results: u64, now: Instant) {
-        if self.samples.back().is_some_and(|(_, r)| results < *r) {
-            self.samples.clear();
-            self.advanced = None;
-        }
-        if self.samples.back().is_none_or(|(_, r)| results > *r) {
-            self.advanced = Some(now);
-        }
-        self.samples.push_back((now, results));
-        while self
-            .samples
-            .front()
-            .is_some_and(|(t, _)| now.duration_since(*t) > RATE_WINDOW)
-            && self.samples.len() > 2
-        {
-            self.samples.pop_front();
-        }
-    }
-
-    /// Results per second, once enough time has passed to be credible and
-    /// only while results keep arriving.
-    fn per_second(&self, now: Instant) -> Option<f64> {
-        let ((t0, r0), (t1, r1)) = (self.samples.front()?, self.samples.back()?);
-        let elapsed = t1.duration_since(*t0);
-        let stalled = now.saturating_duration_since(self.advanced?) >= RATE_SETTLE;
-        (elapsed >= RATE_SETTLE && r1 > r0 && !stalled)
-            .then(|| (r1 - r0) as f64 / elapsed.as_secs_f64())
-    }
-}
-
 #[derive(Clone, Copy)]
 enum WorkloadGroup {
     Open,
@@ -114,6 +67,13 @@ impl WorkloadGroup {
         match self {
             Self::Open => "work in progress",
             Self::Attention => "work needing attention",
+        }
+    }
+
+    fn heading(self) -> &'static str {
+        match self {
+            Self::Open => "In progress",
+            Self::Attention => "Needs attention",
         }
     }
 }
@@ -141,7 +101,7 @@ pub(crate) struct AnalysisPanel {
         Entity<crate::artwork::activity::ThumbnailActivity>,
         Subscription,
     )>,
-    rates: HashMap<i64, Rate>,
+    pace: Pace,
     rate_expiry: Option<Task<()>>,
 }
 
@@ -165,7 +125,7 @@ impl AnalysisPanel {
             counting: None,
             library_changes: None,
             artwork: None,
-            rates: HashMap::new(),
+            pace: Pace::default(),
             rate_expiry: None,
         }
     }
@@ -173,7 +133,7 @@ impl AnalysisPanel {
     fn refresh(&mut self, cx: &mut Context<Self>) {
         if !self.presented {
             self.rate_expiry.take();
-            self.rates.clear();
+            self.pace = Pace::default();
             self.workloads.take();
             self.problems.take();
             self.lookup.take();
@@ -268,28 +228,12 @@ impl AnalysisPanel {
 
     /// Sample throughput for running workloads and look up titles.
     fn observed(&mut self, cx: &mut Context<Self>) {
-        let now = Instant::now();
-        let mut live = Vec::new();
-        if let Some(s) = self.snapshot(cx) {
-            let focused = match &s.focused {
-                Some(FocusedWorkload::Open(w)) => Some(w),
-                _ => None,
-            };
-            for w in s.open.iter().chain(s.library.as_ref()).chain(focused) {
-                let r = &w.request;
-                if r.sealed
-                    && r.control == "active"
-                    && !s.paused
-                    && !s.foreground_busy
-                    && !s.storage_blocked
-                    && !r.retry_pending
-                {
-                    live.push((r.id.0, w.progress.results));
-                }
-            }
+        if let Some((o, _)) = &self.workloads
+            && let State::Ready(ready) = o.read(cx).state()
+            && let Snapshot::Workloads(s) = &ready.data
+        {
+            self.pace.observe(s);
         }
-        live.sort_unstable();
-        live.dedup();
         if let Some(s) = self.snapshot(cx)
             && (self.query.open_page, self.query.attention_page)
                 != (s.open_page.index, s.attention_page.index)
@@ -298,35 +242,23 @@ impl AnalysisPanel {
                 (s.open_page.index, s.attention_page.index);
             self.refresh(cx);
         }
-        self.rates.retain(|id, _| live.iter().any(|(l, _)| l == id));
-        for (id, results) in live {
-            self.rates.entry(id).or_default().sample(results, now);
-        }
         self.expire_rates(cx);
         self.read_titles(cx);
     }
 
     fn expire_rates(&mut self, cx: &mut Context<Self>) {
-        let now = Instant::now();
         // One deadline for the panel, including when worker events cease.
-        self.rate_expiry = self
-            .rates
-            .values()
-            .filter_map(|rate| {
-                (rate.per_second(now).is_some()).then_some(rate.advanced? + RATE_SETTLE)
+        self.rate_expiry = self.pace.next_expiry().map(|deadline| {
+            cx.spawn(async move |panel, cx| {
+                cx.background_executor()
+                    .timer(deadline.saturating_duration_since(Instant::now()))
+                    .await;
+                let _ = panel.update(cx, |panel, cx| {
+                    panel.expire_rates(cx);
+                    cx.notify();
+                });
             })
-            .min()
-            .map(|deadline| {
-                cx.spawn(async move |panel, cx| {
-                    cx.background_executor()
-                        .timer(deadline.saturating_duration_since(Instant::now()))
-                        .await;
-                    let _ = panel.update(cx, |panel, cx| {
-                        panel.expire_rates(cx);
-                        cx.notify();
-                    });
-                })
-            });
+        });
     }
 
     fn read_titles(&mut self, cx: &mut Context<Self>) {
@@ -459,22 +391,6 @@ fn gigabytes(bytes: u64) -> String {
         format!("{gb:.1} GB")
     } else {
         format!("{:.0} MB", bytes as f64 / (1u64 << 20) as f64)
-    }
-}
-
-fn remaining(seconds: f64) -> String {
-    let minutes = (seconds / 60.).round() as u64;
-    if seconds < 60. {
-        "< 1 min left".into()
-    } else if minutes < 60 {
-        format!("{minutes} min left")
-    } else {
-        let hours = seconds / 3600.;
-        if hours < 10. {
-            format!("{hours:.1} h left")
-        } else {
-            format!("{hours:.0} h left")
-        }
     }
 }
 
@@ -741,24 +657,22 @@ impl AnalysisPanel {
         } else {
             facts.push(format!("{} found", count(p.bound)));
         }
-        let rate = self
-            .rates
-            .get(&r.id.0)
-            .and_then(|rate| rate.per_second(Instant::now()));
-        if let Some(rate) = rate.filter(|_| !held && !s.storage_blocked && r.sealed)
-            && p.results_pending > 0
-            && p.waiting + p.running > 0
-        {
-            facts.push(remaining(p.results_pending as f64 / rate));
+        if let Some(seconds) = self.pace.seconds_left(w, s) {
+            facts.push(remaining(seconds));
         }
         let percent = r
             .sealed
             .then(|| format!("{}%", (fraction(p, true) * 100.).floor() as u32));
-        let now: Vec<String> = s
-            .running
+        // Products of one track run side by side; the track shows once.
+        let mut tracks_now = Vec::new();
+        for t in s.running.iter().filter(|t| t.workload == r.id) {
+            if !tracks_now.contains(&t.key.track) {
+                tracks_now.push(t.key.track);
+            }
+        }
+        let now: Vec<String> = tracks_now
             .iter()
-            .filter(|t| t.workload == r.id)
-            .filter_map(|t| self.titles.get(&t.key.track).cloned())
+            .filter_map(|track| self.titles.get(track).cloned())
             .take(4)
             .collect();
         let row = v_flex()
@@ -813,6 +727,7 @@ impl AnalysisPanel {
             .when(expanded && !now.is_empty() && !held, |d| {
                 d.child(
                     v_flex()
+                        .pl(px(crate::ui::activity::SIZE + size::GAP))
                         .text_size(px(size::label()))
                         .text_color(m.text_faint)
                         .children(now.into_iter().map(|title| div().truncate().child(title))),
@@ -1133,7 +1048,10 @@ impl AnalysisPanel {
             )
     }
 
+    /// A group that spans pages: its name and total, since most of it is
+    /// out of view, and the way through its pages.
     fn page_controls(&self, page: WorkloadPage, group: WorkloadGroup, cx: &Context<Self>) -> Div {
+        let m = *materials(cx);
         let label = group.label();
         let change = |index| {
             let panel = cx.weak_entity();
@@ -1148,18 +1066,40 @@ impl AnalysisPanel {
             }
         };
         h_flex()
-            .gap(px(size::GAP))
-            .child(action(
+            .gap(px(2.))
+            .pt(px(size::GAP))
+            .items_center()
+            .text_size(px(size::label()))
+            .text_color(m.text_faint)
+            .child({
+                let heading = format!("{} · {}", group.heading(), count(page.total as u64));
+                div()
+                    .id(SharedString::from(format!("workload-group-{label}")))
+                    .role(Role::Heading)
+                    .aria_label(heading.clone())
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(heading)
+            })
+            .child(leading_action(
                 (label, 0usize),
-                "Previous",
+                Some(IconName::ChevronLeft),
+                "",
                 format!("Previous page of {label}"),
                 page.index == 0,
                 change(page.index.saturating_sub(1)),
             ))
-            .child(format!("{} / {}", page.index + 1, page.pages))
-            .child(action(
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .font_features(crate::ui::theme::tabular_figures())
+                    .child(format!("{} / {}", page.index + 1, page.pages)),
+            )
+            .child(leading_action(
                 (label, 1usize),
-                "Next",
+                Some(IconName::ChevronRight),
+                "",
                 format!("Next page of {label}"),
                 page.index + 1 >= page.pages,
                 change(page.index + 1),
@@ -1184,17 +1124,33 @@ impl AnalysisPanel {
         if s.storage_blocked {
             body = body.child(rule()).child(self.storage_warning(s, cx));
         }
-        if s.open_page.pages > 1 {
-            body = body.child(self.page_controls(s.open_page, WorkloadGroup::Open, cx));
+        // A group that spans pages opens with its heading; the rule falls
+        // above the heading, so the heading belongs to its rows.
+        let paged = s.open_page.pages > 1;
+        if paged {
+            body =
+                body.child(rule())
+                    .child(self.page_controls(s.open_page, WorkloadGroup::Open, cx));
         }
-        for w in others {
-            body = body.child(rule()).child(self.workload(w, s, false, cx));
+        for (i, w) in others.into_iter().enumerate() {
+            if !(paged && i == 0) {
+                body = body.child(rule());
+            }
+            body = body.child(self.workload(w, s, false, cx));
         }
-        if s.attention_page.pages > 1 {
-            body = body.child(self.page_controls(s.attention_page, WorkloadGroup::Attention, cx));
+        let paged = s.attention_page.pages > 1;
+        if paged {
+            body = body.child(rule()).child(self.page_controls(
+                s.attention_page,
+                WorkloadGroup::Attention,
+                cx,
+            ));
         }
-        for w in &s.attention {
-            body = body.child(rule()).child(self.attention(w, cx));
+        for (i, w) in s.attention.iter().enumerate() {
+            if !(paged && i == 0) {
+                body = body.child(rule());
+            }
+            body = body.child(self.attention(w, cx));
         }
         body
     }
@@ -1242,28 +1198,35 @@ impl AnalysisPanel {
         // Products finish in passes, so a track count alone can stand still
         // while waveforms or summaries advance.
         if w.request.sealed {
-            body = body.child(w.products.iter().fold(
-                v_flex().gap(px(2.)).pb(px(size::GAP)),
-                |list, p| {
-                    list.child(
-                        h_flex()
-                            .gap(px(size::GAP))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .child(presentation::product(p.output)),
-                            )
-                            .child(
-                                div()
-                                    .flex_shrink_0()
-                                    .text_color(m.text_faint)
-                                    .child(format!("{} of {}", count(p.ready), count(p.total))),
-                            ),
-                    )
-                },
-            ));
+            // Under the workload's name, as its other details are.
+            body = body.child(
+                w.products.iter().fold(
+                    v_flex()
+                        .gap(px(2.))
+                        .pl(px(crate::ui::activity::SIZE + size::GAP))
+                        .pb(px(size::GAP)),
+                    |list, p| {
+                        list.child(
+                            h_flex()
+                                .gap(px(size::GAP))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .child(presentation::product(p.output)),
+                                )
+                                .child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .font_features(crate::ui::theme::tabular_figures())
+                                        .text_color(m.text_faint)
+                                        .child(format!("{} of {}", count(p.ready), count(p.total))),
+                                ),
+                        )
+                    },
+                ),
+            );
         }
         let Some((rows, next)) = self.problem_page(cx) else {
             return body;
@@ -1524,7 +1487,7 @@ impl PanelContent for Entity<AnalysisPanel> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Duration, Instant, Rate, count, gigabytes, remaining, tracks};
+    use super::{count, gigabytes, tracks};
 
     #[test]
     fn numbers_and_estimates_read_plainly() {
@@ -1532,20 +1495,5 @@ mod tests {
         assert_eq!(tracks(1), "1 track");
         assert_eq!(gigabytes(2 << 30), "2.0 GB");
         assert_eq!(gigabytes(22 << 30), "22 GB");
-        assert_eq!(remaining(30.), "< 1 min left");
-        assert_eq!(remaining(185.), "3 min left");
-        assert_eq!(remaining(5400.), "1.5 h left");
-        let mut rate = Rate::default();
-        let start = Instant::now();
-        rate.sample(0, start);
-        assert_eq!(rate.per_second(start + Duration::from_secs(0)), None);
-        rate.sample(60, start + Duration::from_secs(30));
-        assert_eq!(rate.per_second(start + Duration::from_secs(30)), Some(2.));
-        // Results that stop arriving withdraw the estimate.
-        rate.sample(60, start + Duration::from_secs(55));
-        assert_eq!(rate.per_second(start + Duration::from_secs(55)), None);
-        // A restarted workload starts a new estimate.
-        rate.sample(10, start + Duration::from_secs(56));
-        assert_eq!(rate.per_second(start + Duration::from_secs(56)), None);
     }
 }

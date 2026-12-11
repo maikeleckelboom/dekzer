@@ -8,6 +8,7 @@
 //! The player belongs to the window, so no arrangement of panels can close
 //! it or interrupt playback. The window's foot presents it, unless a shown
 //! Player panel does.
+mod background;
 mod chrome;
 mod docks;
 #[cfg(all(test, windows))]
@@ -246,6 +247,10 @@ pub struct Shell {
     /// Recent closed instances, with their former group companions.
     closed: Arc<Vec<ClosedPanel>>,
     search: Entity<search::LibrarySearch>,
+    /// Work the application does on its own, for the corner indicator.
+    background: Entity<background::Background>,
+    /// The Activity panel is on screen, so the corner leaves work to it.
+    activity_shown: std::cell::Cell<bool>,
     /// The Library search field is open over the top row.
     search_open: bool,
     search_visible: bool,
@@ -567,6 +572,8 @@ impl Shell {
             search::LibrarySearch::new(owner, catalog.clone(), player.clone(), window, cx)
         });
         cx.observe(&search, |_, _, cx| cx.notify()).detach();
+        let background = cx.new(|cx| background::Background::new(catalog.clone(), cx));
+        cx.observe(&background, |_, _, cx| cx.notify()).detach();
         let mut app = Self {
             transport,
             output_policy: saved.output,
@@ -579,6 +586,8 @@ impl Shell {
             player_resize: None,
             drag_checkpoint: None,
             search,
+            background,
+            activity_shown: Default::default(),
             search_open: false,
             search_visible: false,
             docks_populated: [false; 2],

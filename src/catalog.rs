@@ -299,8 +299,9 @@ impl ScanStatus {
         )
     }
 
-    /// How far along the scan is: known only while tags are read.
-    fn phase(self) -> Option<crate::ui::activity::Phase> {
+    /// How far along the scan is: known only while tags are read. `None`
+    /// once the scan is over.
+    pub fn phase(self) -> Option<crate::ui::activity::Phase> {
         use crate::ui::activity::Phase;
         match self {
             Self::Completed | Self::Incomplete | Self::Canceled | Self::Failed => None,

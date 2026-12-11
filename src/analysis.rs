@@ -6,6 +6,7 @@
 pub(crate) mod cli;
 pub(crate) mod controls;
 pub(crate) mod host;
+pub(crate) mod pace;
 
 use crate::{
     analysis::host::{AnalysisHost, PinnedStream},

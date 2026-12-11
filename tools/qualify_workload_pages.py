@@ -10,7 +10,12 @@ import traceback
 from capture_interface import control_rects, press
 from private_desktop import run, verify_worker
 from qualify_identities import until
+from capture_reference_workspaces import named_controls
 from qualify_music_browser import click, close, launch, panel, profile, tabs, wait_for
+
+
+def app_window(app):
+    return wait_for(app)
 from qualify_spectrum import screenshot
 
 
@@ -23,7 +28,7 @@ def journey(exe, output):
         settings = output / "analysis-settings.json"
         def saved_limit():
             return json.loads(settings.read_text()).get("limits", {}).get("storage_bytes") if settings.exists() else None
-        click(app, "Change the storage limit")
+        click(app, "Analysis options", role="Button")
         click(app, "5 GB", role="MenuItem")
         until(lambda: saved_limit() == 5 << 30, message="the saved analysis limit")
         click(app, "Dekzer menu")
@@ -56,7 +61,7 @@ def journey(exe, output):
     app = launch(exe, output)
     report = {"storage_limit_undo_redo": True}
     try:
-        hwnd, _ = wait_for(app, "25 paused", timeout=60)
+        hwnd, _ = wait_for(app, "In progress · 25", timeout=60)
         report["dpi"] = ctypes.windll.user32.GetDpiForWindow(hwnd)
         control_rects(hwnd, ["Next page of work in progress"], focus=True)
         press(hwnd, 0x0D)
@@ -92,7 +97,10 @@ def journey(exe, output):
         wait_for(app, "This work is finished.")
         click(app, "Show all analysis", role="Button")
         click(app, "Resume All Analysis", role="Button")
-        wait_for(app, "24 paused")
+        # Twenty-four workloads fit one page, so the group loses its heading.
+        wait_for(app, "Show Pending 1 · Waveform preview", role="Button")
+        until(lambda: all(not c["name"].startswith("In progress")
+                          for c in named_controls(app_window(app))), message="one page of work")
         report.update(promoted_off_page="Pending 25", settled=True)
     finally:
         close(app)
