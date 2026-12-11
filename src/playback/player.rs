@@ -429,6 +429,12 @@ impl Player {
         self.docked
     }
 
+    /// The material the player sits on: the transport at the window's foot,
+    /// the panel canvas when docked.
+    pub(crate) fn surface(&self, m: &crate::ui::theme::Materials) -> Hsla {
+        if self.docked { m.canvas } else { m.transport }
+    }
+
     /// Moves the player's presentation between the window's foot and a
     /// Player panel. Playback, the queue and the output are untouched.
     pub(crate) fn set_docked(&mut self, docked: bool, cx: &mut Context<Self>) {
@@ -993,7 +999,7 @@ impl Render for Player {
             Composition::Stack { art } => (true, art),
             Composition::Bar { .. } => (false, None),
         };
-        let surface = if self.docked { m.canvas } else { m.transport };
+        let surface = self.surface(&m);
         let measure = {
             let room = self.room.clone();
             let player = cx.entity_id();
@@ -1035,7 +1041,7 @@ impl Render for Player {
             .custom(
                 ButtonCustomVariant::new(cx)
                     .color(m.text)
-                    .foreground(m.transport)
+                    .foreground(self.surface(&m))
                     .hover(m.text.opacity(0.88))
                     .active(m.text.opacity(0.72)),
             )
@@ -1052,7 +1058,7 @@ impl Render for Player {
                         crate::ui::assets::PLAY_FILL
                     })
                     .size(px((play_size * 0.42).round()))
-                    .text_color(m.transport)
+                    .text_color(self.surface(&m))
                     .when(!play_will_pause, |icon| icon.ml(px(2.))),
             )
             .accessibility_label(if play_will_pause { "Pause" } else { "Play" })

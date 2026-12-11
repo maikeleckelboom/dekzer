@@ -294,7 +294,7 @@ impl Player {
                 m.text_muted
             },
             current_tint: m.text.opacity(0.14),
-            seam: m.transport,
+            seam: self.surface(&m),
         };
         let readout = pointer.filter(|_| active && duration > 0.).map(|fraction| {
             let time = f64::from(fraction) * duration;
