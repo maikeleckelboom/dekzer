@@ -182,11 +182,15 @@ pub(crate) fn execute(profile: &Path, args: &[String], out: &mut impl Write) -> 
     match (command.as_str(), args) {
         ("submit", [token, product, rest @ ..]) => {
             let scope = scope(rest)?;
+            let label = analysis_requests::scope_label(profile, catalog, &scope)?;
             let submission = if product == "all" {
                 coordinator.begin_all(token, catalog, scope)?
             } else {
                 coordinator.begin_scope(token, catalog, scope, output(product)?)?
             };
+            if let Some(label) = label {
+                coordinator.label_request(submission.id, &label)?;
+            }
             json(out, &submission)?;
             if !coordinator.paused() {
                 analysis_requests::complete(profile, &coordinator, submission, &|| true)?;

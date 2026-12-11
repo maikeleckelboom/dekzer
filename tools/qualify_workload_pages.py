@@ -2,21 +2,53 @@
 import argparse
 import ctypes
 import json
+import os
 from pathlib import Path
 import sqlite3
+import subprocess
 import sys
 import traceback
+import wave
 
 from capture_interface import control_rects, press
 from private_desktop import run, verify_worker
 from qualify_identities import until
 from capture_reference_workspaces import named_controls
-from qualify_music_browser import click, close, launch, panel, profile, tabs, wait_for
+from qualify_music_browser import click, close, launch, panel, profile, register_fixture, tabs, wait_for
 
-
-def app_window(app):
-    return wait_for(app)
 from qualify_spectrum import screenshot
+
+
+def real_requests(exe, output):
+    music = output / "Music"
+    music.mkdir()
+    for n in range(50):
+        with wave.open(str(music / f"Study {n:02}.wav"), "wb") as stream:
+            stream.setparams((1, 2, 44100, 0, "NONE", ""))
+            stream.writeframes((n + 1).to_bytes(2, "little") * 44100)
+    register_fixture(exe, output, music)
+    uri = (output / "dekzer-library.sqlite3").as_uri() + "?mode=ro"
+    with sqlite3.connect(uri, uri=True) as db:
+        tracks = db.execute("SELECT id, title FROM tracks WHERE present ORDER BY title").fetchall()
+    assert len(tracks) == 50, tracks
+    cli = exe.with_name("dekzer-cli.exe")
+    def command(*args):
+        reply = subprocess.run([cli, "analysis", *map(str, args)], check=True,
+                               env=dict(os.environ, DEKZER_PROFILE_DIR=str(output)),
+                               capture_output=True, text=True, timeout=30)
+        return [json.loads(line) for line in reply.stdout.splitlines()]
+    # Each problem starts as a real registered Track whose test medium goes offline.
+    detached = output / "Detached"
+    detached.mkdir()
+    for track, title in tracks[25:]:
+        source = music / (title + ".wav")
+        source.rename(detached / source.name)
+        request = command("submit", f"offline-{track}", "preview", "track", track)[0]["id"]
+        command("run", request)
+    command("workload", "pause")
+    for track, _ in tracks[:25]:
+        request = command("submit", f"pending-{track}", "preview", "track", track)[0]["id"]
+        command("pause", request)
 
 
 def journey(exe, output):
@@ -41,23 +73,8 @@ def journey(exe, output):
     finally:
         close(app)
 
-    with sqlite3.connect(output / "dekzer-library.sqlite3") as db:
-        catalog, = db.execute("SELECT instance FROM catalog_identity WHERE id=1").fetchone()
+    real_requests(exe, output)
     analysis = output / "dekzer-analysis.sqlite3"
-    # Seed only the stopped disposable profile. The player rebuilds the observation
-    # indexes from these requests on open. All subsequent changes go through its UI.
-    with sqlite3.connect(analysis) as db:
-        for n in range(1, 26):
-            for group, control, error in [("Pending", "paused", None),
-                                          ("Problem", "active", "Playlist is unavailable")]:
-                name = f"{group} {n}"
-                request = db.execute(
-                    "INSERT INTO requests(token,catalog,product,scope,sealed,control,resolution_error) "
-                    "VALUES(?,?,1,?,0,?,?)",
-                    (name, catalog, json.dumps({"playlist": n}), control, error),
-                ).lastrowid
-                db.execute("INSERT INTO request_labels VALUES(?,?)", (request, name))
-
     app = launch(exe, output)
     report = {"storage_limit_undo_redo": True}
     try:
@@ -65,11 +82,15 @@ def journey(exe, output):
         report["dpi"] = ctypes.windll.user32.GetDpiForWindow(hwnd)
         control_rects(hwnd, ["Next page of work in progress"], focus=True)
         press(hwnd, 0x0D)
-        wait_for(app, "Show Pending 25 · Waveform preview", role="Button")
+        def label(prefix):
+            return next((c["name"] for c in named_controls(hwnd)
+                         if c["kind"] == "Button" and c["name"].startswith(prefix)
+                         and "Waveform preview" in c["name"]), None)
+        pending = until(lambda: label("Show "), message="the last page of paused requests").removeprefix("Show ")
         wait_for(app, "Needs attention · 25")
         control_rects(hwnd, ["Next page of work needing attention"], focus=True)
         press(hwnd, 0x20)
-        problem = "Problem 1 · Waveform preview"
+        problem = until(lambda: label("Show problems in "), message="the last page of problems").removeprefix("Show problems in ")
         click(app, f"Show problems in {problem}", role="Button")
         wait_for(app, f"Retry {problem}", role="Button")
         click(app, "Show all analysis", role="Button")
@@ -79,29 +100,52 @@ def journey(exe, output):
 
         # Hold the resolver so the promoted request can move to page one while
         # its detail stays open on page two.
-        click(app, "Pause All Analysis", role="Button")
-        pending = "Pending 25 · Waveform preview"
+        wait_for(app, "Resume All Analysis", role="Button")
         click(app, f"Show {pending}", role="Button")
         click(app, f"Resume {pending}", role="Button")
         click(app, f"Analyze {pending} Next", role="Button")
         wait_for(app, f"Pause {pending}", role="Button")
 
         def prioritized():
-            with sqlite3.connect(analysis) as db:
+            with sqlite3.connect(analysis.as_uri() + "?mode=ro", uri=True) as db:
                 return db.execute("SELECT token FROM requests WHERE id="
-                                  "(SELECT next_request FROM execution_policy)").fetchone() == ("Pending 25",)
+                                  "(SELECT next_request FROM execution_policy)").fetchone()
 
-        until(prioritized, message="the inspected workload moved to first place")
+        token, = until(prioritized, message="the inspected workload moved to first place")
+        assert pending.startswith("Study ") and problem.startswith("Study "), (pending, problem)
+        with sqlite3.connect(analysis.as_uri() + "?mode=ro", uri=True) as db:
+            title, = db.execute("SELECT l.label FROM request_labels l JOIN requests r ON r.id=l.request "
+                                "WHERE r.token=?", [token]).fetchone()
+        assert pending == title + " · Waveform preview", (pending, title)
         screenshot(hwnd, output / "promoted-detail.png")
         click(app, f"Stop analyzing {pending}", role="Button")
         wait_for(app, "This work is finished.")
         click(app, "Show all analysis", role="Button")
         click(app, "Resume All Analysis", role="Button")
         # Twenty-four workloads fit one page, so the group loses its heading.
-        wait_for(app, "Show Pending 1 · Waveform preview", role="Button")
+        until(lambda: label("Show "), message="the first page of paused requests")
         until(lambda: all(not c["name"].startswith("In progress")
-                          for c in named_controls(app_window(app))), message="one page of work")
-        report.update(promoted_off_page="Pending 25", settled=True)
+                          for c in named_controls(hwnd)), message="one page of work")
+        # Restore the original verified bytes and retry the failed Track from Activity.
+        title = problem.removesuffix(" · Waveform preview")
+        source = output / "Music" / (title + ".wav")
+        (output / "Detached" / source.name).rename(source)
+        # A previous scan legitimately marked the detached file absent. Reconcile
+        # the collection through the indexer before retrying analysis admission.
+        register_fixture(exe, output, source.parent)
+        # The summary can extend below the viewport after the scanner refresh.
+        # Activate its keyboard-accessible detail, then retry from that request.
+        control_rects(hwnd, [f"Show problems in {problem}"], focus=True)
+        press(hwnd, 0x0D)
+        wait_for(app, "Show all analysis", role="Button")
+        control_rects(hwnd, [f"Retry {problem}"], focus=True)
+        press(hwnd, 0x0D)
+        def recovered():
+            with sqlite3.connect(analysis.as_uri() + "?mode=ro", uri=True) as db:
+                return db.execute("SELECT a.id FROM request_labels l JOIN members m ON m.request=l.request "
+                                  "JOIN artifacts a ON a.job=m.job WHERE l.label=? AND m.canceled=0", [title]).fetchone()
+        until(recovered, timeout=60, message="the retried Track completed after reconnect")
+        report.update(promoted_off_page=token, settled=True, reconnected=title)
     finally:
         close(app)
     (output / "result.json").write_text(json.dumps(report, indent=2))
@@ -122,4 +166,4 @@ if __name__ == "__main__":
             (args.output / "failure.log").write_text(traceback.format_exc())
             raise
     else:
-        run([sys.executable, "-B", str(Path(__file__).resolve()), *sys.argv[1:], "--worker"], 180)
+        run([sys.executable, "-B", str(Path(__file__).resolve()), *sys.argv[1:], "--worker"], 360)

@@ -133,13 +133,13 @@ def journey(args):
             assert json.loads((out / "analysis-settings.json").read_text())["limits"]["storage_bytes"] == 5 << 30
             if missing:
                 wait_for(app, "Show problems in Preparation session", role="Button")
-            click(app, "Change the storage limit", role="Button")
+            click(app, "Analysis options", role="Button")
             click(app, "No limit", role="MenuItem")
             until(lambda: "storage_bytes" not in json.loads((out / "analysis-settings.json").read_text())["limits"],
                   message="remove the optional storage limit")
             close(app)
             app = launch(args.exe, out)
-            wait_for(app, "Change the storage limit", role="Button")
+            wait_for(app, "Analysis options", role="Button")
             assert rows("SELECT count(*) FROM artifacts") == [(3 * distinct,)]
             report.update(held_attempts=attempts, artifacts=3 * distinct, raised_budget_gib=5, final_limit=None)
             (out / "result.json").write_text(json.dumps(report, indent=2))

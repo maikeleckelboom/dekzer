@@ -130,6 +130,42 @@ pub fn catalog_instance(profile: &Path) -> Result<[u8; 16]> {
     Ok(catalog(profile)?.1)
 }
 
+/// Capture a human-readable label for a command-line request against the same
+/// catalog identity that will own its work. A detached target keeps the generic
+/// scope label and goes through the normal membership checks.
+pub fn scope_label(profile: &Path, expected: [u8; 16], scope: &Scope) -> Result<Option<String>> {
+    use rusqlite::OptionalExtension;
+    let (db, actual) = catalog(profile)?;
+    ensure!(actual == expected, "The Library changed");
+    let (sql, id) = match scope {
+        Scope::Track(id) | Scope::Region { track: id, .. } => {
+            ("SELECT title FROM tracks WHERE id=?1", *id)
+        }
+        Scope::Selection(ids) if ids.len() == 1 => ("SELECT title FROM tracks WHERE id=?1", ids[0]),
+        Scope::Collection(id) => ("SELECT name FROM roots WHERE id=?1", *id),
+        Scope::Playlist(id) => ("SELECT name FROM playlists WHERE id=?1", *id),
+        Scope::Disc(id) | Scope::Release(id) => {
+            let release = matches!(scope, Scope::Release(_));
+            let kind = if release {
+                OwnerKind::Release
+            } else {
+                OwnerKind::Disc
+            };
+            let Some(disc) = catalog_owners::current_disc(&db, *id, kind)? else {
+                return Ok(None);
+            };
+            let sql = if release {
+                "SELECT coalesce(r.title,d.title) FROM discs d LEFT JOIN release_discs r ON r.disc_id=d.id WHERE d.id=?1"
+            } else {
+                "SELECT title FROM discs WHERE id=?1"
+            };
+            (sql, disc)
+        }
+        _ => return Ok(None),
+    };
+    Ok(db.query_row(sql, [id], |r| r.get(0)).optional()?)
+}
+
 pub fn owner(profile: &Path, album: i64, release: bool) -> Result<i64> {
     owner_in_catalog(profile, catalog_instance(profile)?, album, release)
 }

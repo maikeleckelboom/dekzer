@@ -28,6 +28,7 @@ pub(super) struct Background {
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Summary {
     pub phase: Phase,
+    pub label: String,
     /// Analysis cannot continue until the listener acts.
     pub blocked: bool,
     /// One line per kind of work.
@@ -87,6 +88,7 @@ impl Background {
 
     pub(super) fn summary(&self, cx: &App) -> Option<Summary> {
         let mut lines = Vec::new();
+        let mut label = "Indexing".to_owned();
         let mut phase = None;
         for collection in &self.catalog.read(cx).collections {
             let Some(status) = collection.status else {
@@ -100,12 +102,19 @@ impl Background {
                 Some(n) => format!("Scanning {name} · {n}"),
                 None => format!("Scanning {name}"),
             });
-            phase = Some(scan);
+            phase = Some(if lines.len() == 1 {
+                scan
+            } else {
+                Phase::Running
+            });
         }
+        let mut tasks = lines.len();
         let mut blocked = false;
         if let Some(s) = self.snapshot(cx)
             && let Some(analysis) = analysis(s, &self.pace)
         {
+            tasks += s.open_page.total;
+            label = analysis.label;
             lines.push(analysis.line);
             blocked = analysis.blocked;
             // Two kinds of work at once have no single extent.
@@ -114,7 +123,11 @@ impl Background {
                 None => analysis.phase,
             });
         }
+        if lines.len() > 1 {
+            label = format!("{tasks} tasks");
+        }
         Some(Summary {
+            label,
             phase: phase?,
             blocked,
             lines,
@@ -124,6 +137,7 @@ impl Background {
 
 #[derive(Debug, PartialEq)]
 struct Analysis {
+    label: String,
     phase: Phase,
     blocked: bool,
     line: String,
@@ -147,37 +161,46 @@ struct Totals {
 /// Unfinished analysis as one line: how many tracks are done of how many,
 /// and either the time left or why it is held.
 fn analysis(s: &WorkloadsObservation, pace: &Pace) -> Option<Analysis> {
-    let mut workloads: Vec<_> = s.open.iter().chain(s.library.as_ref()).collect();
-    workloads.sort_unstable_by_key(|w| w.request.id.0);
-    workloads.dedup_by_key(|w| w.request.id.0);
-    workloads.retain(|w| {
-        let p = &w.progress;
-        !w.request.sealed || p.waiting + p.running + p.paused > 0
-    });
-    if workloads.is_empty() {
-        return None;
+    if s.open_page.total > 1 {
+        let n = s.open_page.total;
+        let held = s.paused || s.paused_total == n;
+        let state = if s.storage_blocked {
+            "Storage full"
+        } else if held {
+            "Paused"
+        } else {
+            "Analysis"
+        };
+        return Some(Analysis {
+            label: format!("{state} · {n}"),
+            phase: if held || s.storage_blocked {
+                Phase::Queued
+            } else {
+                Phase::Running
+            },
+            blocked: s.storage_blocked,
+            line: format!("{state} · {n} requests"),
+        });
     }
-    let (done, total, found) = workloads.iter().fold((0, 0, 0), |(d, t, f), w| {
-        let p = &w.progress;
-        (d + p.complete, t + p.tracks, f + p.bound)
-    });
+    let w = s.open.first().or(s.library.as_ref())?;
+    let p = &w.progress;
     Some(describe(Totals {
-        sealed: workloads.iter().all(|w| w.request.sealed),
-        done,
-        total,
-        found,
-        held: s.paused || workloads.iter().all(|w| w.request.control == "paused"),
+        sealed: w.request.sealed,
+        done: p.complete,
+        total: p.tracks,
+        found: p.bound,
+        held: s.paused || w.request.control == "paused",
         storage_full: s.storage_blocked,
         drive_full: s.drive_space_low,
-        waiting_for_playback: s.foreground_busy,
-        seconds_left: pace.seconds_left_overall(s),
+        waiting_for_playback: s.foreground_busy && p.running == 0,
+        seconds_left: pace.seconds_left(w, s),
     }))
 }
 
 fn describe(t: Totals) -> Analysis {
     let known = t.sealed && t.total > 0;
     let numbers = if known {
-        format!("{} of {}", count(t.done), count(t.total))
+        format!("{} of {} tracks ready", count(t.done), count(t.total))
     } else {
         format!("{} found", count(t.found))
     };
@@ -197,18 +220,30 @@ fn describe(t: Totals) -> Analysis {
     } else {
         t.seconds_left.map(remaining)
     };
+    let label = if t.storage_full {
+        "Storage full".to_owned()
+    } else if t.held {
+        "Paused".to_owned()
+    } else if let Some(time) = &state {
+        time.clone()
+    } else if known {
+        format!("Analysis {}%", 100 * t.done / t.total)
+    } else {
+        "Analyzing".to_owned()
+    };
     let line = match state {
         Some(state) => format!("Analyzing · {numbers} · {state}"),
         None => format!("Analyzing · {numbers}"),
     };
-    let phase = if t.held || t.storage_full {
-        Phase::Queued
-    } else if known {
+    let phase = if known {
         Phase::Progress(t.done as f32 / t.total as f32)
+    } else if t.held || t.storage_full {
+        Phase::Queued
     } else {
         Phase::Running
     };
     Analysis {
+        label,
         phase,
         blocked: t.storage_full,
         line,
@@ -236,27 +271,36 @@ mod tests {
             ..Totals::default()
         };
         let analysis = describe(running);
-        assert_eq!(analysis.line, "Analyzing · 412 of 2,517 · 6 min left");
+        assert_eq!(
+            analysis.line,
+            "Analyzing · 412 of 2,517 tracks ready · 6 min left"
+        );
         assert_eq!(analysis.phase, Phase::Progress(412. / 2517.));
         // Without a credible pace there is no time, never a guess.
         let unknown = describe(Totals {
             seconds_left: None,
             ..running
         });
-        assert_eq!(unknown.line, "Analyzing · 412 of 2,517");
+        assert_eq!(unknown.line, "Analyzing · 412 of 2,517 tracks ready");
 
         let paused = describe(Totals {
             held: true,
             ..running
         });
-        assert_eq!(paused.line, "Analyzing · 412 of 2,517 · Paused");
-        assert_eq!(paused.phase, Phase::Queued);
+        assert_eq!(
+            paused.line,
+            "Analyzing · 412 of 2,517 tracks ready · Paused"
+        );
+        assert_eq!(paused.phase, analysis.phase);
 
         let full = describe(Totals {
             storage_full: true,
             ..running
         });
         assert!(full.blocked);
-        assert_eq!(full.line, "Analyzing · 412 of 2,517 · Storage full");
+        assert_eq!(
+            full.line,
+            "Analyzing · 412 of 2,517 tracks ready · Storage full"
+        );
     }
 }

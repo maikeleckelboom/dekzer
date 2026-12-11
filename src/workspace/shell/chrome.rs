@@ -11,6 +11,8 @@ const CAPTION_BUTTON: f32 = 46.;
 /// button.
 const CLUSTER_INSET: f32 = 6.;
 const CLUSTER_GAP: f32 = 2.;
+/// Holds a short status or coarse ETA without moving adjacent controls as it changes.
+const ACTIVITY_WIDTH: f32 = 106.;
 
 /// The leading corner: the application menu and the left dock.
 pub(super) fn leading_width() -> f32 {
@@ -30,7 +32,7 @@ thread_local! {
 pub(super) fn trailing_width() -> f32 {
     let m = crate::ui::theme::metrics();
     let background = if BACKGROUND.get() {
-        m.icon_button + CLUSTER_GAP
+        ACTIVITY_WIDTH + CLUSTER_GAP
     } else {
         0.
     };
@@ -256,7 +258,10 @@ impl Shell {
                 .aria_label("Activity")
                 .aria_description(description)
                 .tab_index(0)
-                .size(px(metrics.icon_button))
+                .h(px(metrics.icon_button))
+                .w(px(ACTIVITY_WIDTH))
+                .gap(px(5.))
+                .px(px(4.))
                 .flex_shrink_0()
                 .items_center()
                 .justify_center()
@@ -277,6 +282,13 @@ impl Shell {
                     s.open_panel(PanelKind::Preparation, None, w, cx);
                 }))
                 .child(glyph)
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(px(crate::ui::theme::size::label()))
+                        .text_color(m.text_muted)
+                        .child(summary.label),
+                )
                 .into_any_element(),
         )
     }

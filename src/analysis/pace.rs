@@ -101,27 +101,6 @@ impl Pace {
         Some(p.results_pending as f64 / rate)
     }
 
-    /// Seconds until all running work is done, at the workloads' combined
-    /// pace, since they share the workers. `None` unless every running
-    /// workload has a known pace.
-    pub(crate) fn seconds_left_overall(&self, s: &WorkloadsObservation) -> Option<f64> {
-        let mut running = s
-            .open
-            .iter()
-            .chain(s.library.as_ref())
-            .filter(|w| free(w, s) && w.progress.results_pending > 0)
-            .peekable();
-        running.peek()?;
-        let mut pending = 0u64;
-        let mut rate = 0f64;
-        let now = Instant::now();
-        for w in running {
-            pending += w.progress.results_pending;
-            rate += self.rates.get(&w.request.id.0)?.per_second(now)?;
-        }
-        Some(pending as f64 / rate)
-    }
-
     /// When an estimate next lapses if no new results arrive.
     pub(crate) fn next_expiry(&self) -> Option<Instant> {
         let now = Instant::now();

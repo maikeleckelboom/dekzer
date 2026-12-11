@@ -19,7 +19,7 @@ use crate::{
 };
 use analysis_core::{
     FocusedWorkload, ProblemTrack, RequestId, Scope, WorkloadObservation, WorkloadPage,
-    WorkloadProgress, WorkloadQuery, WorkloadsObservation,
+    WorkloadQuery, WorkloadsObservation,
 };
 use gpui_kit::{
     assets::IconName,
@@ -413,20 +413,13 @@ fn phase(w: &WorkloadObservation, s: &WorkloadsObservation) -> String {
             None => "Finding tracks…".into(),
         };
     }
-    // Products finish in passes: waveforms first, summaries in pages behind
-    // them. The share of finished products moves steadily; whole tracks
-    // follow in the facts below.
-    let done = format!(
-        "{} · {}%",
-        tracks(p.tracks),
-        (fraction(p, true) * 100.).floor() as u32
-    );
+    let done = format!("{} of {} tracks ready", count(p.complete), count(p.tracks));
     if let Some(reason) = pause {
         format!("{reason} · {done}")
     } else if r.retry_pending {
         "Checking files again…".into()
     } else if p.running > 0 {
-        format!("Analyzing {done}")
+        format!("Analyzing · {done}")
     } else if s.storage_blocked {
         format!("Waiting for storage · {done}")
     } else if s.foreground_busy {
@@ -436,21 +429,6 @@ fn phase(w: &WorkloadObservation, s: &WorkloadsObservation) -> String {
     } else {
         done
     }
-}
-
-fn fraction(p: &WorkloadProgress, sealed: bool) -> f32 {
-    if !sealed {
-        return match p.discovered {
-            Some(total) if total > 0 => p.bound as f32 / total as f32,
-            _ => 0.,
-        };
-    }
-    // Products that cannot be made are problems, not remaining work.
-    let possible = p.results + p.results_pending;
-    if possible == 0 {
-        return 0.;
-    }
-    p.results as f32 / possible as f32
 }
 
 /// Storage limits to offer; `above` keeps only those that add room.
@@ -653,16 +631,19 @@ impl AnalysisPanel {
             facts.push(state);
         }
         if r.sealed {
-            facts.push(format!("{} of {}", count(p.complete), count(p.tracks)));
+            facts.push(format!(
+                "{} of {} tracks ready",
+                count(p.complete),
+                count(p.tracks)
+            ));
         } else {
             facts.push(format!("{} found", count(p.bound)));
         }
         if let Some(seconds) = self.pace.seconds_left(w, s) {
             facts.push(remaining(seconds));
         }
-        let percent = r
-            .sealed
-            .then(|| format!("{}%", (fraction(p, true) * 100.).floor() as u32));
+        let progress = (r.sealed && p.tracks > 0).then(|| p.complete as f32 / p.tracks as f32);
+        let percent = progress.map(|fraction| format!("{}%", (fraction * 100.).floor() as u32));
         // Products of one track run side by side; the track shows once.
         let mut tracks_now = Vec::new();
         for t in s.running.iter().filter(|t| t.workload == r.id) {
@@ -686,15 +667,14 @@ impl AnalysisPanel {
                 h_flex()
                     .gap(px(size::GAP))
                     .items_center()
-                    // The same indicator as every other kind of work: a ring
-                    // that fills, empty while held.
+                    // A paused request keeps its last measured extent.
                     .child(crate::ui::activity::Activity::new(
                         ("analysis-progress", id),
                         phase(w, s),
-                        if held {
+                        if let Some(done) = progress {
+                            crate::ui::activity::Phase::Progress(done)
+                        } else if held || s.storage_blocked {
                             crate::ui::activity::Phase::Queued
-                        } else if r.sealed {
-                            crate::ui::activity::Phase::Progress(fraction(p, true))
                         } else {
                             crate::ui::activity::Phase::Running
                         },
@@ -857,7 +837,7 @@ impl AnalysisPanel {
                         .flex_shrink_0()
                         .font_features(crate::ui::theme::tabular_figures())
                         .text_color(m.warning)
-                        .child(count(w.progress.attention)),
+                        .child(tracks(w.progress.attention)),
                 )
             })
             .child(icon_action(
@@ -928,7 +908,7 @@ impl AnalysisPanel {
                     .flex_shrink_0()
                     .font_features(crate::ui::theme::tabular_figures())
                     .text_color(m.text_faint)
-                    .child(count(n))
+                    .child(tracks(n))
             }))
             .children(over.map(|reason| {
                 div()
@@ -1406,7 +1386,10 @@ impl Render for AnalysisPanel {
                                                     .truncate()
                                                     .text_size(px(size::text()))
                                                     .text_color(m.text)
-                                                    .child(collection.root.name.clone()),
+                                                    .child(format!(
+                                                        "Indexing {}",
+                                                        collection.root.name
+                                                    )),
                                             )
                                             .children(status.count().map(|count| {
                                                 div()
@@ -1443,7 +1426,7 @@ impl Render for AnalysisPanel {
                                                 div()
                                                     .text_size(px(size::text()))
                                                     .text_color(m.text)
-                                                    .child("Artwork"),
+                                                    .child("Preparing artwork"),
                                             ),
                                     )
                                 },
