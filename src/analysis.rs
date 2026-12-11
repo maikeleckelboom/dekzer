@@ -187,15 +187,17 @@ impl ProgramPreparer {
                         };
                         let send = |u| drawing() && tx.send_blocking((id, u)).is_ok();
                         let catalog = PlaybackCatalog::lookup(host.as_ref(), &watch.program);
+                        // Detail reads verified audio of every segment in
+                        // the playing program, registered or not, through
+                        // its own bounded, revision-checked reader.
                         tiles.lock().unwrap().set_sources(
                             id,
                             watch
                                 .program
                                 .segments
                                 .iter()
-                                .enumerate()
-                                .filter(|(index, _)| catalog.registered(*index).is_some())
-                                .map(|(_, segment)| &segment.source),
+                                .filter(|segment| segment.source.available)
+                                .map(|segment| &segment.source),
                         );
                         diagnostics::stage(
                             diagnostics::begin_stage(),
@@ -407,26 +409,53 @@ fn analyze(
             before_chunk(&mut session);
             let catalog = session.catalog;
             let registered = catalog.registered(i);
-            let Some(coordinator) = session.coordinator else {
-                if preview {
-                    send(Update::NoOverview(i));
-                }
-                continue;
-            };
-            if registered.is_none()
-                && (!preview
-                    || !coordinator
+            let retained = registered.is_none()
+                && preview
+                && session.coordinator.is_some_and(|coordinator| {
+                    coordinator
                         .has_candidate(
                             &segment.source.path,
                             analysis_core::Output::WaveformOverview,
                         )
-                        .unwrap_or(false))
-            {
-                if preview {
-                    send(Update::NoOverview(i));
+                        .unwrap_or(false)
+                });
+            let coordinator = match session.coordinator {
+                Some(coordinator) if registered.is_some() || retained => coordinator,
+                _ => {
+                    // Interactive preparation: the presentation showing this
+                    // recording measures it in memory, geometry first and
+                    // progressively, then its colors over the same geometry.
+                    // Nothing is persisted, so durable analysis keeps its
+                    // admission contract for registered Tracks.
+                    let request = Evidence {
+                        plan: if preview { plan.preview() } else { plan },
+                        ..exact.clone()
+                    };
+                    let geometry = held[i].clone().filter(|_| !preview);
+                    match measure_overview(
+                        &segment.source,
+                        &request,
+                        geometry,
+                        &mut session,
+                        &current,
+                        &mut before_chunk,
+                        &publish,
+                    ) {
+                        Ok(Some(page)) => held[i] = Some(page),
+                        Ok(None) => return,
+                        Err(_) if !current() => return,
+                        Err(_) if !program.unchanged() => {
+                            send(Update::Changed);
+                            return;
+                        }
+                        Err(error) => {
+                            eprintln!("Prepare playback waveform: {error:#}");
+                            send(Update::NoOverview(i));
+                        }
+                    }
+                    continue;
                 }
-                continue;
-            }
+            };
             let bound = match registered {
                 Some((_, row)) => bindings.playback_target(row, &current),
                 None => match PinnedStream::retained(
@@ -631,6 +660,62 @@ mod evidence_tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         None
+    }
+
+    /// The overview pages published for the playing recording, until its
+    /// colored overview arrives.
+    fn prepared(updates: &async_channel::Receiver<(u64, Update)>) -> Vec<Arc<Page>> {
+        let mut pages = Vec::new();
+        while let Some(update) = next(updates, Duration::from_secs(10)) {
+            match update {
+                Update::Wave(0, shape) => {
+                    assert!(!shape.unprepared);
+                    let done = !shape.track.is_preview();
+                    pages.push(shape.track);
+                    if done {
+                        break;
+                    }
+                }
+                Update::NoOverview(_) | Update::Failed(_) => panic!("waveform was refused"),
+                _ => {}
+            }
+        }
+        pages
+    }
+
+    #[test]
+    fn an_unregistered_recording_is_prepared_in_memory_for_the_waveform_showing_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sample.wav");
+        write_wav(&path, 2);
+        let profile = dir.path().join("profile");
+        for host in [Some(AnalysisHost::new(profile.clone())), None] {
+            let (analysis, updates) = ProgramPreparer::new(host);
+            analysis.request(
+                Arc::new(Track::file(path.clone())),
+                DiscContext::Inferred,
+                true,
+            );
+            assert!(matches!(
+                next(&updates, Duration::from_secs(10)),
+                Some(Update::Program(_))
+            ));
+            let pages = prepared(&updates);
+            // Geometry first, then its colors over the same columns.
+            let (last, first) = (pages.last().unwrap(), pages.first().unwrap());
+            assert!(first.is_preview());
+            assert!(!last.is_preview());
+            assert_eq!(first.frames_per_column(), last.frames_per_column());
+        }
+        // Preparation is interactive: it admits nothing durable.
+        let analysis = profile.join("dekzer-analysis.sqlite3");
+        if analysis.exists() {
+            let db = library_core::testing::rusqlite::Connection::open(&analysis).unwrap();
+            let artifacts: i64 = db
+                .query_row("select count(*) from artifacts", [], |r| r.get(0))
+                .unwrap_or(0);
+            assert_eq!(artifacts, 0);
+        }
     }
 
     #[test]
