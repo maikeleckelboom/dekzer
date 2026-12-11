@@ -106,10 +106,11 @@ pub(crate) fn cover_row_height<D: TableDelegate>(
     new
 }
 
-/// Rows keep the standard row's margin around a larger cover.
+/// Larger covers gain up to two pixels of clearance per edge.
 pub(crate) fn artwork_row_height(edge: f32) -> f32 {
     let row = row_height();
-    (edge + (row - THUMBNAIL).max(0.)).max(row)
+    let clearance = ((edge - THUMBNAIL) * 0.2).clamp(0., 4.).round();
+    (edge + (row - THUMBNAIL).max(0.) + clearance).max(row)
 }
 
 /// A cover thumbnail, or the one fallback every artwork slot shares
@@ -884,8 +885,6 @@ pub struct MusicTable {
     browser: WeakEntity<crate::browse::browser::Browser>,
     /// What an empty table says: loading, no match, or only subfolders.
     pub empty: SharedString,
-    /// An empty folder with subfolders offers to include them.
-    pub offer_subfolders: bool,
     /// An empty library offers to add a music folder.
     pub offer_library: bool,
     /// Folder sources whose audio header could not be read.
@@ -1276,7 +1275,6 @@ impl MusicTable {
             focus: None,
             scroll: VirtualListScrollHandle::new(),
             empty: SharedString::default(),
-            offer_subfolders: false,
             offer_library: false,
             unreadable: Arc::default(),
             keys_ticket: Ticket::default(),
@@ -3198,7 +3196,6 @@ impl TableDelegate for MusicTable {
         cx: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
         let m = materials(cx);
-        let browser = self.browser.clone();
         // The icon names what is empty: a filter that matched nothing, or
         // the kind of place being shown.
         let icon = match &self.rows.data {
@@ -3254,17 +3251,6 @@ impl TableDelegate for MusicTable {
                         .role(Role::Label)
                         .aria_value(message.clone())
                         .child(message),
-                )
-            })
-            .when(self.offer_subfolders, |d| {
-                d.child(
-                    Button::new("include-subfolders")
-                        .outline()
-                        .small()
-                        .label("Include Subfolders")
-                        .on_click(move |_, w, cx| {
-                            let _ = browser.update(cx, |b, cx| b.set_subfolders(true, w, cx));
-                        }),
                 )
             })
             .when(self.offer_library && !pending, |d| {

@@ -27,7 +27,7 @@ Standard density uses 14 px body text, 13 px secondary text, 12 px labels, 40 px
 
 Library starts with Tracks, Releases, Artwork and Artists, followed by personal destinations. Files follows physical folders. Each browser preserves its own columns, filter, selection, expansion and navigation history. The track table follows the active view order. The musical tree uses verified relationships.
 
-A release page keeps its identity, artwork, available actions and disc selector together. The introduction sits beside or above its Tracks as space permits. A listener can request a single column. Preserve authored disc and CUE order. A playlist has its own identity and ordered occurrences. Collections and playlists can draw their visual identity from their music.
+A release page keeps its identity, artwork, available actions and disc selector together. The introduction sits beside or above its Tracks as space permits. A listener can request a single column. Preserve authored disc and CUE order. A playlist has its own identity and ordered occurrences. Collections and playlists can draw their visual identity from their music. Playlist folders, manual library order and pinned destinations belong to the catalog. Section order, disclosure and scroll belong to the panel. A pin keeps its target through a disconnected drive or a playlist undo. A removed target remains identifiable and can be unpinned.
 
 The window owns one player, its queue and the master output. Its foot presents a conventional player bar until a shown Player panel takes over. Closing, covering or folding that panel returns the bar, and no presentation change restarts playback. The player arranges itself for its room: a bar where it is wide, its controls stacked beneath the Track in a narrow room and artwork leading them where the room is tall. Essential transport and master output stay in every arrangement; shuffle and repeat leave a narrow bar first.
 
@@ -35,4 +35,4 @@ The seek slider is the default. The optional overview uses the same position, sc
 
 ## Next frontend work
 
-Editable collection names, finer personal organization, adaptive player presentations and calm contextual activity belong to Frontend & Adaptive Player. Verify changes in the real window with constrained sizes, independent panels, keyboard operation, silent playback and restoration. Exercise physical DPI configurations when available and record emulated scales separately. [Product roadmap](engineering/roadmap.md) · [Dock mechanics](../vendor/README.md)
+Verify changes in the real window with constrained sizes, independent panels, keyboard operation, silent playback and restoration. Exercise physical DPI configurations when available and record emulated scales separately. [Product roadmap](engineering/roadmap.md) · [Dock mechanics](../vendor/README.md)

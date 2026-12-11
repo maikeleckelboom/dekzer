@@ -117,8 +117,33 @@ pub struct Entries {
     wide: Rc<std::cell::Cell<bool>>,
 }
 
-/// The narrowest Queue that sets an artist beside its title.
-const WIDE: f32 = 380.;
+/// Measure a bounded sample so short credits can share a row at intermediate
+/// widths. A single exceptionally long title should not set the entire list.
+fn inline_measure(
+    q: &Queue,
+    mode: Mode,
+    order: &std::ops::Range<usize>,
+    window: &Window,
+) -> Pixels {
+    let mut measures = Vec::with_capacity(12);
+    for row in 0..order.len().min(12) {
+        let t = &q.entries[row_index(mode, order, row)].track;
+        let width =
+            |s: &str, size| crate::ui::theme::label_width(s.to_owned().into(), px(size), window);
+        let title = width(&t.title, size::text()).min(px(244.));
+        let credit = width(&t.artist, size::text_small()).min(px(170.));
+        let time = width(
+            &t.duration.map(clock).unwrap_or_default(),
+            size::text_small(),
+        );
+        measures.push(title + credit + time + px(12. + 2. * size::INSET + 18.));
+    }
+    measures.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    measures
+        .get(measures.len() * 3 / 4)
+        .copied()
+        .unwrap_or(px(0.))
+}
 
 impl Entries {
     fn new(mode: Mode, services: &Services, cx: &mut Context<Self>) -> Self {
@@ -407,11 +432,12 @@ impl Entries {
 }
 
 impl Render for Entries {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let m = *materials(cx);
         let q = self.queue(cx);
         let mode = self.mode;
         let order = mode.indices(&q);
+        let inline = inline_measure(&q, mode, &order, window);
         let view = cx.entity();
         let listed = q.clone();
         let end_drop = cx.listener(|s, d: &DraggedEntry, _, cx| {
@@ -471,7 +497,7 @@ impl Render for Entries {
             .on_prepaint(move |bounds, w, _| {
                 // Below this width a title and its artist side by side would
                 // both be cut short.
-                let fits = bounds.size.width >= px(WIDE);
+                let fits = bounds.size.width >= inline;
                 if wide.replace(fits) != fits {
                     w.on_next_frame(move |_, cx| cx.notify(entity));
                 }

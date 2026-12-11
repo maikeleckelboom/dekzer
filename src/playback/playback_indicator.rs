@@ -131,27 +131,6 @@ impl AncestorPlayback {
         })
     }
 
-    /// Marks an owning disc with a round badge on its rim, outside any ring
-    /// drawn around it, without changing the disc or its hit target.
-    pub(crate) fn on_disc(self, disc: Div, cx: &App) -> Div {
-        let m = materials(cx);
-        disc.when_some(self.colored_marker(m.text, false), |disc, marker| {
-            disc.relative().child(
-                div()
-                    .absolute()
-                    .right(px(-2.))
-                    .bottom(px(-2.))
-                    .size(px(ANCESTOR_SLOT + 6.))
-                    .rounded_full()
-                    .bg(m.canvas)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(marker),
-            )
-        })
-    }
-
     pub(crate) fn in_gutter(self, center: f32, cx: &App) -> Option<Div> {
         self.marker(cx).map(|marker| {
             div()

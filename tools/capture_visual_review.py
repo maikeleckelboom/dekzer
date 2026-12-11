@@ -88,8 +88,8 @@ def workspace(space, timeline="slider", density="standard"):
     return record
 
 
-def shoot(exe, output, profile, name, record, sizes, labels, results):
-    process = launch(exe, profile, record["layout"]["center"], "native", workspace=record)
+def shoot(exe, output, profile, name, record, sizes, labels, results, fixture_root=None):
+    process = launch(exe, profile, record["layout"]["center"], "native", workspace=record, fixture_root=fixture_root)
     try:
         hwnd = wait_for(process, None, timeout=20)
         time.sleep(1.5)
@@ -141,7 +141,8 @@ def journey(exe, test_exe, output, only, music):
         # The absent-cover page is an idle artwork reference. The optional
         # music composition browses the supplied folder without playing it.
         labels = [] if name in {"releases", "absent", "music"} else FIXTURE
-        process, hwnd = shoot(exe, output, profile, name, workspace(space), [WIDE, NARROW], labels, results)
+        process, hwnd = shoot(exe, output, profile, name, workspace(space), [WIDE, NARROW], labels, results,
+                              fixture_root=music if name == "music" else None)
         if name == "listening":
             # Settings, entered and left with the physical layout in place.
             modified_key(hwnd, 0x11, 0xBC)

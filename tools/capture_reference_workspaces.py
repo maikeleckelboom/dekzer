@@ -190,10 +190,12 @@ def capture(hwnd, path):
         image.crop((0, 0, round(image.width * scale), round(image.height * scale))).save(path)
 
 
-def launch(exe, profile, center, scale, *, workspace=None, source=None):
+def launch(exe, profile, center, scale, *, workspace=None, source=None, fixture_root=None):
     record = settings(center) if workspace is None else workspace
     (profile / "workspace-v1.json").write_text(json.dumps(record), encoding="utf-8")
     env = dict(os.environ, DEKZER_PROFILE_DIR=str(profile))
+    if fixture_root is not None:
+        env["DEKZER_QUALIFY_FIXTURE_ROOT"] = str(fixture_root)
     if scale == "100":
         env["__COMPAT_LAYER"] = "DPIUNAWARE"
     with (profile / "native.log").open("ab") as log:
@@ -212,16 +214,12 @@ foreach ($e in $all) {
     try { $c = $e.Current } catch [Windows.Automation.ElementNotAvailableException] { continue }
     $b = $c.BoundingRectangle
     if ($c.Name -and $b.Width -gt 0 -and $b.Y -ge [int]$env:DEKZER_TOP -and $b.Y -lt [int]$env:DEKZER_BOTTOM) {
-        "{0}|{1}|{2}|{3}|{4}|{5}" -f $c.Name, [int]$b.X, [int]$b.Y, [int]$b.Width, [int]$b.Height, $c.ControlType.ProgrammaticName
+        @{name=$c.Name; x=[int]$b.X; y=[int]$b.Y; width=[int]$b.Width; height=[int]$b.Height;
+          kind=$c.ControlType.ProgrammaticName.Substring("ControlType.".Length)} | ConvertTo-Json -Compress
     }
 }
 """, DEKZER_TOP=top, DEKZER_BOTTOM=bottom)
-    rows = []
-    for line in lines:
-        name, x, y, width, height, kind = line.rsplit("|", 5)
-        rows.append(dict(name=name, x=int(x), y=int(y), width=int(width), height=int(height),
-                         kind=kind.replace("ControlType.", "")))
-    return rows
+    return [json.loads(line) for line in lines]
 
 
 def focused_name(hwnd):

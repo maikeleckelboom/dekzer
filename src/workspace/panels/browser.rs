@@ -677,8 +677,8 @@ const VIEW_CHOICES: [(ViewMode, &str, IconName); 3] = [
     (ViewMode::Tree, "Tree", IconName::ListTree),
 ];
 const SCOPE_CHOICES: [(bool, &str, IconName); 2] = [
-    (false, "This folder only", IconName::Folder),
-    (true, "Include subfolders", IconName::Folders),
+    (false, "This folder", IconName::Folder),
+    (true, "Folder & subfolders", IconName::Folders),
 ];
 
 #[derive(Clone, Copy)]

@@ -276,3 +276,38 @@ fn a_single_cd_names_its_label_and_reverse_without_a_number() {
     let manifest = scan(&both);
     assert_eq!(found(&manifest, "Covers/cd.jpg").1, Role::Unclassified);
 }
+
+#[test]
+fn a_single_raster_can_represent_its_owner_without_changing_its_role() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path();
+    let scope = Scope::from_discs([(1, folder.to_owned())]).unwrap();
+    let scan = || {
+        cover_inventory(
+            &scope,
+            &Conventions::default(),
+            Budget::default(),
+            || true,
+            &Default::default(),
+        )
+    };
+    fs::write(folder.join("Booklet.pdf"), b"document").unwrap();
+    fs::write(folder.join("Back.jpg"), b"image").unwrap();
+    let manifest = scan();
+    assert!(manifest.front(&Owner::Release).is_none());
+    assert_eq!(
+        manifest.lone_image(&Owner::Release),
+        Some(Path::new("Back.jpg"))
+    );
+    let all = inventory(&scope, &Conventions::default(), Budget::default(), || true);
+    assert_eq!(
+        all.assets
+            .iter()
+            .find(|p| p.path == Path::new("Back.jpg"))
+            .unwrap()
+            .role,
+        Role::Back
+    );
+    fs::write(folder.join("Inlay.png"), b"other").unwrap();
+    assert!(scan().lone_image(&Owner::Release).is_none());
+}

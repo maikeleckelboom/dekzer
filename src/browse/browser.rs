@@ -1139,11 +1139,6 @@ impl Browser {
             Grouping::Releases
         };
         let sections = Sections::new(groups, grouping);
-        let only_folders = !self.busy
-            && self.query.is_empty()
-            && !self.subfolders
-            && self.folder_count > 0
-            && self.raw.iter().flatten().next().is_none();
         let empty: SharedString = if self.busy {
             if self.slow {
                 "Opening folder…".into()
@@ -1154,12 +1149,8 @@ impl Browser {
             crate::browse::table::NO_MATCHES.into()
         } else if self.notice.is_some() && self.raw.is_empty() && self.folder_count == 0 {
             SharedString::default()
-        } else if only_folders {
-            "No recordings in this folder".into()
-        } else if self.subfolders {
-            "No supported recordings in this folder or its subfolders".into()
         } else {
-            "No supported recordings in this folder".into()
+            "No tracks".into()
         };
         let active = self.active;
         self.table.update(cx, |t, cx| {
@@ -1210,7 +1201,6 @@ impl Browser {
                     search: self.query.clone(),
                 });
             t.delegate_mut().empty = empty;
-            t.delegate_mut().offer_subfolders = only_folders;
             t.delegate_mut().offer_library = false;
             t.delegate_mut().unreadable = self.unreadable.clone();
             if discovered {
@@ -1447,7 +1437,6 @@ impl Browser {
             && self.catalog.read(cx).collections.is_empty();
         self.table.update(cx, |t, _| {
             t.delegate_mut().empty = empty;
-            t.delegate_mut().offer_subfolders = false;
             t.delegate_mut().offer_library = offer_library;
         });
         let search = self.query.clone();

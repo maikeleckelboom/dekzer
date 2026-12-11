@@ -4,7 +4,7 @@ Open a file, folder or CUE sheet from Files, drop it on the player, or pass its 
 
 ## Find and play
 
-**Tracks** follows the current list order. **Releases** shows the local release, its discs and artwork. **Tree** follows physical folders in Files and musical relationships in Library. In Files, **Include subfolders** remembers the choice for that folder. Each Music Browser keeps its own location, filter, selection and scroll state.
+**Tracks** follows the current list order. **Releases** shows the local release, its discs and artwork. **Tree** follows physical folders in Files and musical relationships in Library. In Files, **Folder & subfolders** remembers the choice for that folder. Each Music Browser keeps its own location, filter, selection and scroll state.
 
 Double-click a Track to play from that position. The context menu can play only that Track, insert it next or append it to the queue. **Play Disc** and **Play Release** follow authored order. Use the player artwork to return to the current Track. The queue survives navigation.
 
