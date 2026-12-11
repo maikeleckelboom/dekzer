@@ -1,5 +1,4 @@
 use super::*;
-use crate::ui::theme::Materials;
 use crate::waveform::overview::{StripFrame, StripSurface, Surface};
 use audio_core::queue::OccurrenceId;
 use audio_core::scrub::{End as ScrubEnd, Gesture};
@@ -813,82 +812,36 @@ impl Player {
             .or_else(|| self.program.as_ref()?.limitation.as_deref())
     }
 
-    /// One slot in either perspective, including while program membership resolves.
-    pub(super) fn scope_toggle(&self, size: f32, m: &Materials, cx: &Context<Self>) -> Button {
-        let overview = self.overview();
-        let full = self.disc_view();
-        let enabled = overview.is_some_and(|o| o.enabled);
-        let label = overview.map_or("Track", |o| o.label);
-        // The toggle names what a click shows, with its keys; a scope that
-        // cannot be shown says why instead.
-        let unavailable = match overview {
-            None => Some("Track timeline".to_owned()),
-            Some(o) if !enabled => {
-                Some(o.unavailable_tip(self.scope_reason(), self.program.is_none()))
-            }
-            Some(_) => None,
-        };
-        let show = if full {
-            "Show Track".to_owned()
-        } else {
-            format!("Show {label}")
-        };
-        Button::new("timeline-scope")
-            .ghost()
-            .xsmall()
-            .size(px(size))
-            .p_0()
-            .key_context("PanelIconButton")
-            .toggled(full)
-            .disabled(!enabled)
-            .icon(
-                Icon::new(if full {
-                    IconName::Disc3
-                } else {
-                    IconName::Music
-                })
-                .size(px(15.))
-                .text_color(if full { m.accent } else { m.text_faint }),
-            )
-            .accessibility_id("timeline-scope")
-            .accessibility_label(format!("{} scope", if full { label } else { "Track" }))
-            .map(|b| match unavailable {
-                Some(tip) => b.tooltip(tip),
-                None => b.tooltip_with_action(
-                    show,
-                    &crate::playback::player::TogglePlaybackScope,
-                    Some("Dekzer"),
-                ),
-            })
-            .on_click(cx.listener(move |p, _, _, cx| p.set_perspective(!full, cx)))
-    }
-
     /// The timeline's own menu: its scope and how it is drawn.
     pub(super) fn timeline_items(player: &Entity<Player>, menu: PopupMenu, cx: &App) -> PopupMenu {
         let p = player.read(cx);
         let full = p.disc_view();
         let waveform = p.timeline == Timeline::Waveform;
-        let menu =
-            match p.overview() {
-                Some(overview) => {
-                    let (track, program) = (player.downgrade(), player.downgrade());
-                    menu.item(PopupMenuItem::new("Track").checked(!full).on_click(
-                        move |_, _, cx| {
-                            let _ = track.update(cx, |p, cx| p.set_perspective(false, cx));
-                        },
-                    ))
-                    .item(
-                        PopupMenuItem::new(overview.label)
-                            .checked(full)
-                            .disabled(!overview.enabled)
-                            .on_click(move |_, _, cx| {
-                                let _ = program.update(cx, |p, cx| p.set_perspective(true, cx));
-                            }),
-                    )
-                    .separator()
+        let mut menu = menu;
+        if p.status.track.is_some() {
+            let track = player.downgrade();
+            menu = menu.item(PopupMenuItem::new("Track").checked(!full).on_click(
+                move |_, _, cx| {
+                    let _ = track.update(cx, |p, cx| p.set_perspective(false, cx));
+                },
+            ));
+            if let Some(overview) = p.overview() {
+                let program = player.downgrade();
+                menu = menu.item(
+                    PopupMenuItem::new(overview.label)
+                        .checked(full)
+                        .disabled(!overview.enabled)
+                        .on_click(move |_, _, cx| {
+                            let _ = program.update(cx, |p, cx| p.set_perspective(true, cx));
+                        }),
+                );
+                if !overview.enabled {
+                    menu =
+                        menu.label(overview.unavailable_tip(p.scope_reason(), p.program.is_none()));
                 }
-                None => menu,
-            };
+            }
+            menu = menu.separator();
+        }
         let toggle = player.downgrade();
         menu.item(
             PopupMenuItem::new("Show Overview Waveform")

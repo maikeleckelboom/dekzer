@@ -275,13 +275,15 @@ def click_control(hwnd, target):
         user32.SendMessageW(hwnd, message, key, position)
 
 
-def activity_step(hwnd, scale, scope, step):
+def activity_step(hwnd, scale, step):
+    from capture_interface import modified_key
+
     p = W.POINT(round(205*scale), round(215*scale))
     user32.ClientToScreen(hwnd, C.byref(p))
     position = (p.y << 16) | (p.x & 0xffff)
     user32.SendMessageW(hwnd, 0x20a, (120 if step % 8 < 4 else 0xff88) << 16, position)
     if step % 4 == 0:
-        click_control(hwnd, scope)
+        modified_key(hwnd, 0x12, ord("W"))
 
 
 def measure(args):
@@ -335,12 +337,6 @@ def measure(args):
             click_control(hwnd, control_centers(hwnd, ["Spectrogram"])[0])
         screenshot(hwnd, args.output / "native.webp")
         activity = args.scenario == "activity"
-        scope = None
-        if activity:
-            from capture_interface import control_rects
-            (x, y, width, height), = control_rects(hwnd, ["Full CD scope"])
-            # The scope icon keeps this footprint when the perspective changes.
-            scope = W.POINT(x + width - round(6 * scale), y + height // 2)
         phases = [("activity" if activity else "steady", 25)]
         if args.exercise_resize or args.scenario in ("off", "two", "all"):
             phases += [("resize", 15), ("minimized", 20)]
@@ -365,7 +361,7 @@ def measure(args):
                     resize(width, round(width * 0.63))
                     resizes += 1
                 if activity:
-                    activity_step(hwnd, scale, scope, activity_steps)
+                    activity_step(hwnd, scale, activity_steps)
                     activity_steps += 1
                 memory.append(sample(process, thread)[3])
                 if phase == "sustained" and time.perf_counter()-start[0] >= 90:

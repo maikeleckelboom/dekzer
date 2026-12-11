@@ -10,7 +10,7 @@ from pathlib import Path
 import numpy as np
 
 import capture_reference_workspaces as native
-from capture_interface import accessibility, modified_key
+from capture_interface import modified_key
 from private_desktop import run, verify_worker
 from qualify_music_browser import click, close, panel, register_fixture, tabs, wait_for
 from qualify_settings import choice, middle, selected_choice, type_text
@@ -89,8 +89,7 @@ def journey(exe, out):
             assert clearance >= play["height"] / 3 - 1, (label, clearance, play)
             if label == "compact-slider":
                 assert clearance <= play["height"] / 3 + 3, clearance
-                scope = accessibility(hwnd, ["Track scope"])["Track scope"]
-                assert not scope["enabled"] and scope["toggle"] == "Off", scope
+                assert "Track scope" not in rows
             notes[label] = dict(slot=slot, play=play, clocks=clocks)
 
         geometry("compact-slider")

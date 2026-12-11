@@ -1,7 +1,7 @@
 """Operate the player's transport natively in a silent, private Windows desktop.
 
-Plays the reference fixture, switches the timeline to the whole CD with
-Alt+W, seeks with the slider by pointer and by keyboard, and shows the
+Plays the reference fixture, switches timeline scope through the slider menu
+and Alt+W, seeks with the slider by pointer and by keyboard, and shows the
 overview waveform from the timeline's own menu and back. Playback must
 continue through every switch, and the choice must be saved with the
 workspace. Every input goes only to the window this run creates.
@@ -18,7 +18,7 @@ import traceback
 from ctypes import wintypes as W
 from pathlib import Path
 
-from capture_interface import accessibility, hover, modified_key
+from capture_interface import hover, modified_key
 from capture_reference_workspaces import (capture, drag, focus, launch, named_controls, play, playing,
                                           press, resize, seed, workspaces)
 from private_desktop import run
@@ -78,7 +78,7 @@ def wait(check, timeout=6.0):
 def choose(process, hwnd, point, item):
     """Open the context menu at `point` and choose `item`."""
     right_click(hwnd, W.POINT(point.x, point.y))
-    _, target = wait_for(process, item, timeout=4)
+    _, target = wait_for(process, item, timeout=4, role="MenuItem")
     click_control(hwnd, target)
     time.sleep(0.6)
 
@@ -110,20 +110,22 @@ def journey(exe, test_exe, output):
         track = wait(lambda: position(hwnd))
         notes["track"] = track
 
-        scope_before = control(hwnd, "Track scope")
-        before_state = accessibility(hwnd, ["Track scope"]).get("Track scope", {})
-        checks["Track scope is announced and unpressed"] = before_state.get("enabled") and before_state.get("toggle") == "Off"
-        # The whole CD: the slider's length becomes the program's.
-        modified_key(hwnd, 0x12, ord("W"))
-        disc = wait(lambda: (p := position(hwnd)) and p[1] > (track or (0, 0))[1] + 10 and p)
+        bar = control(hwnd, SLIDER)
+        menu_point = screen(bar["x"] + bar["width"] / 2, bar["y"] + bar["height"] / 2)
+        checks["Scope has no separate transport button"] = not control(hwnd, "Track scope")
+        right_click(hwnd, W.POINT(menu_point.x, menu_point.y))
+        _, full = wait_for(process, "Full CD", role="MenuItem")
+        checks["The slider menu offers Track and Full CD"] = bool(wait_for(process, "Track", role="MenuItem"))
+        capture(hwnd, output / "slider-menu.png")
+        click_control(hwnd, full)
+        disc = wait(lambda: (p := position(hwnd)) and track and p[1] > track[1] + 10 and p)
         notes["disc"] = disc
-        checks["Alt+W shows the whole CD on the slider"] = bool(disc)
-        after_state = accessibility(hwnd, ["Full CD scope"]).get("Full CD scope", {})
-        notes["scope"] = [before_state, after_state]
-        checks["Full CD scope is announced and pressed"] = after_state.get("enabled") and after_state.get("toggle") == "On"
-        scope_after = control(hwnd, "Full CD scope")
-        checks["Scope retains its bounds"] = bool(scope_before and scope_after and all(
-            scope_before[key] == scope_after[key] for key in ("x", "y", "width", "height")))
+        checks["Choosing Full CD expands the playing timeline"] = bool(disc and playing(hwnd))
+        choose(process, hwnd, menu_point, "Track")
+        checks["Choosing Track restores the chapter timeline"] = bool(
+            wait(lambda: (p := position(hwnd)) and track and p[1] == track[1]) and playing(hwnd))
+        modified_key(hwnd, 0x12, ord("W"))
+        checks["Alt+W restores the full CD"] = bool(wait(lambda: (p := position(hwnd)) and disc and p[1] == disc[1]))
         capture(hwnd, output / "slider-disc.png")
         pause = control(hwnd, "Pause")
         hover(hwnd, pause["x"] + pause["width"] // 2, pause["y"] + pause["height"] // 2)

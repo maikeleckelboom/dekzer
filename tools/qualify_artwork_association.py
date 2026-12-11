@@ -57,7 +57,7 @@ def constrained_layout(exe, profile, saved, output):
 
             buttons = [transport(label) for label in ("Shuffle ", "Previous", "Play", "Next", "Repeat ")]
             timeline = [transport(label) for label in ("Elapsed ", "Playback position", "Duration ")]
-            master = [transport(label) for label in ("Track scope", "Unmute")]
+            master = [transport("Unmute")]
             for lane in (buttons + master, timeline + master):
                 for a, b in zip(lane, lane[1:]):
                     assert a["width"] > 0 and a["x"] + a["width"] <= b["x"] + 1, (width, a, b)

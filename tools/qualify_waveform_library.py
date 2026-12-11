@@ -340,7 +340,7 @@ def exercise_camera(app, hwnd, player, output, report):
     start = performance_counter()
     menu("Fit Overview")
     camera(player, start, lambda origin, s: origin == 0 and s == 1)
-    player.click("Track scope")
+    menu("Full CD")
     until(lambda: player.stage("wave_compact_disc") or None, "full CD strip")
     player.click("Pause")
     start = performance_counter()

@@ -16,7 +16,7 @@ import time
 import traceback
 import wave
 
-from qualify_music_browser import register_fixture
+from qualify_music_browser import register_fixture, right_click
 from private_desktop import run
 from qualify_spectrum import W, click_control, control_centers, find_window, screenshot, user32
 from qualify_waveform import performance_counter, settings, wheel
@@ -122,6 +122,14 @@ class NativePlayer:
     def click(self, label):
         click_control(self.hwnd, self.control(label))
 
+    def select_scope(self, label):
+        left, width = self.bounds()
+        top, height = self.rows()
+        point = W.POINT(round(left + width / 2), round(top + height / 2))
+        user32.ClientToScreen(self.hwnd, C.byref(point))
+        right_click(self.hwnd, point)
+        self.click(label)
+
     def click_x(self, x):
         p = W.POINT(x, self.client.bottom - round(14 * self.dpi))
         user32.ClientToScreen(self.hwnd, C.byref(p))
@@ -201,7 +209,7 @@ def cd_seeks(player, case, rates, output):
     def set_scope(full):
         nonlocal full_scope
         if full_scope != full:
-            player.click("Full CD scope" if full_scope else "Track scope")
+            player.select_scope("Full CD" if full else "Track")
             full_scope = full
 
     left, width = player.bounds()
@@ -255,7 +263,7 @@ def cd_seeks(player, case, rates, output):
             since = performance_counter()
             set_scope(False)
             player.scene(False, playing, current + 1, size, since, lambda _: True, DURATIONS[current])
-            # Send the strip click right after the perspective button release.
+            # Send the strip click right after the menu selection.
             current = seek_at(x_at(seconds), playing, switch=True)
 
     for boundary in STARTS[1:]:

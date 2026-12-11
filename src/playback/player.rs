@@ -82,7 +82,6 @@ struct PlayerGeometry {
     play: f32,
     artwork: f32,
     clock_line: f32,
-    scope: f32,
     controls: f32,
     play_clearance: f32,
     bottom_inset: f32,
@@ -91,8 +90,8 @@ struct PlayerGeometry {
 }
 impl PlayerGeometry {
     /// The stacked transport's timeline row. It is as tall as the clocks,
-    /// so the rail sits close beneath the transport; the slider's and the
-    /// scope button's taller targets overflow it evenly.
+    /// so the rail sits close beneath the transport. Its taller hit target
+    /// extends equally above and below the clocks.
     fn rail_row(&self) -> f32 {
         self.clock_line
     }
@@ -100,7 +99,7 @@ impl PlayerGeometry {
     /// What the rail row's targets add beyond it, kept below the clocks so
     /// the player stays as tall as before.
     fn rail_row_slack(&self) -> f32 {
-        self.clock_line.max(slider::HIT).max(self.scope) - self.rail_row()
+        self.clock_line.max(slider::HIT) - self.rail_row()
     }
 }
 impl PlayerGeometry {
@@ -111,16 +110,15 @@ impl PlayerGeometry {
         let bottom_inset = (metrics.section - 4.) / 2.;
         let play_clearance = (play / 3.).round();
         let clock_line = (crate::ui::theme::size::text_small() * 1.3).ceil();
-        let scope = 24.;
         let deck_height = match timeline {
             Timeline::Slider => {
                 play_clearance
                     + play
                     + TRANSPORT_ROW_GAP
-                    + clock_line.max(slider::HIT).max(scope)
+                    + clock_line.max(slider::HIT)
                     + bottom_inset
             }
-            Timeline::Waveform => play.max(clock_line).max(scope) + 2. * play_clearance,
+            Timeline::Waveform => play.max(clock_line) + 2. * play_clearance,
         };
         let title_row = (crate::ui::theme::size::title() * 1.25)
             .ceil()
@@ -134,7 +132,6 @@ impl PlayerGeometry {
             play,
             artwork,
             clock_line,
-            scope,
             controls,
             play_clearance,
             bottom_inset,
@@ -981,7 +978,6 @@ struct StackParts<'a> {
     lane: AnyElement,
     elapsed: Stateful<Div>,
     duration: Stateful<Div>,
-    scope: Button,
     surface: Hsla,
     geometry: &'a PlayerGeometry,
 }
@@ -1002,12 +998,11 @@ impl Player {
             lane,
             elapsed,
             duration,
-            scope,
             surface,
             geometry,
         } = parts;
         let s = &self.status;
-        // The rail, then the clocks at its ends with the scope between.
+        // The rail, then the clocks at its ends.
         // The rail's target reaches past the drawn rail into the gaps around
         // it, so the gaps read from what is drawn.
         let slack = if geometry.wave {
@@ -1036,7 +1031,6 @@ impl Player {
                     .items_center()
                     .justify_between()
                     .child(elapsed.text_left())
-                    .child(scope)
                     .child(duration),
             );
         // Shuffle and repeat keep to the column's edges; the keys gather
@@ -1340,7 +1334,6 @@ impl Render for Player {
                     .max_w(px(if compact { 156. } else { 216. }))
                     .child(self.master.clone()),
             );
-        let scope = self.scope_toggle(geometry.scope, &m, cx);
         if let Some((art, column)) = stack {
             return self
                 .stack(
@@ -1364,7 +1357,6 @@ impl Render for Player {
                         },
                         elapsed: time(elapsed, "elapsed-time", "Elapsed").text_color(m.text_muted),
                         duration: time(duration, "total-time", "Duration").text_right(),
-                        scope,
                         surface,
                         geometry: &geometry,
                     },
@@ -1417,22 +1409,18 @@ impl Render for Player {
                 .items_center()
                 .child(transport)
                 .child(
-                    // The scope's room is mirrored ahead of the elapsed time,
-                    // so the rail is centered beneath Play.
                     h_flex()
                         .w_full()
                         .h(px(geometry.rail_row()))
                         .gap(px(8.))
                         .items_center()
-                        .child(div().w(px(geometry.scope)).flex_shrink_0())
                         .child(
                             time(elapsed, "elapsed-time", "Elapsed")
                                 .text_right()
                                 .text_color(m.text_muted),
                         )
                         .child(self.seek_slider(shown, &geometry, window, cx))
-                        .child(time(duration, "total-time", "Duration"))
-                        .child(scope),
+                        .child(time(duration, "total-time", "Duration")),
                 )
                 .into_any_element()
         } else {
@@ -1440,7 +1428,6 @@ impl Render for Player {
                 .flex_shrink_0()
                 .gap(px(if compact { 4. } else { 8. }))
                 .items_center()
-                .child(div().w(px(geometry.scope)))
                 .child(
                     time(elapsed, "elapsed-time", "Elapsed")
                         .text_right()
@@ -1448,7 +1435,6 @@ impl Render for Player {
                 )
                 .child(transport)
                 .child(time(duration, "total-time", "Duration"))
-                .child(scope)
                 .into_any_element()
         };
         let controls = h_flex()
