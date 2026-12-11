@@ -896,6 +896,8 @@ pub struct MusicTable {
     thumbnails: thumbnails::WindowDemand,
     analysis: analysis_cells::AnalysisCells,
     release_layout: release_list::ReleaseLayout,
+    /// A bookmark whose anchor row is not listed yet.
+    pub(crate) held: Option<Viewport>,
     /// Bumps when the table switches views; late results are dropped.
     view: u64,
 }
@@ -978,6 +980,22 @@ impl Viewport {
             .set_offset(point(px(-self.horizontal.max(0.)), px(0.)));
     }
 
+    /// Restores the viewport and keeps it held while its anchor row is not
+    /// listed yet, so a partial or empty listing never replaces the bookmark.
+    pub fn restore_held<D: TableDelegate + HoldsViewport>(
+        &self,
+        table: &mut TableState<D>,
+        height: f32,
+        position: impl Fn(&D, &RowKey) -> Option<usize>,
+    ) {
+        let placed = self
+            .anchor
+            .as_ref()
+            .is_none_or(|key| position(table.delegate(), key).is_some());
+        self.restore(table, height, |key| position(table.delegate(), key));
+        table.delegate_mut().hold(self, placed);
+    }
+
     pub fn is_at_start(&self) -> bool {
         self.scroll == 0. && self.horizontal == 0.
     }
@@ -990,7 +1008,33 @@ impl Viewport {
             })
     }
 }
+/// A table whose bookmark waits for its anchor row to be listed. Rows that
+/// arrive in parts, or a listing rebuilt while the library is scanned, must
+/// not turn a valid bookmark into the top of the list.
+pub(crate) trait HoldsViewport {
+    fn held_viewport(&mut self) -> &mut Option<Viewport>;
+
+    /// Holds `view` while it could not be placed; a placed one is released.
+    fn hold(&mut self, view: &Viewport, placed: bool) {
+        *self.held_viewport() = (!placed).then(|| view.clone());
+    }
+
+    /// The listener moved on from the waiting bookmark.
+    fn release_held(&mut self) {
+        *self.held_viewport() = None;
+    }
+}
+
+impl HoldsViewport for MusicTable {
+    fn held_viewport(&mut self) -> &mut Option<Viewport> {
+        &mut self.held
+    }
+}
+
 pub(crate) fn top_anchor(t: &TableState<MusicTable>) -> Viewport {
+    if let Some(held) = &t.delegate().held {
+        return held.clone();
+    }
     if t.delegate().is_listing() {
         return release_list::bookmark(t);
     }
@@ -1004,6 +1048,11 @@ pub(crate) fn top_anchor(t: &TableState<MusicTable>) -> Viewport {
     view
 }
 pub(crate) fn restore_anchor(t: &mut TableState<MusicTable>, viewport: &Viewport) {
+    let placed = viewport
+        .anchor
+        .as_ref()
+        .is_none_or(|key| t.delegate().position(key).is_some());
+    t.delegate_mut().hold(viewport, placed);
     if t.delegate().is_listing() {
         release_list::restore(t, viewport);
         return;
@@ -1236,6 +1285,7 @@ impl MusicTable {
             thumbnails: Default::default(),
             analysis: Default::default(),
             release_layout: Default::default(),
+            held: None,
             view: 0,
         }
     }
@@ -3436,7 +3486,10 @@ impl TableDelegate for MusicTable {
 mod library_tests;
 #[cfg(test)]
 mod tests {
-    use super::{Arc, Contents, Grouping, RowKey, Rows, Sections, Selection, Track, Viewport, key};
+    use super::{
+        Arc, Contents, Grouping, HoldsViewport, RowKey, Rows, Sections, Selection, Track, Viewport,
+        key,
+    };
     #[test]
     fn release_rows_keep_to_one_line_unless_a_compilation_is_narrow() {
         use super::{LISTING_ARTIST_COLUMN, LISTING_ROW, LISTING_ROW_TWO_LINES, listing_pitch};
@@ -3455,6 +3508,41 @@ mod tests {
             - super::LISTING_TIME
             - super::CELL_X;
         assert!((names - inset) * 3. / 5. >= 146., "{names}");
+    }
+
+    #[derive(Default)]
+    struct Holder(Option<Viewport>);
+    impl HoldsViewport for Holder {
+        fn held_viewport(&mut self) -> &mut Option<Viewport> {
+            &mut self.0
+        }
+    }
+
+    #[test]
+    fn a_bookmark_waits_for_its_row_instead_of_becoming_the_top_of_the_list() {
+        let bookmark = Viewport {
+            anchor: Some(RowKey::Key(1702)),
+            within_row: 28.,
+            heading_slot: 0,
+            scroll: 2264.,
+            horizontal: 0.,
+        };
+        let mut table = Holder::default();
+        // A listing rebuilt during a scan does not hold the row yet.
+        table.hold(&bookmark, false);
+        let held = table.0.clone().expect("the bookmark waits");
+        assert_eq!(held.anchor, bookmark.anchor);
+        assert_eq!(held.scroll, bookmark.scroll);
+        // A later listing places it, and the table shows it again.
+        table.hold(&held, true);
+        assert!(table.0.is_none());
+        // Input lets a waiting bookmark go.
+        table.hold(&bookmark, false);
+        table.release_held();
+        assert!(table.0.is_none());
+        // The top of a list needs no waiting.
+        table.hold(&Viewport::default(), true);
+        assert!(table.0.is_none());
     }
 
     #[test]

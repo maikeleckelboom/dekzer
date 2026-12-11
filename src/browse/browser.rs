@@ -1246,8 +1246,10 @@ impl Browser {
             let selected = table
                 .selected_row()
                 .and_then(|i| table.delegate().key_at(i));
-            let viewport = crate::browse::table::Viewport::capture(table, height, |i| {
-                table.delegate().key_at(i)
+            let viewport = table.delegate().held.clone().unwrap_or_else(|| {
+                crate::browse::table::Viewport::capture(table, height, |i| {
+                    table.delegate().key_at(i)
+                })
             });
             table.delegate_mut().empty = empty.into();
             if table.delegate().directory_label != label {
@@ -1258,7 +1260,7 @@ impl Browser {
             let height = table.delegate().row_height();
             let ix = selected.and_then(|k| table.delegate().position(&k));
             reselect(table, ix, cx);
-            viewport.restore(table, height, |key| table.delegate().position(key));
+            viewport.restore_held(table, height, |d, key| d.position(key));
             cx.notify();
         });
     }
@@ -1286,7 +1288,9 @@ impl Browser {
             }
         });
         let selected = table.selected_row().and_then(|r| d.key_at(r));
-        let view = crate::browse::table::Viewport::capture(table, d.row_height(), |i| d.key_at(i));
+        let view = d.held.clone().unwrap_or_else(|| {
+            crate::browse::table::Viewport::capture(table, d.row_height(), |i| d.key_at(i))
+        });
         let mut keys = self
             .pending
             .as_ref()
@@ -1353,9 +1357,8 @@ impl Browser {
                                 .as_ref()
                                 .and_then(|key| table.delegate().position(key));
                             reselect(table, pos, cx);
-                            view.restore(table, table.delegate().row_height(), |k| {
-                                table.delegate().position(k)
-                            });
+                            let height = table.delegate().row_height();
+                            view.restore_held(table, height, |d, k| d.position(k));
                             cx.notify();
                         });
                     }
