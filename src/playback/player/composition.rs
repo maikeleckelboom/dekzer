@@ -14,70 +14,142 @@ const TITLE_FLOOR: f32 = 112.;
 const MASTER_FLOOR: f32 = 112.;
 /// Where the bar stops tightening its spacing.
 const BAR_COMFORT: f32 = 900.;
-/// The stacked player's artwork, between a thumbnail that still reads as a
-/// cover and the size beyond which it only takes room from the controls.
-pub(super) const STACK_ART_MIN: f32 = 96.;
-pub(super) const STACK_ART_MAX: f32 = 320.;
-pub(super) const STACK_GAP: f32 = 12.;
+/// From this width the bar centers its deck between two equal sides;
+/// narrower, the Track takes the room the master output does not need.
+const BAR_BALANCED: f32 = 1200.;
+/// A docked bar given more height than its controls grows its artwork up
+/// to this size.
+pub(super) const BAR_ART_MAX: f32 = 96.;
+/// The narrowest column large artwork leads. A smaller cover sits beside
+/// the title instead, where it does not narrow the controls beneath it.
+pub(super) const STACK_LEAD_MIN: f32 = 208.;
+/// The rail draws thinner than its target. Stacked, the gaps are measured
+/// from the drawn rail, so its target overlaps the space around it.
+pub(super) const RAIL_SLACK: f32 = (slider::HIT - slider::RAIL) / 2.;
+/// The stacked player's column. Every part shares its edges, so artwork,
+/// title, timeline, transport and master output read as one object; beyond
+/// this width the column stays put and the room around it grows.
+pub(super) const STACK_COLUMN_MAX: f32 = 360.;
+/// Between the artwork and the Track it shows.
+pub(super) const STACK_ART_GAP: f32 = 16.;
+/// Between the stack's groups: the Track, the timeline with the transport,
+/// and the master output.
+pub(super) const STACK_GROUP_GAP: f32 = 16.;
+/// Between the timeline and the transport it belongs with.
+pub(super) const STACK_CLOSE_GAP: f32 = 6.;
 /// The stacked player's overview waveform, when the waveform presents the
 /// timeline.
 pub(super) const STACK_WAVE: f32 = 48.;
+/// The master output's row.
+pub(super) const MASTER_ROW: f32 = 28.;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Composition {
     /// Identity, deck and master output side by side. `compact` tightens
     /// the spacing; a bar without `modes` leaves shuffle and repeat to the
     /// menus and keys, keeping every essential control.
-    Bar { compact: bool, modes: bool },
-    /// The Track, the timeline, the transport and the master output above
-    /// one another, for a room too narrow for the bar, such as a sidebar.
-    /// Where the room is tall enough, `art` is the artwork leading them;
-    /// otherwise the Track keeps the bar's small artwork beside its title.
-    Stack { art: Option<f32> },
+    /// `art` is the cover's size, `balanced` whether the deck is centered
+    /// between equal sides.
+    Bar {
+        compact: bool,
+        modes: bool,
+        balanced: bool,
+        art: f32,
+    },
+    /// The Track, the timeline, the transport and the master output in one
+    /// `column`, for a room too narrow for the bar, such as a sidebar. When
+    /// there is artwork and the room is tall enough, `art` is the artwork
+    /// leading them, and the column takes its width so every row shares its
+    /// edges; otherwise the Track keeps a small cover beside its title.
+    Stack { art: Option<f32>, column: f32 },
 }
 
 impl Composition {
     /// The arrangement for a room `width` × `height` logical pixels, given
-    /// the bar's artwork and controls height. A room the player has not yet
-    /// measured is laid out as a bar as wide as the window.
-    pub(super) fn for_room(width: f32, height: f32, geometry: &PlayerGeometry) -> Self {
+    /// the bar's geometry and whether the Track has artwork. A room the
+    /// player has not yet measured is laid out as a bar as wide as the
+    /// window.
+    pub(super) fn for_room(
+        width: f32,
+        height: f32,
+        geometry: &PlayerGeometry,
+        cover: bool,
+    ) -> Self {
         let identity = geometry.artwork + 6. + TITLE_FLOOR;
         let bar = 2. * EDGE + identity + DECK_FLOOR + MASTER_FLOOR + 2. * 6.;
         let narrow = 2. * EDGE + identity + NARROW_DECK_FLOOR + MASTER_FLOOR + 2. * 6.;
-        let stack_rest = Self::stack_rest(geometry);
-        if width < bar && height >= stack_rest + STACK_ART_MIN + 2. * EDGE {
-            let art = (height - stack_rest - 2. * EDGE)
-                .min(width - 2. * EDGE)
-                .clamp(STACK_ART_MIN, STACK_ART_MAX)
-                .floor();
-            return Self::Stack { art: Some(art) };
+        let column = (width - 2. * EDGE).min(STACK_COLUMN_MAX).floor();
+        let room = height - 2. * EDGE;
+        if width < bar && cover {
+            let rest = Self::stack_rest(geometry, Self::lead_text_height(geometry));
+            let art = (room - rest - STACK_ART_GAP).min(column).floor();
+            if art >= STACK_LEAD_MIN {
+                return Self::Stack {
+                    art: Some(art),
+                    column: art,
+                };
+            }
         }
         // Narrower than even the narrow bar, the controls stack beneath the
         // Track rather than crowd one another.
-        let row = stack_rest - crate::ui::theme::size::title() * 1.25 - geometry.clock_line - 4.
-            + geometry.artwork;
-        if width < narrow && height >= row + 2. * EDGE {
-            return Self::Stack { art: None };
+        let inline = Self::stack_rest(geometry, Self::text_height(geometry).max(geometry.artwork));
+        if width < narrow && room >= inline {
+            return Self::Stack { art: None, column };
         }
+        // Only a docked bar with room to spare grows its cover; the foot's
+        // bar is exactly as tall as its controls.
+        let art = if height > geometry.controls + 1. && !geometry.wave {
+            (height - 2. * EDGE)
+                .clamp(geometry.artwork, BAR_ART_MAX)
+                .floor()
+        } else {
+            geometry.artwork
+        };
         Self::Bar {
             compact: width < BAR_COMFORT,
             modes: width >= narrow + (DECK_FLOOR - NARROW_DECK_FLOOR),
+            balanced: width >= BAR_BALANCED,
+            art,
         }
     }
 
-    /// What the stacked player needs beside its artwork: two lines of
-    /// identity, the timeline, the transport and the master output, with
-    /// the gaps between them.
-    pub(super) fn stack_rest(geometry: &PlayerGeometry) -> f32 {
-        let identity = crate::ui::theme::size::title() * 1.25 + geometry.clock_line + 4.;
-        let timeline = if geometry.wave {
-            STACK_WAVE + 4. + geometry.clock_line
+    /// The title and credit lines.
+    fn text_height(geometry: &PlayerGeometry) -> f32 {
+        (crate::ui::theme::size::title() * 1.25).ceil()
+            + geometry.clock_line
+            + 2. * METADATA_LINE_GAP
+    }
+
+    /// Beneath large artwork: up to two lines of title, then the credit and
+    /// the release. The block keeps this height for every Track, so the
+    /// controls beneath it never move when the Track changes.
+    pub(super) fn lead_text_height(geometry: &PlayerGeometry) -> f32 {
+        2. * (crate::ui::theme::size::title() * 1.25).ceil()
+            + 2. * geometry.clock_line
+            + 3. * METADATA_LINE_GAP
+    }
+
+    /// The stacked timeline as drawn: the rail or waveform with the clocks
+    /// beneath.
+    pub(super) fn stack_timeline(geometry: &PlayerGeometry) -> f32 {
+        let lane = if geometry.wave {
+            STACK_WAVE
         } else {
-            geometry.clock_line.max(slider::HIT)
+            slider::RAIL
         };
-        let transport = geometry.play;
-        let master = 28.;
-        identity + timeline + transport + master + 4. * STACK_GAP
+        lane + geometry.clock_line
+    }
+
+    /// What the stacked player needs beneath its artwork: the Track, the
+    /// timeline, the transport and the master output, with the gaps
+    /// between them.
+    fn stack_rest(geometry: &PlayerGeometry, text: f32) -> f32 {
+        text + STACK_GROUP_GAP
+            + Self::stack_timeline(geometry)
+            + STACK_CLOSE_GAP
+            + geometry.play
+            + STACK_GROUP_GAP
+            + MASTER_ROW
     }
 
     pub(super) fn deck_floor(self) -> f32 {
@@ -98,7 +170,7 @@ impl Composition {
 
 #[cfg(test)]
 mod tests {
-    use super::{Composition, PlayerGeometry, STACK_ART_MAX, STACK_ART_MIN, Timeline};
+    use super::{Composition, PlayerGeometry, STACK_COLUMN_MAX, STACK_LEAD_MIN, Timeline};
 
     fn geometry() -> PlayerGeometry {
         PlayerGeometry::new(Timeline::Slider)
@@ -108,54 +180,88 @@ mod tests {
     fn the_foot_of_a_wide_window_is_a_bar() {
         let g = geometry();
         assert_eq!(
-            Composition::for_room(1600., g.controls, &g),
+            Composition::for_room(1600., g.controls, &g, true),
             Composition::Bar {
                 compact: false,
-                modes: true
+                modes: true,
+                balanced: true,
+                art: g.artwork,
             }
         );
-        assert!(Composition::for_room(800., g.controls, &g).compact());
+        assert!(Composition::for_room(800., g.controls, &g, true).compact());
     }
 
     #[test]
     fn a_low_narrow_room_keeps_a_bar_with_every_essential_control() {
         let g = geometry();
-        let narrow = Composition::for_room(560., g.controls, &g);
+        let narrow = Composition::for_room(560., g.controls, &g, true);
         assert!(matches!(narrow, Composition::Bar { modes: false, .. }));
-        assert!(narrow.deck_floor() < Composition::for_room(1600., g.controls, &g).deck_floor());
+        assert!(
+            narrow.deck_floor() < Composition::for_room(1600., g.controls, &g, true).deck_floor()
+        );
     }
 
     #[test]
     fn a_tall_narrow_room_stacks_with_artwork_that_fits_its_width() {
         let g = geometry();
-        let Composition::Stack { art: Some(art) } = Composition::for_room(300., 640., &g) else {
+        let Composition::Stack {
+            art: Some(art),
+            column,
+        } = Composition::for_room(300., 640., &g, true)
+        else {
             panic!("a sidebar stacks");
         };
-        assert!((STACK_ART_MIN..=300. - 2. * super::EDGE).contains(&art));
-        let Composition::Stack { art: Some(art) } = Composition::for_room(420., 1200., &g) else {
-            panic!("a tall sidebar stacks");
-        };
-        assert_eq!(art, STACK_ART_MAX);
+        assert_eq!(column, art);
+        assert!((STACK_LEAD_MIN..=300. - 2. * super::EDGE).contains(&art));
+        // A wide sidebar keeps one column, and its artwork spans it.
+        assert_eq!(
+            Composition::for_room(520., 1200., &g, true),
+            Composition::Stack {
+                art: Some(STACK_COLUMN_MAX),
+                column: STACK_COLUMN_MAX
+            }
+        );
+    }
+
+    #[test]
+    fn a_track_without_artwork_keeps_a_small_cover_rather_than_an_empty_square() {
+        let g = geometry();
+        assert!(matches!(
+            Composition::for_room(300., 640., &g, false),
+            Composition::Stack { art: None, .. }
+        ));
     }
 
     #[test]
     fn a_sidebar_too_low_for_large_artwork_stacks_its_controls_beside_a_small_one() {
         let g = geometry();
-        assert_eq!(
-            Composition::for_room(283., 300., &g),
-            Composition::Stack { art: None }
-        );
+        assert!(matches!(
+            Composition::for_room(283., 260., &g, true),
+            Composition::Stack { art: None, .. }
+        ));
+    }
+
+    #[test]
+    fn a_docked_bar_with_height_to_spare_grows_its_cover_but_the_foot_does_not() {
+        let g = geometry();
+        let art = |height| match Composition::for_room(900., height, &g, true) {
+            Composition::Bar { art, .. } => art,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(art(g.controls), g.artwork);
+        assert!(art(g.controls + 20.) > g.artwork);
+        assert_eq!(art(400.), super::BAR_ART_MAX);
     }
 
     #[test]
     fn a_room_too_low_for_any_stack_stays_a_bar() {
         let g = geometry();
         assert!(matches!(
-            Composition::for_room(300., 120., &g),
+            Composition::for_room(300., 120., &g, true),
             Composition::Bar { .. }
         ));
         assert!(matches!(
-            Composition::for_room(600., 300., &g),
+            Composition::for_room(600., 300., &g, true),
             Composition::Bar { .. }
         ));
     }

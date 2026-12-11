@@ -18,7 +18,7 @@ use crate::ui::theme::Materials;
 pub(super) const HIT: f32 = 24.;
 /// The rail at rest, and under the pointer or while it is held: it
 /// thickens to say it can be taken, without moving its center.
-const RAIL: f32 = 4.;
+pub(super) const RAIL: f32 = 4.;
 const RAIL_ACTIVE: f32 = 6.;
 /// The chapter under the pointer stands this much proud of the rail.
 const CHAPTER_RAISE: f32 = 4.;
