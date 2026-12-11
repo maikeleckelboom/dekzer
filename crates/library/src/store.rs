@@ -40,6 +40,7 @@ mod identity;
 mod index;
 pub mod listening;
 pub mod markers;
+pub mod organization;
 mod picture;
 mod playlist_edits;
 mod playlists;

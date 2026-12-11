@@ -10,7 +10,7 @@ Public distribution changes the contract. Freeze the accepted baseline and appli
 
 | Resource | Owner and contents | Identity and lifetime |
 | --- | --- | --- |
-| `dekzer-library.sqlite3` | Library. Registered folders, Tracks, discs, releases, credits, personal associations and artwork choices | Application ID `DZL2` (`0x445A4C32`). A random catalog instance scopes local IDs. |
+| `dekzer-library.sqlite3` | Library. Registered folders, Tracks, discs, releases, credits, personal associations, playlist folders, manual order, pins and artwork choices | Application ID `DZL2` (`0x445A4C32`). A random catalog instance scopes local IDs. |
 | `Library/Artwork/` | Library. Authored images referenced by relative path and digest | Publish verified content before its row commits. Mark references before reclaiming files. |
 | `dekzer-analysis.sqlite3` | Analysis. Requests, retention policy, execution state and derived products | Application ID `DZAN` (`0x445A414E`). Validate catalog bindings, source revision, stream, interval and producer on admission and reuse. |
 | `Cache/music-cache-v4.sqlite3` | Library. Thumbnails, tags, verification receipts and CUE evidence | Rebuildable. A cache or payload format can change independently of either durable store. |

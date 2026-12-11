@@ -205,6 +205,13 @@ CREATE TABLE ratings(
     stars INTEGER NOT NULL CHECK (stars BETWEEN 1 AND 5),
     rated_at INTEGER NOT NULL
 ) STRICT;
+-- Non-owning references keep their identity while targets are unavailable.
+CREATE TABLE personal_organization(
+    id INTEGER PRIMARY KEY CHECK(id=1),
+    arrangement TEXT NOT NULL CHECK(json_valid(arrangement))
+) STRICT;
+INSERT INTO personal_organization VALUES (1,'{}');
+
 CREATE TABLE playlists(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,

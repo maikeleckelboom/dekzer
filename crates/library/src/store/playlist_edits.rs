@@ -15,6 +15,7 @@ struct Header {
 pub(super) struct Snapshot {
     header: Option<Header>,
     entries: Vec<Occurrence>,
+    home: Option<super::organization::FolderId>,
 }
 
 impl Snapshot {
@@ -34,7 +35,11 @@ impl Snapshot {
             )
             .optional()?;
         let entries = store.playlist_occurrences(id)?;
-        Ok(Self { header, entries })
+        Ok(Self {
+            header,
+            entries,
+            home: store.organization()?.homes.get(&id).copied(),
+        })
     }
 }
 
@@ -42,6 +47,10 @@ pub(super) struct PlaylistDelta {
     id: PlaylistId,
     headers: (Option<Header>, Option<Header>),
     entries: (Vec<Occurrence>, Vec<Occurrence>),
+    homes: (
+        Option<super::organization::FolderId>,
+        Option<super::organization::FolderId>,
+    ),
     left: Option<EntryId>,
     right: Option<EntryId>,
 }
@@ -69,6 +78,7 @@ impl PlaylistDelta {
         Some(Self {
             id,
             headers: (before.header, after.header),
+            homes: (before.home, after.home),
             entries: (old.to_vec(), new.to_vec()),
             left: prefix.checked_sub(1).map(|i| a[i].id),
             right: a.get(a.len() - suffix).map(|e| e.id),
@@ -139,6 +149,25 @@ impl PlaylistDelta {
         if target.is_none() {
             let removed = db.execute("DELETE FROM playlists WHERE id=?1 AND NOT EXISTS(SELECT 1 FROM playlist_entries WHERE playlist_id=?1)",[self.id])?;
             ensure!(removed == 1, conflict);
+        }
+        if self.homes.0 != self.homes.1 {
+            let (expected, target) = dir.values(&self.homes.0, &self.homes.1);
+            ensure!(
+                &current.home == expected,
+                "The playlist folder has changed."
+            );
+            let before = store.organization()?;
+            let mut next = before.clone();
+            if let Some(id) = target {
+                ensure!(
+                    next.folder(*id).is_some(),
+                    "The playlist folder was removed."
+                );
+                next.homes.insert(self.id, *id);
+            } else {
+                next.homes.remove(&self.id);
+            }
+            store.replace_organization(&before, &next)?;
         }
         Ok(())
     }

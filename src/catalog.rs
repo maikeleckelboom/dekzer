@@ -15,6 +15,7 @@ use library_core::cache::Cache;
 use library_core::identities::{VisualIdentity, store::Fence};
 use library_core::library::{DiscContext, Track, TrackList};
 use library_core::store::Subject;
+use library_core::store::organization::{Arrangement, FolderId};
 use library_core::store::{
     self, Handle, Locator, Mark, PlaylistId, Progress, ReleaseCoverCandidate, RootId, Row, Scope,
     Store, TrackId,
@@ -349,7 +350,7 @@ enum PlaylistEdit {
     Metadata(PlaylistId),
     Entries(PlaylistId, Vec<store::EntryId>),
     /// The playlist the edit itself creates.
-    Created,
+    Created(Option<FolderId>),
 }
 
 /// Durable recording marks changed by a single edit.
@@ -386,6 +387,7 @@ pub struct PlaylistEntriesChange {
 
 #[derive(Clone)]
 enum CatalogEdit {
+    Organization,
     Marks,
     Playlist(PlaylistId),
     CollectionName,
@@ -395,11 +397,18 @@ enum CatalogEdit {
 enum RequestKind {
     Read,
     Edit,
+    Organization,
 }
 
 enum EditPublication {
+    Organization(Arrangement),
     Marks(Vec<store::TrackMark>),
-    Playlist(PlaylistId, Vec<store::Playlist>, Vec<store::EntryId>),
+    Playlist(
+        PlaylistId,
+        Vec<store::Playlist>,
+        Vec<store::EntryId>,
+        Arrangement,
+    ),
     Roots(Vec<store::Root>),
     ArtistCredits,
 }
@@ -428,6 +437,8 @@ pub enum CatalogEvent {
     Structure(RootId),
     /// A playlist was just created and can be named.
     Created(PlaylistId),
+    FolderCreated(FolderId),
+    OrganizationAdopted,
     Notice(String),
 }
 impl EventEmitter<CatalogEvent> for Catalog {}
@@ -451,6 +462,7 @@ pub struct Catalog {
     cache_dir: Option<PathBuf>,
     pub collections: Vec<Collection>,
     pub playlists: Vec<store::Playlist>,
+    pub organization: Arrangement,
     /// Each subject's artwork candidates, as [`store::artwork`] chooses them.
     artwork: HashMap<Subject, Arc<[ReleaseCoverCandidate]>>,
     /// Last observed durable artwork edit.
@@ -496,6 +508,7 @@ impl Catalog {
             cache_dir,
             collections: vec![],
             playlists: vec![],
+            organization: Arrangement::default(),
             artwork: HashMap::new(),
             artwork_revision: 0,
             artwork_reads: Default::default(),
@@ -667,12 +680,14 @@ impl Catalog {
             |s| {
                 Ok((
                     s.list_subjects()?,
+                    s.organization()?,
                     s.marks()?,
                     s.artwork_revision()?,
                     s.catalog_instance()?,
                 ))
             },
-            move |c, (listing, marks, artwork_revision, instance), cx| {
+            move |c, (listing, organization, marks, artwork_revision, instance), cx| {
+                c.organization = organization;
                 c.instance = Some(instance);
                 let paths: Vec<_> = listing
                     .roots
@@ -973,7 +988,10 @@ impl Catalog {
             let _ = this.update(cx, |c, cx| match result {
                 Ok(value) => done(c, value, cx),
                 Err(e) => {
-                    if matches!(kind, RequestKind::Edit) {
+                    if matches!(kind, RequestKind::Organization) {
+                        c.refresh_organization(cx);
+                    }
+                    if !matches!(kind, RequestKind::Read) {
                         crate::editing::save_failure(cx, &e);
                     }
                     cx.emit(CatalogEvent::Notice(format!("{e:#}")));
@@ -1024,6 +1042,79 @@ impl Catalog {
         );
     }
 
+    fn refresh_organization(&mut self, cx: &mut Context<Self>) {
+        self.request(
+            RequestKind::Read,
+            cx,
+            |s| s.organization(),
+            |c, value, cx| {
+                c.organization = value;
+                cx.notify();
+            },
+        );
+    }
+
+    pub fn adopt_organization(&mut self, legacy: Arrangement, cx: &mut Context<Self>) {
+        let intent = crate::editing::begin(cx);
+        self.request(
+            RequestKind::Organization,
+            cx,
+            move |s| {
+                s.capture(store::edits::Domain::Organization, |s| {
+                    s.adopt_organization(&legacy)
+                })
+            },
+            move |c, (adopted, delta), cx| {
+                c.organization = adopted;
+                if let Some(delta) = delta {
+                    c.record_edit(
+                        intent,
+                        "Use Saved Sidebar Order",
+                        delta,
+                        CatalogEdit::Organization,
+                        cx,
+                    );
+                }
+                cx.emit(CatalogEvent::OrganizationAdopted);
+                cx.notify();
+            },
+        );
+    }
+
+    pub fn edit_organization(
+        &mut self,
+        next: Arrangement,
+        label: &'static str,
+        created: Option<FolderId>,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.loaded || self.organization == next {
+            return;
+        }
+        let before = self.organization.clone();
+        let intent = crate::editing::begin(cx);
+        self.request(
+            RequestKind::Organization,
+            cx,
+            move |s| {
+                s.capture(store::edits::Domain::Organization, |s| {
+                    s.replace_organization(&before, &next)?;
+                    Ok(next)
+                })
+            },
+            move |c, (value, delta), cx| {
+                c.organization = value;
+                if let Some(delta) = delta {
+                    c.record_edit(intent, label, delta, CatalogEdit::Organization, cx);
+                }
+                if let Some(id) = created {
+                    cx.emit(CatalogEvent::FolderCreated(id));
+                }
+                cx.notify();
+            },
+        );
+    }
+
     fn record_edit(
         &self,
         intent: crate::editing::Intent,
@@ -1042,6 +1133,9 @@ impl Catalog {
                     cx,
                     move |s| {
                         s.replay(&delta, dir, |s| match edit {
+                            CatalogEdit::Organization => {
+                                Ok(EditPublication::Organization(s.organization()?))
+                            }
                             CatalogEdit::Marks => {
                                 Ok(EditPublication::Marks(s.marks_for(&delta.mark_ids())?))
                             }
@@ -1049,6 +1143,7 @@ impl Catalog {
                                 id,
                                 s.playlists()?,
                                 delta.removed_entries(dir),
+                                s.organization()?,
                             )),
                             CatalogEdit::ArtistCredits => Ok(EditPublication::ArtistCredits),
                             CatalogEdit::CollectionName => Ok(EditPublication::Roots(s.roots()?)),
@@ -1056,8 +1151,10 @@ impl Catalog {
                     },
                     move |c, publication, cx| {
                         match publication {
+                            EditPublication::Organization(value) => c.organization = value,
                             EditPublication::Marks(marks) => c.publish_marks(marks, cx),
-                            EditPublication::Playlist(id, playlists, removed) => {
+                            EditPublication::Playlist(id, playlists, removed, organization) => {
+                                c.organization = organization;
                                 c.playlists = playlists;
                                 if c.playlist(id).is_some() {
                                     c.refresh_playlist_artwork(id, cx);
@@ -1102,8 +1199,12 @@ impl Catalog {
     ) {
         let intent = crate::editing::begin(cx);
         let existing = match &change {
-            PlaylistEdit::Created => None,
+            PlaylistEdit::Created(_) => None,
             PlaylistEdit::Entries(id, _) | PlaylistEdit::Metadata(id) => Some(*id),
+        };
+        let folder = match change {
+            PlaylistEdit::Created(folder) => folder,
+            _ => None,
         };
         self.request(
             RequestKind::Edit,
@@ -1123,16 +1224,32 @@ impl Catalog {
                         None => Vec::new(),
                     };
                     let id = edit(s, ids)?;
-                    Ok((id, (id, s.playlists()?, marks, adopted_files)))
+                    let organization = if let Some(folder) = folder {
+                        let before = s.organization()?;
+                        anyhow::ensure!(
+                            before.folder(folder).is_some(),
+                            "The playlist folder was removed."
+                        );
+                        let mut next = before.clone();
+                        next.homes.insert(id, folder);
+                        s.replace_organization(&before, &next)?;
+                        Some(next)
+                    } else {
+                        None
+                    };
+                    Ok((id, (id, s.playlists()?, marks, adopted_files, organization)))
                 })
             },
-            move |c, ((id, playlists, marks, adopted_files), delta), cx| {
+            move |c, ((id, playlists, marks, adopted_files, organization), delta), cx| {
+                if let Some(organization) = organization {
+                    c.organization = organization;
+                }
                 c.apply_marks(marks);
                 c.playlists = playlists;
                 if let Some(delta) = delta {
                     c.record_edit(intent, label, delta, CatalogEdit::Playlist(id), cx);
                 }
-                if matches!(change, PlaylistEdit::Created) {
+                if matches!(change, PlaylistEdit::Created(_)) {
                     cx.emit(CatalogEvent::Created(id));
                 }
                 if c.playlist(id).is_none() {
@@ -1212,10 +1329,20 @@ impl Catalog {
         suggested: String,
         cx: &mut Context<Self>,
     ) {
+        self.create_playlist_in(source, suggested, None, cx);
+    }
+
+    pub fn create_playlist_in(
+        &mut self,
+        source: PlaylistSource,
+        suggested: String,
+        folder: Option<FolderId>,
+        cx: &mut Context<Self>,
+    ) {
         self.edit_playlist(
             "Create Playlist",
             Some(source),
-            PlaylistEdit::Created,
+            PlaylistEdit::Created(folder),
             cx,
             move |s, ids| {
                 let name = s.unique_playlist_name(&suggested)?;
