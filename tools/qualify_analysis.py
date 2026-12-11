@@ -65,6 +65,14 @@ def journey(args):
         with readonly(analysis) as db:
             return db.execute(sql, values).fetchall()
 
+    def all_tracks_ready():
+        # Two Tracks can legitimately share one verified source and frame range.
+        # Check each member's requested products through its actual job binding.
+        completed = rows("SELECT m.track FROM members m JOIN requests r ON r.id=m.request "
+                         "JOIN artifacts a ON a.job=m.job AND a.product=r.product "
+                         "GROUP BY m.track HAVING count(DISTINCT a.product)=3")
+        return {track for (track,) in completed} == set(args.ids)
+
     app = launch(args.exe, out, config)
     report = {}
     anchor = f"Analysis for {title}"
@@ -98,7 +106,7 @@ def journey(args):
             close_inspector(hwnd)
             click(app, "Panel menu", role="Button")
             click(app, "Analyze Playlist", role="MenuItem")
-            wait_for(app, "Free space on the analysis drive to resume.", timeout=90)
+            wait_for(app, "Drive full", timeout=90)
             screenshot(hwnd, out / "drive-wait.png")
             attempts = rows("SELECT attempt FROM jobs")
             assert attempts and all(n == 0 for (n,) in attempts)
@@ -106,9 +114,9 @@ def journey(args):
             settings["limits"].pop("free_space_reserve_bytes")
             (out / "analysis-settings.json").write_text(json.dumps(settings))
             app = launch(args.exe, out)
-            until(lambda: rows("SELECT count(*) FROM artifacts") == [(3 * distinct,)], timeout=120,
-                  message="recovery after restoring filesystem headroom")
-            report.update(held_attempts=attempts, artifacts=3 * distinct, simulated_reserve=True)
+            until(all_tracks_ready, timeout=120, message="recovery after restoring filesystem headroom")
+            report.update(held_attempts=attempts, artifacts=rows("SELECT count(*) FROM artifacts")[0][0],
+                          simulated_reserve=True)
             (out / "result.json").write_text(json.dumps(report, indent=2))
             return
         if args.storage_pressure:
@@ -126,8 +134,7 @@ def journey(args):
             assert rows("SELECT id,attempt FROM jobs ORDER BY id") == attempts
             click(app, "Raise the storage limit and retry", role="Button")
             click(app, "5 GB", role="MenuItem")
-            until(lambda: rows("SELECT count(*) FROM artifacts") == [(3 * distinct,)], timeout=120,
-                  message="storage recovery without source reconciliation")
+            until(all_tracks_ready, timeout=120, message="storage recovery without source reconciliation")
             assert rows("SELECT count(*) FROM storage_denials") == [(0,)]
             assert rows("SELECT count(*) FROM request_retries") == [(0,)]
             assert json.loads((out / "analysis-settings.json").read_text())["limits"]["storage_bytes"] == 5 << 30
@@ -140,8 +147,9 @@ def journey(args):
             close(app)
             app = launch(args.exe, out)
             wait_for(app, "Analysis options", role="Button")
-            assert rows("SELECT count(*) FROM artifacts") == [(3 * distinct,)]
-            report.update(held_attempts=attempts, artifacts=3 * distinct, raised_budget_gib=5, final_limit=None)
+            assert all_tracks_ready()
+            report.update(held_attempts=attempts, artifacts=rows("SELECT count(*) FROM artifacts")[0][0],
+                          raised_budget_gib=5, final_limit=None)
             (out / "result.json").write_text(json.dumps(report, indent=2))
             return
         if args.capture_progress:
@@ -228,8 +236,7 @@ def journey(args):
         timed_action("Pause All Analysis", "Button", lambda: rows("SELECT paused FROM execution_policy") == [(1,)]
                      and rows("SELECT count(*) FROM jobs WHERE state='running'") == [(0,)])
         click(app, "Resume All Analysis", role="Button")
-        until(lambda: rows("SELECT count(*) FROM artifacts") == [(3 * distinct,)], timeout=180,
-              message="all three products for every available track")
+        until(all_tracks_ready, timeout=180, message="all three products for every available track")
         click(app, anchor, role="Button")
         wait_for(app, "Waveform overview · Ready")
         assert not any(c["name"].startswith(f"Analyze {title}") for c in named_controls(hwnd))
@@ -295,7 +302,7 @@ def journey(args):
                          lambda: rows("SELECT control FROM requests WHERE id=1") == [("canceled",)])
             until(lambda: all(r["name"] != "Show problems in Preparation session" for r in named_controls(hwnd)),
                   message="dismissed problems leave the panel")
-            assert rows("SELECT count(*) FROM artifacts") == [(3 * distinct,)]
+            assert all_tracks_ready()
     finally:
         close(app)
     # Open the first track's physical folder as a configurable Tracks table
