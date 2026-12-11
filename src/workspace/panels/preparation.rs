@@ -4,6 +4,7 @@
 //! only its observation.
 use super::{Content, Instances, Panel, PanelContent, PanelSpec, Router, Services};
 use crate::analysis::controls::{ActivateAnalysisControl, action, leading_action};
+use crate::ui::facts::count;
 use crate::ui::header;
 use crate::{
     analysis::host::{
@@ -441,18 +442,6 @@ impl AnalysisPanel {
     }
 }
 
-fn count(n: u64) -> String {
-    let digits = n.to_string();
-    let mut out = String::new();
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
-}
-
 fn tracks(n: u64) -> String {
     if n == 1 {
         "1 track".into()
@@ -476,15 +465,15 @@ fn gigabytes(bytes: u64) -> String {
 fn remaining(seconds: f64) -> String {
     let minutes = (seconds / 60.).round() as u64;
     if seconds < 60. {
-        "less than a minute left".into()
+        "< 1 min left".into()
     } else if minutes < 60 {
-        format!("about {minutes} min left")
+        format!("{minutes} min left")
     } else {
         let hours = seconds / 3600.;
         if hours < 10. {
-            format!("about {hours:.1} h left")
+            format!("{hours:.1} h left")
         } else {
-            format!("about {hours:.0} h left")
+            format!("{hours:.0} h left")
         }
     }
 }
@@ -546,21 +535,6 @@ fn fraction(p: &WorkloadProgress, sealed: bool) -> f32 {
         return 0.;
     }
     p.results as f32 / possible as f32
-}
-
-fn bar(f: f32, m: &Materials, tone: Hsla) -> Div {
-    div()
-        .h(px(3.))
-        .w_full()
-        .rounded(px(1.5))
-        .bg(m.control)
-        .child(
-            div()
-                .h_full()
-                .rounded(px(1.5))
-                .w(relative(f.clamp(0., 1.)))
-                .bg(tone),
-        )
 }
 
 /// Storage limits to offer; `above` keeps only those that add room.
@@ -743,111 +717,134 @@ impl AnalysisPanel {
                 .hover(|d| d.text_color(m.accent))
             })
             .child(name.clone());
+        let held = paused || s.paused;
+        // The row's numbers: how far along, and, while the work moves at a
+        // credible rate, how long it has left. A word appears only when the
+        // work is held up.
+        let state = if held {
+            Some("Paused")
+        } else if r.retry_pending {
+            Some("Checking")
+        } else if s.storage_blocked {
+            Some("Storage full")
+        } else if p.running == 0 && s.foreground_busy {
+            Some("Waiting for playback")
+        } else {
+            None
+        };
         let mut facts = crate::ui::facts::Facts::default();
-        // Whole tracks lag the products, so a leading zero would contradict
-        // the moving percentage.
-        if r.sealed && p.complete > 0 {
-            facts.push(format!("{} ready", count(p.complete)));
+        if let Some(state) = state {
+            facts.push(state);
         }
-        if p.reused > 0 {
-            facts.push(format!("{} reused", count(p.reused)));
+        if r.sealed {
+            facts.push(format!("{} of {}", count(p.complete), count(p.tracks)));
+        } else {
+            facts.push(format!("{} found", count(p.bound)));
         }
-        if p.attention > 0 {
-            facts.push(format!("{} need attention", count(p.attention)));
-        }
-        // Results that cannot be kept make any estimate meaningless.
-        let full = s.storage_blocked;
         let rate = self
             .rates
             .get(&r.id.0)
             .and_then(|rate| rate.per_second(Instant::now()));
-        if let Some(rate) = rate
-            && !full
-            && r.sealed
-            && !paused
-            && !s.paused
+        if let Some(rate) = rate.filter(|_| !held && !s.storage_blocked && r.sealed)
+            && p.results_pending > 0
+            && p.waiting + p.running > 0
         {
-            let per_track = w.products.len().max(1) as f64;
-            let pending = p.results_pending;
-            let per_minute = rate * 60. / per_track;
-            facts.push(if per_minute >= 1. {
-                format!("{per_minute:.0} tracks/min")
-            } else {
-                format!("{:.1} tracks/min", per_minute)
-            });
-            if pending > 0 && p.waiting + p.running > 0 {
-                facts.push(remaining(pending as f64 / rate));
-            }
+            facts.push(remaining(p.results_pending as f64 / rate));
         }
+        let percent = r
+            .sealed
+            .then(|| format!("{}%", (fraction(p, true) * 100.).floor() as u32));
         let now: Vec<String> = s
             .running
             .iter()
             .filter(|t| t.workload == r.id)
             .filter_map(|t| self.titles.get(&t.key.track).cloned())
-            .take(if expanded { 4 } else { 1 })
+            .take(4)
             .collect();
-        let tone = if paused || s.paused {
-            m.text_faint
-        } else {
-            m.accent
-        };
-        v_flex()
-            .gap(px(5.))
+        let row = v_flex()
+            .id(("analysis-row", id))
+            .role(Role::Group)
+            .aria_label(name.clone())
+            .aria_description(phase(w, s))
+            .gap(px(6.))
             .py(px(size::GAP))
             .child(
                 h_flex()
                     .gap(px(size::GAP))
                     .items_center()
+                    // The same indicator as every other kind of work: a ring
+                    // that fills, empty while held.
+                    .child(crate::ui::activity::Activity::new(
+                        ("analysis-progress", id),
+                        phase(w, s),
+                        if held {
+                            crate::ui::activity::Phase::Queued
+                        } else if r.sealed {
+                            crate::ui::activity::Phase::Progress(fraction(p, true))
+                        } else {
+                            crate::ui::activity::Phase::Running
+                        },
+                    ))
                     .child(title)
                     .when(w.prioritized, |d| {
                         d.child(
-                            div()
-                                .flex_shrink_0()
-                                .text_size(px(size::label()))
-                                .text_color(m.accent)
-                                .child("Next"),
+                            Icon::new(IconName::ArrowUpToLine)
+                                .size(px(size::ICON_SMALL))
+                                .text_color(m.accent),
                         )
                     })
+                    .children(percent.map(|percent| {
+                        div()
+                            .flex_shrink_0()
+                            .font_features(crate::ui::theme::tabular_figures())
+                            .text_color(m.text_muted)
+                            .child(percent)
+                    }))
                     .child(controls),
             )
-            .child(div().truncate().child(phase(w, s)))
-            .child(bar(fraction(p, r.sealed), &m, tone))
-            .when(!facts.is_empty(), |d| {
+            .child(
+                facts
+                    .run()
+                    // The facts align with the name, past the indicator.
+                    .pl(px(crate::ui::activity::SIZE + size::GAP))
+                    .text_size(px(size::label()))
+                    .text_color(m.text_faint),
+            )
+            .when(expanded && !now.is_empty() && !held, |d| {
                 d.child(
-                    facts
-                        .run()
-                        .text_size(px(size::label()))
-                        .text_color(m.text_faint),
-                )
-            })
-            .when(!now.is_empty() && !paused && !s.paused, |d| {
-                d.child(
-                    div()
-                        .truncate()
+                    v_flex()
                         .text_size(px(size::label()))
                         .text_color(m.text_faint)
-                        .child(format!("Now: {}", now.join(", "))),
+                        .children(now.into_iter().map(|title| div().truncate().child(title))),
                 )
             })
             .when_some(r.resolution_error.clone(), |d, reason| {
                 d.child(
-                    div()
-                        .text_color(m.warning)
-                        .child("The music could not be read.")
+                    h_flex()
                         .id(("analysis-resolution", id))
+                        .gap(px(6.))
+                        .items_center()
+                        .text_color(m.warning)
+                        .child(
+                            Icon::new(IconName::TriangleAlert)
+                                .size(px(size::ICON_SMALL))
+                                .text_color(m.warning),
+                        )
+                        .child("Unreadable")
                         .tooltip(crate::ui::tooltips::text(reason)),
                 )
-            })
+            });
+        div().child(row)
     }
 
     /// Shown on work that is losing results to the storage limit, with the
     /// command that fixes it.
     fn storage_warning(&self, s: &WorkloadsObservation, cx: &Context<Self>) -> Div {
         let m = *materials(cx);
-        let reason = if s.drive_space_low {
-            "Free space on the analysis drive to resume."
+        let (reason, description) = if s.drive_space_low {
+            ("Drive full", "Free space on the analysis drive to resume.")
         } else {
-            "Storage is full"
+            ("Storage full", "Raise the storage limit to resume.")
         };
         h_flex()
             .gap(px(size::GAP))
@@ -864,7 +861,8 @@ impl AnalysisPanel {
                     .id("analysis-storage-warning")
                     .role(Role::Status)
                     .aria_label(reason)
-                    .when(!s.drive_space_low, |line| line.truncate())
+                    .aria_description(description)
+                    .truncate()
                     .text_color(m.text)
                     .child(reason),
             )
@@ -912,7 +910,7 @@ impl AnalysisPanel {
         let open = cx.weak_entity();
         h_flex()
             .gap(px(size::GAP))
-            .py(px(6.))
+            .py(px(size::GAP))
             .items_center()
             .child(
                 Icon::new(IconName::TriangleAlert)
@@ -930,9 +928,23 @@ impl AnalysisPanel {
                     },
                 )
                 .aria_description(n.clone())
-                .child(div().truncate().text_color(m.text).child(name.clone()))
-                .child(div().truncate().text_size(px(size::label())).child(n)),
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(px(size::text()))
+                        .text_color(m.text)
+                        .child(name.clone()),
+                ),
             )
+            .when(r.resolution_error.is_none(), |row| {
+                row.child(
+                    div()
+                        .flex_shrink_0()
+                        .font_features(crate::ui::theme::tabular_figures())
+                        .text_color(m.warning)
+                        .child(count(w.progress.attention)),
+                )
+            })
             .child(icon_action(
                 ("analysis-retry", id),
                 IconName::RotateCcw,
@@ -965,97 +977,73 @@ impl AnalysisPanel {
             .any(|c| catalog.is_scanning(c.root.id));
         let known = self.library_tracks.filter(|_| !scanning);
         let estimate = known.map(|n| n * BYTES_PER_TRACK);
-        let over = estimate.is_some_and(|e| e > s.storage_budget);
-        let line = match known {
-            Some(n) => format!("{} · already analyzed tracks are reused", tracks(n)),
-            None if scanning => {
-                "Available tracks can be analyzed while the collection grows.".into()
-            }
-            None => "Prepare every track in your collections.".into(),
-        };
-        v_flex()
-            .gap(px(6.))
+        let over = estimate.filter(|e| *e > s.storage_budget).map(|e| {
+            format!(
+                "Needs about {}; the storage limit is {}",
+                gigabytes(e),
+                gigabytes(s.storage_budget)
+            )
+        });
+        // Every row leads with a glyph the size of the work indicator, so
+        // the names share one edge.
+        h_flex()
+            .gap(px(size::GAP))
             .py(px(size::GAP))
+            .items_center()
+            .child(
+                Icon::new(IconName::AudioWaveform)
+                    .size(px(crate::ui::activity::SIZE))
+                    .text_color(m.text_faint),
+            )
             .child(
                 div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
                     .text_size(px(size::text()))
                     .text_color(m.text)
                     .child("Library"),
             )
-            .child(div().child(line))
-            .when_some(estimate.filter(|_| over), |d, e| {
-                d.child(div().text_color(m.warning).child(format!(
-                    "Needs about {}; the storage limit is {}.",
-                    gigabytes(e),
-                    gigabytes(s.storage_budget)
-                )))
-            })
-            .child(
-                h_flex().child(
-                    Button::new("analyze-library")
-                        .small()
-                        .key_context("PanelIconButton")
-                        .icon(Icon::new(IconName::AudioWaveform).size(px(size::ICON_SMALL)))
-                        .label("Analyze Library")
-                        .disabled(self.pending || self.catalog.read(cx).instance.is_none())
-                        .on_click(move |_, w, cx| {
-                            let _ = panel.update(cx, |p, cx| p.analyze_library(w, cx));
-                        }),
-                ),
-            )
-    }
-
-    fn storage(&self, s: &WorkloadsObservation, cx: &Context<Self>) -> Div {
-        let m = *materials(cx);
-        let used = s.payload_bytes as f32 / s.storage_budget.max(1) as f32;
-        let full = used >= 0.9;
-        let panel = cx.weak_entity();
-        let budget = s.storage_budget;
-        let limited = budget != analysis_core::UNLIMITED_STORAGE;
-        let label = if limited {
-            format!(
-                "Storage · {} of {}",
-                gigabytes(s.payload_bytes),
-                gigabytes(budget)
-            )
-        } else {
-            format!("Analysis storage · {} used", gigabytes(s.payload_bytes))
-        };
-        v_flex()
-            .gap(px(4.))
-            .pt(px(size::GAP))
-            .border_t_1()
-            .border_color(m.line)
-            .child(
-                h_flex()
-                    .items_center()
-                    .gap(px(size::GAP))
+            .children(known.map(|n| {
+                div()
+                    .id("library-tracks")
+                    .role(Role::Label)
+                    .aria_label("Library tracks")
+                    .aria_value(tracks(n))
+                    .flex_shrink_0()
+                    .font_features(crate::ui::theme::tabular_figures())
+                    .text_color(m.text_faint)
+                    .child(count(n))
+            }))
+            .children(over.map(|reason| {
+                div()
+                    .id("library-over-limit")
+                    .flex_shrink_0()
                     .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(if full { m.warning } else { m.text_faint })
-                            .child(label),
+                        Icon::new(IconName::TriangleAlert)
+                            .size(px(size::ICON_SMALL))
+                            .text_color(m.warning),
                     )
-                    .child(
-                        Button::new("analysis-storage-limit")
-                            .ghost()
-                            .xsmall()
-                            .key_context("PanelIconButton")
-                            .label("Limit")
-                            .accessibility_label("Change the storage limit")
-                            .dropdown_menu_with_anchor(
-                                Anchor::TopRight,
-                                limit_menu(panel, budget, false),
-                            ),
-                    ),
+                    .tooltip(crate::ui::tooltips::text(reason))
+            }))
+            .child(
+                Button::new("analyze-library")
+                    .small()
+                    .flex_shrink_0()
+                    .key_context("PanelIconButton")
+                    .label("Analyze")
+                    .accessibility_label("Analyze Library")
+                    .tooltip("Analyze every track in your collections")
+                    .disabled(self.pending || self.catalog.read(cx).instance.is_none())
+                    .on_click(move |_, w, cx| {
+                        let _ = panel.update(cx, |p, cx| p.analyze_library(w, cx));
+                    }),
             )
-            .when(limited, |row| {
-                row.child(bar(used, &m, if full { m.warning } else { m.text_faint }))
-            })
     }
 
+    /// Pause and resume, and the options: processor use and the storage
+    /// analysis may keep. The panel's rows show the state; the header adds
+    /// no words.
     fn header(
         &self,
         s: Option<&WorkloadsObservation>,
@@ -1063,39 +1051,9 @@ impl AnalysisPanel {
         cx: &Context<Self>,
     ) -> Div {
         let m = *materials(cx);
-        let (summary, detail) = match s {
-            None => ("Analysis".to_owned(), String::new()),
-            Some(s) if s.paused => ("All analysis paused".into(), String::new()),
-            Some(s) if s.open_page.total == 0 => {
-                let catalog = self.catalog.read(cx);
-                if catalog
-                    .collections
-                    .iter()
-                    .any(|c| catalog.is_scanning(c.root.id))
-                {
-                    ("Scanning collection".into(), "Analysis idle".into())
-                } else {
-                    ("Analysis idle".into(), String::new())
-                }
-            }
-            Some(s) => (
-                {
-                    let held = s.paused_total;
-                    match (s.open_page.total - held, held) {
-                        (active, 0) => format!("{active} in progress"),
-                        (0, held) => format!("{held} paused"),
-                        (active, held) => format!("{active} in progress · {held} paused"),
-                    }
-                },
-                if s.foreground_busy {
-                    "Waiting for playback".into()
-                } else {
-                    String::new()
-                },
-            ),
-        };
         let paused = s.is_some_and(|s| s.paused);
-        let parallel = s.map(|s| (s.parallel, s.lane_limit > 1));
+        let parallel = s.and_then(|s| (s.lane_limit > 1).then_some(s.parallel));
+        let storage = s.map(|s| (s.payload_bytes, s.storage_budget));
         let panel = cx.weak_entity();
         let toggle = panel.clone();
         let pause_label = if paused {
@@ -1104,13 +1062,7 @@ impl AnalysisPanel {
             "Pause All Analysis"
         };
         header::controls()
-            .child(
-                header::summary(summary.clone(), &m)
-                    .id("analysis-summary")
-                    .role(Role::Label)
-                    .aria_value(summary),
-            )
-            .child(context.detail(detail, &m))
+            .child(context.space())
             .child(
                 header::icon_button("analysis-pause-all")
                     .icon(
@@ -1128,30 +1080,57 @@ impl AnalysisPanel {
                         });
                     }),
             )
-            .when_some(parallel.filter(|(_, possible)| *possible), |d, (on, _)| {
-                d.child(
-                    header::icon_button("analysis-menu")
-                        .icon(
-                            Icon::new(IconName::Ellipsis)
-                                .size(px(size::ICON))
-                                .text_color(m.text_muted),
-                        )
-                        .accessibility_label("Analysis options")
-                        .tooltip("Analysis options")
-                        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
-                            let panel = panel.clone();
-                            menu.item(
-                                PopupMenuItem::new("Use More Processor Cores")
-                                    .checked(on)
-                                    .on_click(move |_, _, cx| {
-                                        let _ = panel.update(cx, |p, cx| {
-                                            p.workload_setting(WorkloadAction::Parallel(!on), cx)
-                                        });
-                                    }),
-                            )
-                        }),
-                )
-            })
+            .child(
+                header::icon_button("analysis-menu")
+                    .icon(
+                        Icon::new(IconName::Ellipsis)
+                            .size(px(size::ICON))
+                            .text_color(m.text_muted),
+                    )
+                    .accessibility_label("Analysis options")
+                    .tooltip("Analysis options")
+                    .disabled(s.is_none())
+                    .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, window, cx| {
+                        let menu = match parallel {
+                            Some(on) => {
+                                let panel = panel.clone();
+                                menu.item(
+                                    PopupMenuItem::new("Use More Processor Cores")
+                                        .checked(on)
+                                        .on_click(move |_, _, cx| {
+                                            let _ = panel.update(cx, |p, cx| {
+                                                p.workload_setting(
+                                                    WorkloadAction::Parallel(!on),
+                                                    cx,
+                                                )
+                                            });
+                                        }),
+                                )
+                                .separator()
+                            }
+                            None => menu,
+                        };
+                        match storage {
+                            Some((used, budget)) => {
+                                let used = if budget == analysis_core::UNLIMITED_STORAGE {
+                                    format!("Storage · {} used", gigabytes(used))
+                                } else {
+                                    format!(
+                                        "Storage · {} of {}",
+                                        gigabytes(used),
+                                        gigabytes(budget)
+                                    )
+                                };
+                                limit_menu(panel.clone(), budget, false)(
+                                    menu.label(used),
+                                    window,
+                                    cx,
+                                )
+                            }
+                            None => menu,
+                        }
+                    }),
+            )
     }
 
     fn page_controls(&self, page: WorkloadPage, group: WorkloadGroup, cx: &Context<Self>) -> Div {
@@ -1198,49 +1177,26 @@ impl AnalysisPanel {
                     .is_none_or(|library| library.request.id != w.request.id)
             })
             .collect();
-        let section = |id: &'static str, label: &str| {
-            div()
-                .id(id)
-                .role(Role::Heading)
-                .aria_label(label.to_owned())
-                .pt(px(crate::ui::theme::metrics().section - size::GAP))
-                .text_size(px(size::label()))
-                .text_color(m.text_faint)
-                .child(label.to_owned())
-        };
+        // One list: the library, the work under way, then the work that needs
+        // the listener. Rules part the rows; nothing else announces them.
+        let rule = || div().h(px(1.)).bg(m.line);
         let mut body = v_flex().child(self.library(s, cx));
         if s.storage_blocked {
-            body = body.child(self.storage_warning(s, cx));
+            body = body.child(rule()).child(self.storage_warning(s, cx));
         }
-        if !others.is_empty() || s.open_page.pages > 1 {
-            body = body.child(section("analysis-in-progress", "In progress"));
-            if s.open_page.pages > 1 {
-                body = body.child(self.page_controls(s.open_page, WorkloadGroup::Open, cx));
-            }
-            for w in others {
-                body = body.child(
-                    div()
-                        .border_t_1()
-                        .border_color(m.line)
-                        .child(self.workload(w, s, false, cx)),
-                );
-            }
+        if s.open_page.pages > 1 {
+            body = body.child(self.page_controls(s.open_page, WorkloadGroup::Open, cx));
         }
-        if !s.attention.is_empty() {
-            body = body.child(section(
-                "analysis-needs-attention",
-                &format!("Needs attention · {}", s.attention_page.total),
-            ));
-            if s.attention_page.pages > 1 {
-                body =
-                    body.child(self.page_controls(s.attention_page, WorkloadGroup::Attention, cx));
-            }
-            for w in &s.attention {
-                body = body.child(self.attention(w, cx));
-            }
+        for w in others {
+            body = body.child(rule()).child(self.workload(w, s, false, cx));
         }
-        body.child(div().h(px(crate::ui::theme::metrics().section)))
-            .child(self.storage(s, cx))
+        if s.attention_page.pages > 1 {
+            body = body.child(self.page_controls(s.attention_page, WorkloadGroup::Attention, cx));
+        }
+        for w in &s.attention {
+            body = body.child(rule()).child(self.attention(w, cx));
+        }
+        body
     }
 
     /// One workload on its own: its progress and the tracks that need the
@@ -1438,56 +1394,94 @@ impl Render for AnalysisPanel {
                     .px(px(size::INSET))
                     .pb(px(size::INSET))
                     .child(
-                        // A dedicated workspace keeps lines short enough to read.
+                        // A wide panel keeps each row's name and numbers
+                        // within one reading distance.
                         v_flex()
                             .w_full()
                             .max_w(px(560.))
+                            .mx_auto()
                             .children(
                                 self.notice
                                     .clone()
                                     .map(|n| div().py(px(4.)).text_color(m.warning).child(n)),
                             )
+                            // A collection shows while it is scanned, and
+                            // afterwards only if its scan fell short.
                             .children(self.catalog.read(cx).collections.iter().filter_map(
                                 |collection| {
                                     let status = collection.status?;
-                                    let row = v_flex()
-                                        .py(px(size::GAP))
-                                        .border_b_1()
-                                        .border_color(m.line);
-                                    let mut name = h_flex().gap(px(size::GAP));
-                                    name = name.children(status.activity((
-                                        "collection-scan",
-                                        collection.root.id as usize,
-                                    )));
-                                    name = name.child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .truncate()
-                                            .text_color(m.text)
-                                            .child(collection.root.name.clone()),
-                                    );
-                                    let mut progress = v_flex()
-                                        .id(("collection-operation", collection.root.id as usize))
-                                        .role(Role::Status)
-                                        .aria_label(status.label());
-                                    if let crate::catalog::ScanStatus::Publishing(counts) = status {
-                                        let (available, discovery) =
-                                            crate::catalog::ScanStatus::publication_labels(counts);
-                                        progress = progress.child(available).child(discovery);
-                                    } else {
-                                        progress = progress.child(status.label());
+                                    let activity = status
+                                        .activity(("collection-scan", collection.root.id as usize));
+                                    if activity.is_none() && !status.troubled() {
+                                        return None;
                                     }
-                                    Some(row.child(name).child(progress))
+                                    Some(
+                                        h_flex()
+                                            .id((
+                                                "collection-operation",
+                                                collection.root.id as usize,
+                                            ))
+                                            .role(Role::Status)
+                                            .aria_label(status.label())
+                                            .gap(px(size::GAP))
+                                            .py(px(size::GAP))
+                                            .items_center()
+                                            .border_b_1()
+                                            .border_color(m.line)
+                                            .children(activity)
+                                            .when(status.troubled(), |row| {
+                                                row.child(
+                                                    Icon::new(IconName::TriangleAlert)
+                                                        .size(px(crate::ui::activity::SIZE))
+                                                        .text_color(m.warning),
+                                                )
+                                            })
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .truncate()
+                                                    .text_size(px(size::text()))
+                                                    .text_color(m.text)
+                                                    .child(collection.root.name.clone()),
+                                            )
+                                            .children(status.count().map(|count| {
+                                                div()
+                                                    .flex_shrink_0()
+                                                    .font_features(
+                                                        crate::ui::theme::tabular_figures(),
+                                                    )
+                                                    .text_color(m.text_faint)
+                                                    .child(count)
+                                            }))
+                                            .when(status.troubled(), |row| {
+                                                row.tooltip(crate::ui::tooltips::text(
+                                                    status.label(),
+                                                ))
+                                            }),
+                                    )
                                 },
                             ))
                             .when(
                                 self.artwork.as_ref().is_some_and(|(a, _)| a.read(cx).busy),
                                 |body| {
                                     body.child(
-                                        div()
+                                        h_flex()
+                                            .gap(px(size::GAP))
                                             .py(px(size::GAP))
-                                            .child("Preparing artwork thumbnails"),
+                                            .items_center()
+                                            .border_b_1()
+                                            .border_color(m.line)
+                                            .child(crate::ui::activity::Activity::running(
+                                                "artwork-thumbnails",
+                                                "Preparing artwork thumbnails",
+                                            ))
+                                            .child(
+                                                div()
+                                                    .text_size(px(size::text()))
+                                                    .text_color(m.text)
+                                                    .child("Artwork"),
+                                            ),
                                     )
                                 },
                             )
@@ -1538,9 +1532,9 @@ mod tests {
         assert_eq!(tracks(1), "1 track");
         assert_eq!(gigabytes(2 << 30), "2.0 GB");
         assert_eq!(gigabytes(22 << 30), "22 GB");
-        assert_eq!(remaining(30.), "less than a minute left");
-        assert_eq!(remaining(185.), "about 3 min left");
-        assert_eq!(remaining(5400.), "about 1.5 h left");
+        assert_eq!(remaining(30.), "< 1 min left");
+        assert_eq!(remaining(185.), "3 min left");
+        assert_eq!(remaining(5400.), "1.5 h left");
         let mut rate = Rate::default();
         let start = Instant::now();
         rate.sample(0, start);

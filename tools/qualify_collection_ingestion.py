@@ -168,7 +168,7 @@ def journey(args):
                     raise TimeoutError("No catalog Track committed")
                 if args.idle:
                     observer.result(timeout=360)
-                    wait_for(app, "Scan complete")
+                    wait_for(app, "Library tracks")
                 with closing(readonly(profile / "dekzer-analysis.sqlite3")) as db:
                     report["implicitAnalysisRequests"] = db.execute("SELECT count(*) FROM requests").fetchone()[0]
                     assert report["implicitAnalysisRequests"] == 0

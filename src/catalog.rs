@@ -312,6 +312,24 @@ impl ScanStatus {
         }
     }
 
+    /// The scan's count beside its indicator: what has been found or read
+    /// so far, as a number. `None` while there is nothing to count yet or
+    /// once the scan is over.
+    pub fn count(self) -> Option<String> {
+        let n = |n: usize| crate::ui::facts::count(n as u64);
+        match self {
+            Self::Publishing(c) => Some(n(c.indexed_tracks)),
+            Self::Indexed { tracks } => Some(n(tracks)),
+            Self::Reading { done, total } => Some(format!("{} / {}", n(done), n(total))),
+            _ => None,
+        }
+    }
+
+    /// Whether the scan ended short of reading everything.
+    pub fn troubled(self) -> bool {
+        matches!(self, Self::Incomplete | Self::Failed)
+    }
+
     /// The scan's indicator.
     pub fn activity(
         self,

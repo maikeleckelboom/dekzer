@@ -18,7 +18,7 @@ Standard density uses 14 px body text, 13 px secondary text, 12 px labels, 40 px
 
 ## Controls and focus
 
-- Browser headers identify their own location. Multiple panels share a tab strip. Actions belong to the panel, tab, row or application whose state they change. Prefer inline editing, contextual menus and non-modal surfaces.
+- Browser headers identify their own location. Multiple panels share a tab strip. Actions belong to the panel, tab, row or application whose state they change. Prefer inline editing, contextual menus and non-modal surfaces. Show work and state with the shared activity indicator, a name and a number. Words appear only for exceptions such as Paused or Storage full, and explanations belong in tooltips and accessible descriptions.
 - Show a useful empty state and its relevant action. Keep controls reachable with a keyboard and expose names, roles, selection, expansion and disabled states through UI Automation. Enter and Space activate the focused control while global playback shortcuts are bound. Escape dismisses transient surfaces and restores focus.
 - Ctrl+Z and redo replay session edits. A focused text editor handles its own undo. Mouse Back and Forward remain browser navigation.
 - Make motion short, interruptible and responsive to reduced-motion settings. Use physical-pixel alignment for waveform markers and divider tracking. A seek preview, cue and actual playhead must remain distinguishable.
