@@ -5,13 +5,14 @@ impl Player {
         &self,
         geometry: &PlayerGeometry,
         compact: bool,
+        stack: Option<f32>,
         window: &Window,
         cx: &Context<Self>,
     ) -> Div {
         let s = &self.status;
         let active = s.track.is_some();
         let m = *materials(cx);
-        let art_size = geometry.artwork;
+        let art_size = stack.unwrap_or(geometry.artwork);
         let art = match &self.cover {
             Some(cover) => div()
                 .size(px(art_size))
@@ -213,6 +214,7 @@ impl Player {
         let subtitle = h_flex()
             .min_w_0()
             .items_center()
+            .when(stack.is_some(), |row| row.justify_center())
             .text_size(px(crate::ui::theme::size::text_small()))
             .line_height(px(geometry.clock_line))
             .text_color(if s.error.is_some() {
@@ -338,6 +340,32 @@ impl Player {
                 }))
         });
 
+        let title_row = h_flex()
+            .min_w_0()
+            .max_w_full()
+            .gap(px(2.))
+            .items_center()
+            .child(title)
+            .children(favorite)
+            .children(reveal_menu);
+        // Stacked, the artwork leads and the Track is centered beneath it.
+        if stack.is_some() {
+            return v_flex()
+                .w_full()
+                .min_w_0()
+                .gap(px(super::composition::STACK_GAP))
+                .items_center()
+                .child(art)
+                .child(
+                    v_flex()
+                        .w_full()
+                        .min_w_0()
+                        .gap(px(METADATA_LINE_GAP))
+                        .items_center()
+                        .child(title_row)
+                        .child(subtitle),
+                );
+        }
         // The Track: artwork, title with its Favorite and actions, and
         // where it comes from.
         h_flex()
@@ -354,15 +382,7 @@ impl Player {
                     .gap(px(METADATA_LINE_GAP))
                     // A little trailing leading centers the painted text beside the cover.
                     .pb(px(METADATA_LINE_GAP))
-                    .child(
-                        h_flex()
-                            .min_w_0()
-                            .gap(px(2.))
-                            .items_center()
-                            .child(title)
-                            .children(favorite)
-                            .children(reveal_menu),
-                    )
+                    .child(title_row)
                     .child(subtitle),
             )
     }

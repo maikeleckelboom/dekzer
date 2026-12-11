@@ -29,6 +29,8 @@ Library starts with Tracks, Releases, Artwork and Artists, followed by personal 
 
 A release page keeps its identity, artwork, available actions and disc selector together. The introduction sits beside or above its Tracks as space permits. A listener can request a single column. Preserve authored disc and CUE order. A playlist has its own identity and ordered occurrences. Collections and playlists can draw their visual identity from their music.
 
+The window owns one player, its queue and the master output. Its foot presents a conventional player bar until a shown Player panel takes over. Closing, covering or folding that panel returns the bar, and no presentation change restarts playback. The player arranges itself for its room: a bar where it is wide, its controls stacked beneath the Track in a narrow room and artwork leading them where the room is tall. Essential transport and master output stay in every arrangement; shuffle and repeat leave a narrow bar first.
+
 The seek slider is the default. The optional overview uses the same position, scope and seek command. A fitted overview stays still while the playhead moves. Panning interrupts follow. Independent Waveform panels can inspect detail while the player shows the whole program. Indicate the playing Track in its visible context and keep cue pads distinct from navigation.
 
 ## Next frontend work

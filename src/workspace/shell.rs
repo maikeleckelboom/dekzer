@@ -5,8 +5,9 @@
 //! [`PanelKind`]. The workspace creates, places, closes, reopens, saves and
 //! restores instances through their kind's specification, and coordinates the
 //! one thing that spans them, the active Music Browser.
-//! The player is not a dock panel: it is part of the window, so no
-//! arrangement of panels can close it or interrupt playback.
+//! The player belongs to the window, so no arrangement of panels can close
+//! it or interrupt playback. The window's foot presents it, unless a shown
+//! Player panel does.
 mod chrome;
 mod docks;
 #[cfg(all(test, windows))]
@@ -383,12 +384,18 @@ impl Shell {
         } else {
             System::new(events_tx, transport.sender())
         };
-        let mut presented = player.read(cx).presented_timeline();
+        let mut presented = (
+            player.read(cx).presented_timeline(),
+            player.read(cx).docked(),
+        );
         let subscriptions = vec![
             cx.observe(&player, move |_: &mut Self, player, cx| {
-                let timeline = player.read(cx).presented_timeline();
-                if timeline != presented {
-                    presented = timeline;
+                let now = (
+                    player.read(cx).presented_timeline(),
+                    player.read(cx).docked(),
+                );
+                if now != presented {
+                    presented = now;
                     cx.notify();
                 }
             }),
@@ -2061,6 +2068,7 @@ impl Render for Shell {
             self.sync_panel_display(cx);
         }
         let m = *materials(cx);
+        let docked = self.services.player.read(cx).docked();
         let resizable = self.services.player.read(cx).presented_timeline()
             == crate::playback::player::Timeline::Waveform;
         let player_height = self
@@ -2362,39 +2370,42 @@ impl Render for Shell {
                         area.child(self.search_field(window, cx))
                     }),
             )
-            .child(
-                div()
-                    .id("player-slot")
-                    .role(Role::Group)
-                    .aria_label("Player bar")
-                    .h(px(player_height))
-                    .flex_shrink_0()
-                    .relative()
-                    .border_t_1()
-                    .border_color(m.line)
-                    .child(self.services.player.clone())
-                    .when(resizable, |player| {
-                        // The top edge of the overview waveform's player
-                        // resizes it.
-                        player.child(
-                            div()
-                                .id("player-edge")
-                                .absolute()
-                                .top(px(-3.))
-                                .left_0()
-                                .right_0()
-                                .h(px(6.))
-                                .cursor_row_resize()
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(|s, e: &MouseDownEvent, _, _| {
-                                        s.player_resize = Some((e.position.y, s.overview_height));
-                                    }),
-                                )
-                                .on_drag(PlayerResize, |_, _, _, cx| cx.new(|_| PlayerResize)),
-                        )
-                    }),
-            )
+            .when(!docked, |shell| {
+                shell.child(
+                    div()
+                        .id("player-slot")
+                        .role(Role::Group)
+                        .aria_label("Player bar")
+                        .h(px(player_height))
+                        .flex_shrink_0()
+                        .relative()
+                        .border_t_1()
+                        .border_color(m.line)
+                        .child(self.services.player.clone())
+                        .when(resizable, |player| {
+                            // The top edge of the overview waveform's player
+                            // resizes it.
+                            player.child(
+                                div()
+                                    .id("player-edge")
+                                    .absolute()
+                                    .top(px(-3.))
+                                    .left_0()
+                                    .right_0()
+                                    .h(px(6.))
+                                    .cursor_row_resize()
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|s, e: &MouseDownEvent, _, _| {
+                                            s.player_resize =
+                                                Some((e.position.y, s.overview_height));
+                                        }),
+                                    )
+                                    .on_drag(PlayerResize, |_, _, _, cx| cx.new(|_| PlayerResize)),
+                            )
+                        }),
+                )
+            })
             .when_some(self.playing_artwork.as_ref(), |shell, (viewer, _)| {
                 shell.child(div().absolute().inset_0().child(viewer.clone()))
             })
