@@ -2,6 +2,7 @@
 //! one row, or shows a tab strip while it holds several panels. Headers in
 //! the window's top row are its caption. The dock owns the layout, panel
 //! dragging, tab order and selection.
+mod seams;
 mod side_layout;
 mod tabs;
 use super::{
@@ -91,6 +92,9 @@ pub struct SkinState {
     center_empty: Cell<bool>,
     /// The docks shown with nothing in them, leading and trailing.
     empty_docks: Cell<[bool; 2]>,
+    /// The panes whose header is a strip of several tabs, on the chrome, as
+    /// last drawn. Any other header continues its panel's canvas.
+    strips: RefCell<HashSet<NodeId>>,
 }
 
 /// Which tab a dragged item rests over. Each arrival starts a new rest, and
@@ -146,6 +150,7 @@ impl SkinState {
             top: RefCell::default(),
             center_empty: Cell::new(false),
             empty_docks: Cell::new([false; 2]),
+            strips: RefCell::default(),
         })
     }
     /// Follows the layout: which panes make up the top row, and which
@@ -232,6 +237,28 @@ impl SkinState {
         self.name_below
             .borrow_mut()
             .retain(|node| nodes.contains(node));
+        self.strips.borrow_mut().retain(|node| nodes.contains(node));
+    }
+    fn note_strip(&self, node: NodeId, strip: bool) {
+        let mut strips = self.strips.borrow_mut();
+        if strip {
+            strips.insert(node);
+        } else {
+            strips.remove(&node);
+        }
+    }
+    /// The surface of a side dock's header where it meets the center: the
+    /// chrome behind a strip of tabs, otherwise the panel's canvas.
+    fn inner_corner_surface(&self, side: DockPlacement, m: &crate::ui::theme::Materials) -> Hsla {
+        let node = match side {
+            DockPlacement::Left => self.top.borrow().inner[0],
+            DockPlacement::Right => self.top.borrow().inner[1],
+            _ => None,
+        };
+        match node {
+            Some(node) if !self.strips.borrow().contains(&node) => m.canvas,
+            _ => m.chrome,
+        }
     }
     fn controls_own_row(&self, node: NodeId) -> bool {
         self.own_row.borrow().contains(&node)
@@ -396,7 +423,8 @@ impl DockAreaRenderer for Skin {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<AnyElement> {
-        self.inner.render_split_handle(handle, window, cx)
+        let indicator = self.inner.render_split_handle(handle, window, cx);
+        Some(seams::split(handle, indicator, cx))
     }
     fn closed_dock_extent(&self, placement: gpui_kit::component::dock::DockPlacement) -> Pixels {
         self.inner.closed_dock_extent(placement)
@@ -433,11 +461,16 @@ impl DockAreaRenderer for Skin {
             .on_mouse_down(MouseButton::Left, move |event, window, cx| {
                 press.begin_resize(event.position, window, cx);
             });
+        let surface = self.state.inner_corner_surface(side, materials(cx));
         div()
             .size_full()
             .relative()
             .child(self.inner.render_dock(dock, content, window, cx))
-            .when(dock.is_open(), |frame| frame.child(band))
+            .when(dock.is_open(), |frame| {
+                frame
+                    .child(seams::dock_caption_cover(side, surface))
+                    .child(band)
+            })
             .into_any_element()
     }
     /// A panel type this build does not know, from a layout a newer build
@@ -483,6 +516,7 @@ impl TabGroupRenderer for Tabs {
             panel_of(&group.panels()[ix]).is_some_and(|p| p.read(cx).renaming.is_some())
         });
         let several = tabs.len() > 1;
+        self.state.note_strip(group.node(), several);
         let tabs = shown_tabs(tabs, editing);
         if tabs.is_empty() {
             return Empty.into_any_element();
@@ -532,14 +566,15 @@ impl TabGroupRenderer for Tabs {
                 };
             let gap = window.pixel_snap(px(tabs::SPACING));
             let labels = tabs::TabLabels::new(&tabs, gap);
-            // Beside a corner cluster, a strip that would hide some of its
-            // tabs moves below the cluster, onto a row of its own the full
-            // width of the pane. The top row stays the window's caption.
-            let beside = labels.fit(
-                (size.width - lead - trail - trailing).max(px(0.)),
-                |width| window.pixel_snap(px(width)),
-            );
-            let wanted = lead + trail > px(0.) && beside.overflow;
+            // Beside a corner cluster a strip shows every label whole, or it
+            // moves below the cluster onto a row of its own the full width of
+            // the pane, where its labels may shorten. The top row stays the
+            // window's caption. A strip below returns only with room to spare,
+            // so a resize at the threshold never flips it back and forth.
+            let budget = (size.width - lead - trail - trailing).max(px(0.));
+            let beside = labels.fit(budget, |width| window.pixel_snap(px(width)));
+            let wanted = lead + trail > px(0.)
+                && !labels.fits_whole(budget, below, |width| window.pixel_snap(px(width)));
             if wanted != below && state.set_strip_below(node, wanted) {
                 state.relayout(&group, window, cx);
             }
@@ -560,6 +595,10 @@ impl TabGroupRenderer for Tabs {
                 .map(|&(ix, natural)| {
                     let width = widths.tab(natural);
                     let compact_width = (width < natural).then_some(width);
+                    // Short of its reserved close slot only, a label stays
+                    // whole and the close button rises over the tab's end.
+                    let snug = compact_width.is_some()
+                        && width + tabs::close_room(|w| window.pixel_snap(px(w))) >= natural;
                     (
                         ix,
                         tab(
@@ -568,6 +607,7 @@ impl TabGroupRenderer for Tabs {
                             &state,
                             width,
                             compact_width,
+                            snug,
                             TabStyle::Strip,
                             surface,
                             cx,
@@ -1126,7 +1166,9 @@ fn pane_header(
                         *measured.borrow_mut() = rects.into_iter().map(|r| (ix, r)).collect();
                     })
                     .when(style != TabStyle::Controls && !name_below, |strip| {
-                        strip.child(tab(&group, ix, &state, width, compact, style, surface, cx))
+                        strip.child(tab(
+                            &group, ix, &state, width, compact, false, style, surface, cx,
+                        ))
                     }),
             )
             .child(controls.unwrap_or_else(|| {
@@ -1220,6 +1262,7 @@ fn controls_row(
             state,
             width,
             compact,
+            false,
             TabStyle::Identity,
             m.canvas,
             cx,
@@ -1384,6 +1427,7 @@ fn tab(
     state: &Rc<SkinState>,
     width: Pixels,
     compact_width: Option<Pixels>,
+    snug: bool,
     style: TabStyle,
     surface: Hsla,
     cx: &mut App,
@@ -1428,10 +1472,16 @@ fn tab(
     };
     let close_click = close.clone();
     let editing = renaming.is_some();
-    let compact = compact_width.is_some();
+    let compact = compact_width.is_some() && !snug;
     // Keep at least three ems for the name when the strip compresses a tab.
     let fits_close = compact_width
         .is_none_or(|width| width >= tabs::tab_width(px(3. * crate::ui::theme::size::text()), px));
+    // What shows behind a close button that rises over a snug tab's end.
+    let backing = if style == TabStyle::Strip && selected {
+        surface
+    } else {
+        m.chrome.blend(m.hover)
+    };
     let label_element = match renaming {
         Some(input) => {
             let pane = pane.clone();
@@ -1537,6 +1587,14 @@ fn tab(
                     .items_center()
                     .justify_center()
                     .rounded(px((crate::ui::theme::size::radius() - 2.).max(0.)))
+                    .when(snug, |d| {
+                        d.absolute()
+                            .right(px(TAB_END))
+                            .top(px(
+                                (crate::ui::theme::metrics().header - TAB_CLOSE) / 2. - 1.
+                            ))
+                            .bg(backing)
+                    })
                     .hover(|d| d.bg(m.control_hover))
                     // Shown only while the pointer is over the tab, always in
                     // the same place. Its space stays reserved, so the label

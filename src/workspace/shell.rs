@@ -370,11 +370,20 @@ impl Shell {
         let skin = SkinState::new(cx.weak_entity());
         let dock = {
             let skin = skin.clone();
-            cx.new(|cx| {
+            let mut toolkit = None;
+            let dock = cx.new(|cx| {
                 let inner = DockSkin::new(cx);
+                toolkit = Some(inner.clone());
                 DockArea::new("listening", Some(LAYOUT_VERSION), window, cx)
                     .with_renderer(Rc::new(Skin::new(inner, skin)))
-            })
+            });
+            // Seams draw their own hairline (skin::seams); the toolkit keeps
+            // the indicator that rises while one is hovered or dragged. This
+            // notifies the dock, so it waits until the dock exists.
+            if let Some(toolkit) = toolkit {
+                toolkit.set_split_divider_line_visible(false, cx);
+            }
+            dock
         };
         let (events_tx, events_rx) = async_channel::unbounded();
         let system = if audio_core::silent_qualification() {
