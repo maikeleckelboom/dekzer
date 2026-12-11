@@ -2,7 +2,6 @@
 //! one row, or shows a tab strip while it holds several panels. Headers in
 //! the window's top row are its caption. The dock owns the layout, panel
 //! dragging, tab order and selection.
-mod seams;
 mod side_layout;
 mod tabs;
 use super::{
@@ -92,8 +91,6 @@ pub struct SkinState {
     center_empty: Cell<bool>,
     /// The docks shown with nothing in them, leading and trailing.
     empty_docks: Cell<[bool; 2]>,
-    /// The side dock whose inner edge the pointer pressed and still holds.
-    edge_pressed: Rc<Cell<Option<DockPlacement>>>,
 }
 
 /// Which tab a dragged item rests over. Each arrival starts a new rest, and
@@ -149,7 +146,6 @@ impl SkinState {
             top: RefCell::default(),
             center_empty: Cell::new(false),
             empty_docks: Cell::new([false; 2]),
-            edge_pressed: Rc::default(),
         })
     }
     /// Follows the layout: which panes make up the top row, and which
@@ -400,8 +396,7 @@ impl DockAreaRenderer for Skin {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<AnyElement> {
-        let indicator = self.inner.render_split_handle(handle, window, cx);
-        Some(seams::split(handle, indicator, cx))
+        self.inner.render_split_handle(handle, window, cx)
     }
     fn closed_dock_extent(&self, placement: gpui_kit::component::dock::DockPlacement) -> Pixels {
         self.inner.closed_dock_extent(placement)
@@ -426,10 +421,7 @@ impl DockAreaRenderer for Skin {
         // It neither occludes nor stops the press, so the Kit handle below
         // still owns the cursor and the drag.
         let press = dock.clone();
-        let edge_group = SharedString::from(format!("dock-edge-{side:?}"));
         let band = div()
-            .id(SharedString::from(format!("dock-edge-band-{side:?}")))
-            .group(edge_group.clone())
             .absolute()
             .top_0()
             .bottom_0()
@@ -438,24 +430,14 @@ impl DockAreaRenderer for Skin {
                 DockPlacement::Left => band.right_0(),
                 _ => band.left_0(),
             })
-            .on_mouse_down(MouseButton::Left, {
-                let pressed = self.state.edge_pressed.clone();
-                move |event, window, cx| {
-                    pressed.set(Some(side));
-                    press.begin_resize(event.position, window, cx);
-                    window.refresh();
-                }
-            })
-            .children(seams::dock_edge_reveal(side, edge_group, cx));
+            .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                press.begin_resize(event.position, window, cx);
+            });
         div()
             .size_full()
             .relative()
             .child(self.inner.render_dock(dock, content, window, cx))
-            .when(dock.is_open(), |frame| {
-                frame
-                    .children(seams::dock_edge(side, self.state.edge_pressed.clone(), cx))
-                    .child(band)
-            })
+            .when(dock.is_open(), |frame| frame.child(band))
             .into_any_element()
     }
     /// A panel type this build does not know, from a layout a newer build
