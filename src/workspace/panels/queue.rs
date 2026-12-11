@@ -418,7 +418,10 @@ impl Render for Entries {
             s.send(Command::MoveUpcoming(d.id, None), cx);
         });
         let body = if order.is_empty() {
+            // Now Playing belongs to the player, so a queue holding only the
+            // current Track has nothing up next rather than nothing at all.
             let (icon, text) = match self.mode {
+                Mode::Queue if q.current.is_some() => (IconName::ListMusic, "Nothing up next"),
                 Mode::Queue => (IconName::ListMusic, "The queue is empty"),
                 Mode::History => (IconName::Clock, "Nothing has played yet"),
             };

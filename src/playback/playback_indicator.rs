@@ -1,7 +1,9 @@
 //! The playback indicator: five rounded strokes that move around a shared
-//! center while a recording plays and settle into two pillars while it is
-//! paused. A stopped recording shows its track number again, so the glyph
-//! has no stopped form.
+//! center while a recording plays and come to rest, low and even, while it is
+//! paused. It describes state and is never an action, so it never takes the
+//! shape of Play or Pause, which belong to the controls that perform them. A
+//! stopped recording shows its track number again, so the glyph has no
+//! stopped form.
 //!
 //! The motion describes the transport, not the audio: it measures no level
 //! and reads nothing from decoding. One [`PlaybackIndicator`] belongs to the
@@ -66,13 +68,11 @@ const POSES: [[f32; 5]; 8] = [
     [3., 6., 11., 16., 6.],
     [6., 12., 16., 9., 4.],
 ];
-/// Pause keeps the second and fourth strokes as wider pillars.
-const PILLARS: [usize; 2] = [1, 3];
-const PILLAR_WIDTH: f32 = 2.6;
-const PILLAR_HEIGHT: f32 = 12.;
-const PILLAR_RADIUS: f32 = 1.;
-/// The height the other strokes shrink toward as they fade out.
-const HIDDEN_HEIGHT: f32 = 2.;
+/// While paused every stroke rests at one low height on the shared baseline
+/// of the playing strokes' range, so the glyph still reads as the current
+/// recording without resembling a Pause button.
+const RESTING_HEIGHT: f32 = 4.;
+const RESTING_OPACITY: f32 = 0.7;
 
 /// What a surface that owns playback shows. A stopped transport owns no
 /// surface: rows show their numbers and disc headings lose their badge.
@@ -91,7 +91,7 @@ pub(crate) enum PlaybackOwner {
 }
 
 /// Ancestor names keep a quiet tint. The nearest visible ancestor can also
-/// show a stationary play or pause symbol.
+/// show a stationary mark of the current or resting playback.
 #[derive(Clone, Copy)]
 pub(crate) struct AncestorPlayback {
     state: Option<Playback>,
@@ -172,8 +172,8 @@ impl AncestorPlayback {
     fn colored_marker(self, color: Hsla, along_title: bool) -> Option<Div> {
         let state = self.state.filter(|_| self.nearest)?;
         let path: SharedString = match state {
-            Playback::Playing => crate::ui::assets::PLAYBACK_PLAY,
-            Playback::Paused | Playback::Waiting => crate::ui::assets::PLAYBACK_PAUSE,
+            Playback::Playing => crate::ui::assets::PLAYBACK_CURRENT,
+            Playback::Paused | Playback::Waiting => crate::ui::assets::PLAYBACK_RESTING,
         }
         .into();
         let marker = canvas(
@@ -341,14 +341,18 @@ fn target(shown: Playback, at: f64, reduced: bool) -> Frame {
     std::array::from_fn(|bar| {
         let (width, height, radius, opacity) = match shown {
             Playback::Playing => (STROKE, heights[bar], STROKE / 2., 1.),
-            Playback::Paused | Playback::Waiting if PILLARS.contains(&bar) => {
-                (PILLAR_WIDTH, PILLAR_HEIGHT, PILLAR_RADIUS, 1.)
+            Playback::Paused | Playback::Waiting => {
+                (STROKE, RESTING_HEIGHT, STROKE / 2., RESTING_OPACITY)
             }
-            Playback::Paused | Playback::Waiting => (STROKE, HIDDEN_HEIGHT, STROKE / 2., 0.),
+        };
+        // Playing strokes move about the middle; resting ones sit low.
+        let y = match shown {
+            Playback::Playing => MIDDLE - height / 2.,
+            _ => MIDDLE + HEIGHT_RANGE.1 / 2. - height,
         };
         Stroke {
             x: CENTERS[bar] - width / 2.,
-            y: MIDDLE - height / 2.,
+            y,
             width,
             height,
             radius,
@@ -619,7 +623,24 @@ fn paint_quads(frame: &Frame, color: Hsla, bounds: Bounds<Pixels>, window: &mut 
 
 #[cfg(test)]
 mod tests {
-    use super::{Animation, Playback, TRANSITION_SECONDS};
+    use super::{Animation, Playback, STROKE, TRANSITION_SECONDS, target};
+
+    #[test]
+    fn a_paused_recording_rests_without_taking_the_shape_of_pause() {
+        // Pause is the transport's action. The paused state keeps all five
+        // strokes, equal and as thin as while playing, on one baseline.
+        for state in [Playback::Paused, Playback::Waiting] {
+            let frame = target(state, 0., false);
+            let first = frame[0];
+            for stroke in frame {
+                assert_eq!(stroke.width, STROKE);
+                assert_eq!(stroke.height, first.height);
+                assert_eq!(stroke.y + stroke.height, first.y + first.height);
+                assert!(stroke.opacity > 0.);
+            }
+            assert!(first.height < target(Playback::Playing, 0., true)[2].height);
+        }
+    }
 
     #[test]
     fn scrubbing_keeps_its_transport_ownership_and_finish_releases_it() {
