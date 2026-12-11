@@ -92,9 +92,8 @@ pub struct SkinState {
     center_empty: Cell<bool>,
     /// The docks shown with nothing in them, leading and trailing.
     empty_docks: Cell<[bool; 2]>,
-    /// The panes whose header is a strip of several tabs, on the chrome, as
-    /// last drawn. Any other header continues its panel's canvas.
-    strips: RefCell<HashSet<NodeId>>,
+    /// The side dock whose inner edge the pointer pressed and still holds.
+    edge_pressed: Rc<Cell<Option<DockPlacement>>>,
 }
 
 /// Which tab a dragged item rests over. Each arrival starts a new rest, and
@@ -150,7 +149,7 @@ impl SkinState {
             top: RefCell::default(),
             center_empty: Cell::new(false),
             empty_docks: Cell::new([false; 2]),
-            strips: RefCell::default(),
+            edge_pressed: Rc::default(),
         })
     }
     /// Follows the layout: which panes make up the top row, and which
@@ -237,28 +236,6 @@ impl SkinState {
         self.name_below
             .borrow_mut()
             .retain(|node| nodes.contains(node));
-        self.strips.borrow_mut().retain(|node| nodes.contains(node));
-    }
-    fn note_strip(&self, node: NodeId, strip: bool) {
-        let mut strips = self.strips.borrow_mut();
-        if strip {
-            strips.insert(node);
-        } else {
-            strips.remove(&node);
-        }
-    }
-    /// The surface of a side dock's header where it meets the center: the
-    /// chrome behind a strip of tabs, otherwise the panel's canvas.
-    fn inner_corner_surface(&self, side: DockPlacement, m: &crate::ui::theme::Materials) -> Hsla {
-        let node = match side {
-            DockPlacement::Left => self.top.borrow().inner[0],
-            DockPlacement::Right => self.top.borrow().inner[1],
-            _ => None,
-        };
-        match node {
-            Some(node) if !self.strips.borrow().contains(&node) => m.canvas,
-            _ => m.chrome,
-        }
     }
     fn controls_own_row(&self, node: NodeId) -> bool {
         self.own_row.borrow().contains(&node)
@@ -449,7 +426,10 @@ impl DockAreaRenderer for Skin {
         // It neither occludes nor stops the press, so the Kit handle below
         // still owns the cursor and the drag.
         let press = dock.clone();
+        let edge_group = SharedString::from(format!("dock-edge-{side:?}"));
         let band = div()
+            .id(SharedString::from(format!("dock-edge-band-{side:?}")))
+            .group(edge_group.clone())
             .absolute()
             .top_0()
             .bottom_0()
@@ -458,17 +438,22 @@ impl DockAreaRenderer for Skin {
                 DockPlacement::Left => band.right_0(),
                 _ => band.left_0(),
             })
-            .on_mouse_down(MouseButton::Left, move |event, window, cx| {
-                press.begin_resize(event.position, window, cx);
-            });
-        let surface = self.state.inner_corner_surface(side, materials(cx));
+            .on_mouse_down(MouseButton::Left, {
+                let pressed = self.state.edge_pressed.clone();
+                move |event, window, cx| {
+                    pressed.set(Some(side));
+                    press.begin_resize(event.position, window, cx);
+                    window.refresh();
+                }
+            })
+            .children(seams::dock_edge_reveal(side, edge_group, cx));
         div()
             .size_full()
             .relative()
             .child(self.inner.render_dock(dock, content, window, cx))
             .when(dock.is_open(), |frame| {
                 frame
-                    .child(seams::dock_caption_cover(side, surface))
+                    .children(seams::dock_edge(side, self.state.edge_pressed.clone(), cx))
                     .child(band)
             })
             .into_any_element()
@@ -516,7 +501,6 @@ impl TabGroupRenderer for Tabs {
             panel_of(&group.panels()[ix]).is_some_and(|p| p.read(cx).renaming.is_some())
         });
         let several = tabs.len() > 1;
-        self.state.note_strip(group.node(), several);
         let tabs = shown_tabs(tabs, editing);
         if tabs.is_empty() {
             return Empty.into_any_element();
@@ -1072,6 +1056,10 @@ fn pane_header(
     let caption = state.caption(node);
     let (lead, trail) = state.reserves(Corner::Pane(node), window);
     let surface = m.canvas;
+    // In the window's top row a header is part of the one chrome band that
+    // runs across the window, and the pane's name is a tab connected to its
+    // surface, as in a strip. Below it a header continues its panel's surface.
+    let band = if caption { m.chrome } else { surface };
     let pane = panel_of(&group.panels()[ix]);
     let style = if !renaming
         && pane
@@ -1079,6 +1067,8 @@ fn pane_header(
             .is_some_and(|p| p.read(cx).content.names_itself())
     {
         TabStyle::Controls
+    } else if caption {
+        TabStyle::Strip
     } else {
         TabStyle::Identity
     };
@@ -1154,7 +1144,7 @@ fn pane_header(
             .h(header)
             .flex_shrink_0()
             .items_center()
-            .bg(surface)
+            .bg(band)
             .when(caption, |d| d.window_control_area(WindowControlArea::Drag))
             .child(div().w(lead).h_full().flex_shrink_0())
             .child(

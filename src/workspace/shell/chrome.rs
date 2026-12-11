@@ -52,9 +52,6 @@ pub struct TopRow {
     pub panes: HashSet<NodeId>,
     pub leading: Option<Corner>,
     pub trailing: Option<Corner>,
-    /// The top pane of each side dock where it meets the center, leading
-    /// and trailing.
-    pub inner: [Option<NodeId>; 2],
 }
 
 /// The panes of a region that meet its top edge: every column of a
@@ -119,14 +116,6 @@ impl Shell {
             corner(DockPlacement::Left, false).or_else(|| corner(DockPlacement::Center, false));
         row.trailing =
             corner(DockPlacement::Right, true).or_else(|| corner(DockPlacement::Center, true));
-        let inner = |side, trailing| match corner(side, trailing) {
-            Some(Corner::Pane(node)) if side != DockPlacement::Center => Some(node),
-            _ => None,
-        };
-        row.inner = [
-            inner(DockPlacement::Left, true),
-            inner(DockPlacement::Right, false),
-        ];
         for region in docks::REGIONS {
             let shown = region == DockPlacement::Center || dock.is_dock_shown(region);
             if let Some(tree) = dock.layout(region).filter(|_| shown) {
