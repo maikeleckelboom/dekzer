@@ -138,9 +138,17 @@ impl ProgramPreparer {
                 let mut cache = None;
                 let mut detail_reader = None;
                 let mut watching: Option<Watch> = None;
+                let suspended = Cell::new(false);
                 while !tx.is_closed() {
-                    match rx.recv_timeout(Duration::from_secs(2)) {
+                    let retry = suspended.replace(false);
+                    let timeout = if retry {
+                        Duration::from_millis(250)
+                    } else {
+                        Duration::from_secs(2)
+                    };
+                    match rx.recv_timeout(timeout) {
                         Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                        Err(mpsc::RecvTimeoutError::Timeout) if retry => {}
                         Err(mpsc::RecvTimeoutError::Timeout) => {
                             detail_reader = None;
                             if let Some(watch) = &watching
@@ -201,13 +209,13 @@ impl ProgramPreparer {
                     };
                     let id = watch.id;
                     let withdrawn = Cell::new(false);
-                    let current = || {
+                    let wanted_now = || {
                         if version.load(Relaxed) != id || wanted.load(Relaxed) != id {
                             withdrawn.set(true);
                         }
                         !withdrawn.get()
                     };
-                    if !current() {
+                    if !wanted_now() {
                         detail_reader = None;
                         continue;
                     }
@@ -221,6 +229,24 @@ impl ProgramPreparer {
                             ));
                             continue;
                         }
+                    };
+                    // Latch cancellation through the entire burst, including
+                    // waits for a playback hold or a durable lease. Unwind
+                    // before retrying so no decoder or source stays pinned.
+                    let checked = Cell::new(None::<Instant>);
+                    let current = || {
+                        if !wanted_now() || suspended.get() {
+                            return false;
+                        }
+                        if let Some(c) = coordinator
+                            && checked
+                                .get()
+                                .is_none_or(|t| t.elapsed() >= Duration::from_millis(250))
+                        {
+                            checked.set(Some(Instant::now()));
+                            suspended.set(!c.waveform_memory_available(admission::WORKING_BYTES));
+                        }
+                        !suspended.get()
                     };
                     // The overview is measured once a waveform is drawn for
                     // this program, starting at the chapter in focus.
@@ -947,6 +973,57 @@ mod evidence_tests {
             }
         }
         worker.stop().unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn severe_pressure_unpins_detail_and_retries_only_missing_evidence() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("pressure-detail.wav");
+        write_at_rate(&path, 12, 48000);
+        let host = AnalysisHost::new(dir.path().join("profile"));
+        let coordinator = host.coordinator()?;
+        let (mut worker, updates) = ProgramPreparer::new(Some(host.clone()));
+        let view = worker.view();
+        let revision = worker.request(
+            Arc::new(Track::file(path.clone())),
+            DiscContext::Inferred,
+            true,
+        );
+        let Some(Update::Program(program)) = next(&updates, Duration::from_secs(5)) else {
+            panic!("program required")
+        };
+        assert!(!prepared(&updates).last().unwrap().is_preview());
+        let keys = |end| crate::waveform::detail::Key::samples(&program.segments[0].source, 0..end);
+        let wait = || next(&updates, Duration::from_secs(5));
+        assert_eq!(view.tiles(revision, keys(8192), None).coverage.pending, 1);
+        assert!(matches!(wait(), Some(Update::Detail)));
+        let pressure = host.pressure().hold();
+        let coverage = view.tiles(revision, keys(16384), None).coverage;
+        assert_eq!((coverage.exact, coverage.pending), (1, 1));
+        coordinator.simulate_available_memory(Some(128 << 20));
+        assert_eq!(coordinator.worker_budget(), 0);
+        #[cfg(windows)]
+        {
+            let deadline = Instant::now() + Duration::from_secs(1);
+            while std::fs::File::options().write(true).open(&path).is_err() {
+                assert!(
+                    Instant::now() < deadline,
+                    "parked waveform reader still pinned"
+                );
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        drop(pressure);
+        assert!(next(&updates, Duration::from_millis(350)).is_none());
+        let coverage = view.tiles(revision, keys(16384), None).coverage;
+        assert_eq!((coverage.exact, coverage.pending), (1, 1));
+        coordinator.simulate_available_memory(None);
+        assert!(matches!(wait(), Some(Update::Detail)));
+        assert_eq!(view.tiles(revision, keys(16384), None).coverage.exact, 2);
+        coordinator.simulate_available_memory(Some(128 << 20));
+        view.tiles(revision, keys(24576), None);
+        worker.stop().unwrap().join().unwrap();
+        Ok(())
     }
 
     #[test]

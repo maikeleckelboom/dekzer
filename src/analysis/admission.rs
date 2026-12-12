@@ -7,7 +7,7 @@ use std::{cell::RefCell, time::Duration};
 
 // Incremental working set for one read. The decoder, PCM feed, FFT scratch
 // and snapshots are short-lived. The detail store charges its own tiles.
-const WORKING_BYTES: u64 = 32 << 20;
+pub(super) const WORKING_BYTES: u64 = 32 << 20;
 
 pub(super) fn run<T>(
     coordinator: Option<&Coordinator>,

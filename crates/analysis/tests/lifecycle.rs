@@ -66,6 +66,40 @@ fn wait(c: &Coordinator, id: RequestId, test: impl Fn(&Status) -> bool) -> Resul
     }
 }
 #[test]
+fn severe_memory_pressure_preserves_committed_overviews_and_defers_new_work() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("chapters.au");
+    audio(&path, 96000, 1)?;
+    let source = BoundSource::open(&path, None)?;
+    let first = source.frames(0, 48000)?;
+    let second = source.frames(48000, 96000)?;
+    drop(source);
+    let profile = dir.path().join("profile");
+    let c = Coordinator::open(&profile, Limits::default())?;
+    let id = submit(&c, "first", 1, &first, Output::WaveformOverview)?;
+    wait(&c, id, |s| s.fulfilled == 1)?;
+    let page = c.overview(&first)?.unwrap();
+    drop(c);
+
+    let c = Coordinator::open(&profile, Limits::default())?;
+    c.simulate_available_memory(Some(128 << 20));
+    assert_eq!(c.worker_budget(), 0);
+    assert!(c.try_reserve_waveform(32 << 20)?.is_none());
+    let pending = submit(&c, "second", 2, &second, Output::WaveformOverview)?;
+    let offline = dir.path().join("offline.au");
+    fs::rename(&path, &offline)?;
+    assert_eq!(c.overview(&first)?, Some(page.clone()));
+    assert!(c.overview(&second)?.is_none());
+    assert_eq!(c.status(pending)?.fulfilled, 0);
+    fs::rename(offline, path)?;
+    c.simulate_available_memory(None);
+    wait(&c, pending, |s| s.fulfilled == 1)?;
+    assert_eq!(c.overview(&first)?, Some(page));
+    assert!(c.overview(&second)?.is_some());
+    Ok(())
+}
+
+#[test]
 fn older_work_remains_visible_and_pause_survives_pressure_and_restart() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("track.au");

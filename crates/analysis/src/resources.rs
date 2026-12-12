@@ -1,7 +1,10 @@
 //! One admission decision for all engines. The host owns the ceiling, the
 //! decoder and the interruption hook. Engines never create another pool.
 use crate::{Coordinator, Inner, Limits};
-use std::sync::{Weak, atomic::AtomicBool};
+use std::sync::{
+    Weak,
+    atomic::{AtomicBool, AtomicU8},
+};
 /// Clear the listener override and let the profile use the machine ceiling.
 pub const AUTOMATIC_WORKERS: usize = usize::MAX;
 use anyhow::{Result, bail};
@@ -69,10 +72,18 @@ impl Capacity {
     }
 }
 
+// A burst only reduces capacity. Wake the coordinator on release if
+// someone actually yielded, not twice per chunk on an idle catalog.
+const FREE: u8 = 0;
+const RESERVED: u8 = 1;
+const CONTENDED: u8 = 2;
+
 pub(super) struct Resources {
     pub workers: usize,
     pub lanes: AtomicUsize,
-    interactive: AtomicBool,
+    interactive: AtomicU8,
+    #[cfg(feature = "test-fixtures")]
+    simulated_memory: AtomicUsize,
     state: Mutex<(Capacity, Instant)>,
 }
 impl Resources {
@@ -86,10 +97,48 @@ impl Resources {
         };
         Self {
             workers,
-            interactive: false.into(),
+            interactive: FREE.into(),
+            #[cfg(feature = "test-fixtures")]
+            simulated_memory: usize::MAX.into(),
             lanes: cap.budget(platform::conditions()).into(),
             state: Mutex::new((cap, Instant::now())),
         }
+    }
+
+    fn interactive_busy(&self) -> bool {
+        // Mark contention before parking. If a simultaneous drop won the
+        // race, there is no reservation left to wait for.
+        self.interactive
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |state| {
+                (state == RESERVED).then_some(CONTENDED)
+            })
+            != Err(FREE)
+    }
+
+    fn reserve_interactive(&self) -> bool {
+        self.interactive
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |state| {
+                Some(if state == FREE { RESERVED } else { CONTENDED })
+            })
+            == Ok(FREE)
+    }
+
+    fn release_interactive(&self) -> bool {
+        self.interactive.swap(FREE, Ordering::AcqRel) == CONTENDED
+    }
+
+    fn conditions(&self) -> Conditions {
+        #[cfg(feature = "test-fixtures")]
+        {
+            let bytes = self.simulated_memory.load(Ordering::Acquire);
+            if bytes != usize::MAX {
+                return Conditions {
+                    available: Some(bytes as u64),
+                    ..Default::default()
+                };
+            }
+        }
+        platform::conditions()
     }
 }
 impl Inner {
@@ -101,7 +150,7 @@ impl Inner {
             return;
         }
         state.1 = Instant::now();
-        let limit = state.0.budget(platform::conditions());
+        let limit = state.0.budget(self.resources.conditions());
         self.apply_budget(limit);
     }
     fn apply_budget(&self, limit: usize) {
@@ -115,7 +164,7 @@ impl Inner {
     }
     pub(super) fn yields_lane(&self, lane: usize) -> bool {
         self.pressure.load(Ordering::Acquire)
-            || (self.resources.interactive.load(Ordering::Acquire) && !self.admits_lane(lane + 1))
+            || (!self.admits_lane(lane + 1) && self.resources.interactive_busy())
     }
     pub(super) fn admits_lane(&self, lane: usize) -> bool {
         lane < self.resources.lanes.load(Ordering::Acquire)
@@ -205,6 +254,24 @@ pub(super) mod platform {
 }
 
 impl Coordinator {
+    #[cfg(feature = "test-fixtures")]
+    pub fn simulate_available_memory(&self, bytes: Option<usize>) {
+        let inner = self.inner();
+        inner
+            .resources
+            .simulated_memory
+            .store(bytes.unwrap_or(usize::MAX), Ordering::Release);
+        let mut state = inner.resources.state.lock().unwrap();
+        state.1 = Instant::now();
+        inner.apply_budget(state.0.budget(inner.resources.conditions()));
+    }
+
+    /// Also used while waiting without a reservation. Unlike temporary
+    /// playback contention, a memory shortage requires releasing readers.
+    pub fn waveform_memory_available(&self, working_bytes: u64) -> bool {
+        waveform_fits(self.inner().resources.conditions(), working_bytes)
+    }
+
     pub fn worker_ceiling(&self) -> usize {
         self.inner().resources.state.lock().unwrap().0.ceiling
     }
@@ -247,12 +314,8 @@ impl Coordinator {
         inner.healthy()?;
         anyhow::ensure!(!inner.stop.load(Ordering::Acquire), "Analysis has stopped");
         if self.foreground_busy()
-            || !waveform_fits(platform::conditions(), working_bytes)
-            || inner
-                .resources
-                .interactive
-                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-                .is_err()
+            || !self.waveform_memory_available(working_bytes)
+            || !inner.resources.reserve_interactive()
         {
             return Ok(None);
         }
@@ -263,7 +326,6 @@ impl Coordinator {
             checked: AtomicUsize::new(0),
             revoked: AtomicBool::new(false),
         };
-        inner.notify();
         anyhow::ensure!(!inner.stop.load(Ordering::Acquire), "Analysis has stopped");
         Ok(guard.permitted().then_some(guard))
     }
@@ -281,7 +343,8 @@ pub struct WaveformReservation {
 }
 
 fn waveform_fits(c: Conditions, working_bytes: u64) -> bool {
-    c.available.is_none_or(|b| b >= working_bytes + (256 << 20))
+    c.available
+        .is_none_or(|b| b.saturating_sub(256 << 20) >= working_bytes)
 }
 impl WaveformReservation {
     pub fn permitted(&self) -> bool {
@@ -296,7 +359,7 @@ impl WaveformReservation {
         let tick = (self.since.elapsed().as_millis() / 250) as usize;
         if self.checked.load(Ordering::Relaxed) != tick
             && self.checked.swap(tick, Ordering::Relaxed) != tick
-            && !waveform_fits(platform::conditions(), self.working_bytes)
+            && !waveform_fits(inner.resources.conditions(), self.working_bytes)
         {
             self.revoked.store(true, Ordering::Release);
         }
@@ -305,8 +368,9 @@ impl WaveformReservation {
 }
 impl Drop for WaveformReservation {
     fn drop(&mut self) {
-        if let Some(inner) = self.owner.upgrade() {
-            inner.resources.interactive.store(false, Ordering::Release);
+        if let Some(inner) = self.owner.upgrade()
+            && inner.resources.release_interactive()
+        {
             inner.notify();
         }
     }
@@ -374,6 +438,21 @@ mod tests {
             }
         }
         Ok(())
+    }
+
+    #[test]
+    fn waveform_bursts_only_wake_waiters_after_contention() {
+        let r = Resources::new(Limits::default(), Performance::Quiet);
+        assert!(r.reserve_interactive());
+        assert!(!r.release_interactive());
+        assert!(!r.interactive_busy());
+        assert!(r.reserve_interactive());
+        assert!(r.interactive_busy());
+        assert!(r.release_interactive());
+        assert!(r.reserve_interactive());
+        assert!(!r.reserve_interactive());
+        assert!(r.release_interactive());
+        assert!(!r.interactive_busy());
     }
 
     #[test]
