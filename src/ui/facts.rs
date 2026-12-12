@@ -17,6 +17,19 @@
 use crate::ui::theme::size;
 use gpui_kit::{component::h_flex, prelude::*, *};
 
+/// A count with thousands separators, as the interface writes every count.
+pub fn count(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
 /// The space between adjacent facts, a little wider than a word space so a
 /// run reads as separate items at every type size.
 pub fn gap() -> f32 {

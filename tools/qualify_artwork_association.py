@@ -57,13 +57,15 @@ def constrained_layout(exe, profile, saved, output):
 
             buttons = [transport(label) for label in ("Shuffle ", "Previous", "Play", "Next", "Repeat ")]
             timeline = [transport(label) for label in ("Elapsed ", "Playback position", "Duration ")]
-            master = [transport(label) for label in ("Track scope", "Unmute")]
+            master = [transport("Unmute")]
             for lane in (buttons + master, timeline + master):
                 for a, b in zip(lane, lane[1:]):
                     assert a["width"] > 0 and a["x"] + a["width"] <= b["x"] + 1, (width, a, b)
             controls = buttons + timeline + master
             chip, menu = control_rects(hwnd, ["Return to Playing", "Artwork menu"])
-            assert chip[0] + chip[2] <= menu[0] + 1, (width, chip, menu)
+            pane = next(r for r in rows if r["name"] == "Artwork" and r["kind"] == "Group")
+            assert pane["x"] <= chip[0] and chip[0] + chip[2] <= menu[0] + 1, (width, chip, menu)
+            assert menu[0] + menu[2] <= pane["x"] + pane["width"] + 1, (width, pane, menu)
             return dict(width=width, controls=controls, association=chip, menu=menu)
 
         for width in range(1200, 719, -8):

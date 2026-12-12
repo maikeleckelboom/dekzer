@@ -80,7 +80,7 @@ pub fn single_disc_parent(folder: &Path) -> Option<&Path> {
         .flatten()
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Owner {
     Release,
@@ -124,11 +124,22 @@ pub struct Issue {
 }
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
 pub struct Manifest {
+    /// Cover lookups retain at most one potential substitute per owner. A
+    /// second image makes the choice ambiguous. No artwork role is inferred.
+    #[serde(skip)]
+    lone_images: std::collections::HashMap<Owner, Option<PathBuf>>,
     pub assets: Vec<Candidate>,
     pub issues: Vec<Issue>,
     pub entries_visited: usize,
 }
 impl Manifest {
+    pub fn lone_image(&self, owner: &Owner) -> Option<&Path> {
+        if !self.issues.is_empty() || owner == &Owner::Unresolved {
+            return None;
+        }
+        self.lone_images.get(owner)?.as_deref()
+    }
+
     /// Auto selection requires complete coverage and an unambiguous owner front.
     pub fn front(&self, owner: &Owner) -> Option<&Candidate> {
         self.role_with(owner, &Role::FrontCover, |a| Some(&a.role))

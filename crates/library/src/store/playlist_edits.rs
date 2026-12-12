@@ -15,6 +15,7 @@ struct Header {
 pub(super) struct Snapshot {
     header: Option<Header>,
     entries: Vec<Occurrence>,
+    home: Option<super::organization::FolderId>,
 }
 
 impl Snapshot {
@@ -34,7 +35,11 @@ impl Snapshot {
             )
             .optional()?;
         let entries = store.playlist_occurrences(id)?;
-        Ok(Self { header, entries })
+        Ok(Self {
+            header,
+            entries,
+            home: store.organization()?.homes.get(&id).copied(),
+        })
     }
 }
 
@@ -42,6 +47,10 @@ pub(super) struct PlaylistDelta {
     id: PlaylistId,
     headers: (Option<Header>, Option<Header>),
     entries: (Vec<Occurrence>, Vec<Occurrence>),
+    homes: (
+        Option<super::organization::FolderId>,
+        Option<super::organization::FolderId>,
+    ),
     left: Option<EntryId>,
     right: Option<EntryId>,
 }
@@ -62,6 +71,7 @@ impl PlaylistDelta {
         // A modified timestamp alone is bookkeeping, not an authored edit.
         if old.is_empty()
             && new.is_empty()
+            && before.home == after.home
             && before.header.as_ref().map(|h| &h.name) == after.header.as_ref().map(|h| &h.name)
         {
             return None;
@@ -69,6 +79,7 @@ impl PlaylistDelta {
         Some(Self {
             id,
             headers: (before.header, after.header),
+            homes: (before.home, after.home),
             entries: (old.to_vec(), new.to_vec()),
             left: prefix.checked_sub(1).map(|i| a[i].id),
             right: a.get(a.len() - suffix).map(|e| e.id),
@@ -139,6 +150,29 @@ impl PlaylistDelta {
         if target.is_none() {
             let removed = db.execute("DELETE FROM playlists WHERE id=?1 AND NOT EXISTS(SELECT 1 FROM playlist_entries WHERE playlist_id=?1)",[self.id])?;
             ensure!(removed == 1, conflict);
+        }
+        let (expected_home, target_home) = dir.values(&self.homes.0, &self.homes.1);
+        // Creating or deleting a playlist changes ownership of the entire
+        // row, even when both captured snapshots placed it at the top level.
+        if expected.is_none() || target.is_none() || expected_home != target_home {
+            ensure!(
+                &current.home == expected_home,
+                "The playlist folder has changed."
+            );
+        }
+        if expected_home != target_home {
+            let before = store.organization()?;
+            let mut next = before.clone();
+            if let Some(id) = target_home {
+                ensure!(
+                    next.folder(*id).is_some(),
+                    "The playlist folder was removed."
+                );
+                next.homes.insert(self.id, *id);
+            } else {
+                next.homes.remove(&self.id);
+            }
+            store.replace_organization(&before, &next)?;
         }
         Ok(())
     }

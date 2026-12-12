@@ -21,7 +21,8 @@ use crate::{
     ui::theme::{Materials, materials, size},
 };
 use gpui_kit::{
-    component::{h_flex, v_flex},
+    assets::IconName,
+    component::{Icon, h_flex, v_flex},
     prelude::*,
     *,
 };
@@ -122,19 +123,27 @@ impl Browser {
                 let _ = browser.update(cx, |b, cx| b.open_disc_choice(route, w, cx));
             }
         };
-        // The whole release: a plain line of text.
-        let release_playback = entries.iter().find_map(|e| e.playback);
+        // Give the whole-release scope the same affordance as the disc choices.
         let whole = choice(("disc-choice", 0usize), &all, &m)
             .aria_label(format!("All {count} discs"))
             .group("disc-choice-all")
-            .h(px(24.))
+            .h(px(26.))
+            .px(px(6.))
+            .gap(px(5.))
             .flex()
             .items_center()
+            .when(all.current, |d| d.bg(m.control))
+            .hover(|d| d.bg(m.hover))
+            .child(
+                Icon::new(IconName::Layers)
+                    .size(px(size::ICON_SMALL))
+                    .text_color(m.text_muted),
+            )
             .text_size(px(size::text_small()))
             .child(name(
                 "All Discs",
                 all.current,
-                AncestorPlayback::new(release_playback, false),
+                AncestorPlayback::new(None, false),
                 "disc-choice-all",
                 &m,
             ))
@@ -172,16 +181,21 @@ impl Browser {
                     .group(group.clone())
                     .on_click(open(entry.choice.route.clone()));
                 match presentation {
-                    // Side by side the playing disc wears its marker on the disc,
-                    // so the number stays centered under it.
+                    // Keep the printed disc face intact; playback belongs with its label.
                     Presentation::Row => item
                         .flex()
                         .flex_col()
                         .items_center()
                         .gap(px(6.))
                         .text_size(px(size::label()))
-                        .child(playback.on_disc(disc, cx))
-                        .child(label)
+                        .child(disc)
+                        .child(
+                            h_flex()
+                                .items_center()
+                                .gap(px(3.))
+                                .child(label)
+                                .children(playback.marker(cx)),
+                        )
                         // An authored title would take the list; a tooltip
                         // here would only repeat the disc's name.
                         .into_any_element(),

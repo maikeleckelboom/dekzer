@@ -18,7 +18,7 @@ Standard density uses 14 px body text, 13 px secondary text, 12 px labels, 40 px
 
 ## Controls and focus
 
-- Browser headers identify their own location. Multiple panels share a tab strip. Actions belong to the panel, tab, row or application whose state they change. Prefer inline editing, contextual menus and non-modal surfaces.
+- Browser headers identify their own location. Multiple panels share a tab strip. Actions belong to the panel, tab, row or application whose state they change. Prefer inline editing, contextual menus and non-modal surfaces. Show work and state with the shared activity indicator, a name and a number. Words appear only for exceptions such as Paused or Storage full, and explanations belong in tooltips and accessible descriptions.
 - Show a useful empty state and its relevant action. Keep controls reachable with a keyboard and expose names, roles, selection, expansion and disabled states through UI Automation. Enter and Space activate the focused control while global playback shortcuts are bound. Escape dismisses transient surfaces and restores focus.
 - Ctrl+Z and redo replay session edits. A focused text editor handles its own undo. Mouse Back and Forward remain browser navigation.
 - Make motion short, interruptible and responsive to reduced-motion settings. Use physical-pixel alignment for waveform markers and divider tracking. A seek preview, cue and actual playhead must remain distinguishable.
@@ -27,10 +27,12 @@ Standard density uses 14 px body text, 13 px secondary text, 12 px labels, 40 px
 
 Library starts with Tracks, Releases, Artwork and Artists, followed by personal destinations. Files follows physical folders. Each browser preserves its own columns, filter, selection, expansion and navigation history. The track table follows the active view order. The musical tree uses verified relationships.
 
-A release page keeps its identity, artwork, available actions and disc selector together. The introduction sits beside or above its Tracks as space permits. A listener can request a single column. Preserve authored disc and CUE order. A playlist has its own identity and ordered occurrences. Collections and playlists can draw their visual identity from their music.
+A release page keeps its identity, artwork, available actions and disc selector together. The introduction sits beside or above its Tracks as space permits. A listener can request a single column. Preserve authored disc and CUE order. A playlist has its own identity and ordered occurrences. Collections and playlists can draw their visual identity from their music. Playlist folders, manual library order and pinned destinations belong to the catalog. Section order, disclosure and scroll belong to the panel. A pin keeps its target through a disconnected drive or a playlist undo. A removed target remains identifiable and can be unpinned.
+
+The window keeps one player bar below the workspace. Its Track, transport and master output stay in the same order as the window narrows. Keep the controls reachable by tightening spacing and truncating long titles. Reserve the same space for the cover while artwork loads or when it is missing. Panel changes leave playback and the queue uninterrupted.
 
 The seek slider is the default. The optional overview uses the same position, scope and seek command. A fitted overview stays still while the playhead moves. Panning interrupts follow. Independent Waveform panels can inspect detail while the player shows the whole program. Indicate the playing Track in its visible context and keep cue pads distinct from navigation.
 
 ## Next frontend work
 
-Editable collection names, finer personal organization, adaptive player presentations and calm contextual activity belong to Frontend & Adaptive Player. Verify changes in the real window with constrained sizes, independent panels, keyboard operation, silent playback and restoration. Exercise physical DPI configurations when available and record emulated scales separately. [Product roadmap](engineering/roadmap.md) · [Dock mechanics](../vendor/README.md)
+Verify changes in the real window with constrained sizes, independent panels, keyboard operation, silent playback and restoration. Exercise physical DPI configurations when available and record emulated scales separately. [Product roadmap](engineering/roadmap.md) · [Dock mechanics](../vendor/README.md)

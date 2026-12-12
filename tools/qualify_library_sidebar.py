@@ -7,6 +7,7 @@ import argparse
 import ctypes as C
 import json
 import os
+import sqlite3
 from pathlib import Path
 import sys
 import time
@@ -19,7 +20,7 @@ from qualify_settings import type_text, wait
 from qualify_music_browser import right_click
 from private_desktop import run
 from qualify_music_browser import browser_states, close, launch, layout_regions, profile, wait_for
-from qualify_spectrum import click_control, control_centers, find_window, screenshot
+from qualify_spectrum import click_control, control_centers, find_window, print_window, screenshot
 from ui_automation import MissingControl
 from ctypes import wintypes as W
 
@@ -32,6 +33,11 @@ def library_state(profile_path):
             yield from walk(child)
     workspace = json.loads(profile_path.read_text(encoding="utf-8"))
     return next(state for region in layout_regions(workspace["layout"]) for state in walk(region))
+
+
+def organization(profile):
+    with sqlite3.connect((profile / "dekzer-library.sqlite3").as_uri() + "?mode=ro", uri=True) as db:
+        return json.loads(db.execute("SELECT arrangement FROM personal_organization WHERE id=1").fetchone()[0])
 
 
 def present(process, label):
@@ -49,11 +55,44 @@ def hover(hwnd, target):
     C.windll.user32.SendMessageW(hwnd, 0x200, 0, (p.y << 16) | (p.x & 0xffff))
 
 
-def press_revealed(process, label):
+def press_revealed(process, label, *, outer_edge=False):
     """An open section shows its disclosure under the pointer: hover, then press."""
     hwnd, target = wait_for(process, label)
-    hover(hwnd, target)
-    time.sleep(0.25)
+    if label.startswith("Browse "):
+        click_control(hwnd, target)
+        return hwnd
+
+    # The slot can move after a section collapses. Resolve the bounds before
+    # hovering so a slow UI Automation query cannot outlive the painted glyph.
+    def revealed():
+        nonlocal target
+        left, top, width, height = control_rects(hwnd, [label])[0]
+        center = W.POINT(left + width // 2, top + height // 2)
+        # UI Automation rounds the center and the rectangle independently.
+        stable = abs(target.x - center.x) <= 1 and abs(target.y - center.y) <= 1
+        target = center
+        if not stable:
+            return None
+        point = W.POINT(left + width - 3, center.y) if outer_edge else center
+        frame = W.RECT()
+        if C.windll.dwmapi.DwmGetWindowAttribute(hwnd, 9, C.byref(frame), C.sizeof(frame)):
+            C.windll.user32.GetWindowRect(hwnd, C.byref(frame))
+        x, y = center.x - frame.left, center.y - frame.top
+        radius = round(6 * C.windll.user32.GetDpiForWindow(hwnd) / 96)
+
+        def painted():
+            # GPUI suppresses repeated mouse moves at the same position.
+            # Approach the target inside its slot and click only once visible.
+            hover(hwnd, W.POINT(center.x - 2, center.y))
+            hover(hwnd, point)
+            icon = print_window(hwnd).crop((x - radius, y - radius, x + radius, y + radius))
+            low, high = icon.convert("L").getextrema()
+            return high - low > 40
+
+        return point if wait(painted, timeout=0.6) else None
+
+    target = wait(revealed)
+    assert target is not None, label
     click_control(hwnd, target)
     return hwnd
 
@@ -123,12 +162,7 @@ def journey(exe, test_exe, output):
 
         # The outer padding of the playlist button creates a playlist while
         # the Collections overview stays open. Escape finishes the name edit.
-        # Measure again: rows above may have loaded since. The pointer
-        # reveals the button before it presses it.
-        x, y, width, height = control_rects(hwnd, ["New Playlist"])[0]
-        hover(hwnd, W.POINT(x + width - 3, y + height // 2))
-        time.sleep(0.25)
-        click_control(hwnd, W.POINT(x + width - 3, y + height // 2))
+        press_revealed(process, "New Playlist", outer_edge=True)
         wait_for(process, "Playlist name")
         press(hwnd, 0x1B)
 
@@ -208,8 +242,8 @@ def journey(exe, test_exe, output):
                  min_y=playlist_header["y"] + playlist_header["height"])
         move_row("Browse Playlists", "Browse Collections", "before")
         assert wait(lambda: library_state(output / "workspace-v1.json").get("playlists_first"))
-        ordered = library_state(output / "workspace-v1.json")
-        assert ordered["collections"][0] == root and len(ordered["playlists"]) == 2, ordered
+        ordered = organization(output)
+        assert ordered["collections"][0] == root and len(ordered["order"]) == 2, ordered
         screenshot(hwnd, output / "organized.png")
     finally:
         close(process)
@@ -229,9 +263,134 @@ def journey(exe, test_exe, output):
         assert (output / "Reference Library").is_dir()
     finally:
         close(process)
+    results.update(folders(exe, output))
+    results.update(pins_and_collapsed_create(exe, output))
     results.update(collection_alias_and_order=True, group_order=True, playlist_order=True, collapse_persisted=True, overview_without_toggle=True, playback_continued=True,
                    keyboard_disclosure=True)
     (output / "result.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
+
+
+def folders(exe, output):
+    """A folder takes a dropped playlist, closes over it across a restart, and
+    hands it back to the top level when removed."""
+    process = launch(exe, output)
+    try:
+        hwnd, header = wait_for(process, "Browse Playlists")
+        right_click(hwnd, header)
+        click_control(hwnd, wait_for(process, "New Folder")[1])
+        wait_for(process, "Folder name")
+        modified_key(hwnd, 0x11, 0x41)
+        type_text(hwnd, "Sets")
+        press(hwnd, 0x0D)
+        hwnd, folder = wait_for(process, "Sets")
+        start = wait_for(process, "Evening Session")[1]
+        x, y, width, height = control_rects(hwnd, ["Sets"])[0]
+        end = W.POINT(x + width // 2, y + height // 2)
+        path = [W.POINT(start.x + (end.x-start.x)*i//16, start.y + (end.y-start.y)*i//16)
+                for i in range(1, 17)]
+        def into(index, _):
+            if index == len(path) - 1:
+                screenshot(hwnd, output / "folder-drop.png")
+        drag(hwnd, start, path, step=into)
+        assert wait(lambda: organization(output).get("homes"))
+        time.sleep(0.3)
+        screenshot(hwnd, output / "folder-open.png")
+        names = named_controls(hwnd)
+        def text_x(label):
+            return next(c for c in names if c["name"] == label and c["kind"] == "Button")
+        # The held playlist sits beneath its folder.
+        assert text_x("Evening Session")["y"] > text_x("Sets")["y"]
+        click_control(hwnd, wait_for(process, "Sets")[1])
+        assert wait(lambda: not present(process, "Evening Session"))
+        screenshot(hwnd, output / "folder-closed.png")
+    finally:
+        close(process)
+    state = library_state(output / "workspace-v1.json")
+    (folder,) = organization(output)["folders"]
+    assert folder["name"] == "Sets" and state["folders_closed"] == [folder["id"]], state
+    assert list(organization(output)["homes"].values()) == [folder["id"]], state
+
+    process = launch(exe, output)
+    try:
+        hwnd, target = wait_for(process, "Sets")
+        assert not present(process, "Evening Session"), "A closed folder reopened on restart"
+        # The keyboard opens a folder: Right expands it in place.
+        control_rects(hwnd, ["Sets"], focus=True)
+        press(hwnd, 0x27)
+        wait_for(process, "Evening Session")
+        right_click(hwnd, wait_for(process, "Sets")[1])
+        click_control(hwnd, wait_for(process, "Remove Folder")[1])
+        assert wait(lambda: not present(process, "Sets"))
+        wait_for(process, "Evening Session")
+        screenshot(hwnd, output / "folder-removed.png")
+    finally:
+        close(process)
+    state = organization(output)
+    assert not state.get("folders") and not state.get("homes"), state
+    return dict(folder_drop=True, folder_closed_restored=True, folder_removed_keeps_playlists=True)
+
+
+def pins_and_collapsed_create(exe, output):
+    app = launch(exe, output)
+    try:
+        hwnd = press_revealed(app, "Collapse Playlists")
+        wait_for(app, "Expand Playlists")
+        press_revealed(app, "New Playlist")
+        wait_for(app, "Playlist name")
+        modified_key(hwnd, 0x11, ord("A"))
+        type_text(hwnd, "After Hours")
+        press(hwnd, 0x0D)
+        wait_for(app, "After Hours")
+        for source in ("After Hours", "Studio archive"):
+            right_click(hwnd, wait_for(app, source)[1])
+            click_control(hwnd, wait_for(app, "Pin to Library")[1])
+            wait_for(app, "Pinned " + source)
+        right_click(hwnd, wait_for(app, "Pinned Studio archive")[1])
+        click_control(hwnd, wait_for(app, "Move Up")[1])
+        def names():
+            return [p["name"] for p in organization(output)["pins"]]
+        assert wait(lambda: names() == ["Studio archive", "After Hours"])
+        click_control(hwnd, wait_for(app, "Dekzer menu")[1])
+        click_control(hwnd, wait_for(app, "Undo Reorder Sidebar")[1])
+        assert wait(lambda: names() == ["After Hours", "Studio archive"])
+        screenshot(hwnd, output / "pinned.png")
+    finally:
+        close(app)
+    # A different presentation of the same catalog has its own layout and
+    # restores exactly the same ordered pins.
+    app = launch(exe, output, profile(None, 1000))
+    try:
+        hwnd, _ = wait_for(app, "Pinned After Hours")
+        wait_for(app, "Pinned Studio archive")
+    finally:
+        close(app)
+    fixture = output / "Reference Library"
+    disconnected = output / "Disconnected"
+    fixture.rename(disconnected)
+    try:
+        app = launch(exe, output)
+        try:
+            hwnd = wait_for(app)
+            wait_for(app, "Pinned Studio archive, Offline", role="Button")
+            right_click(hwnd, wait_for(app, "Studio archive", role="Button")[1])
+            click_control(hwnd, wait_for(app, "Remove from Library…", role="MenuItem")[1])
+            click_control(hwnd, wait_for(app, "Remove from Library", role="Button")[1])
+            wait_for(app, "Pinned Studio archive, Removed", role="Button")
+            click_control(hwnd, wait_for(app, "Dekzer menu")[1])
+            undo = next(r["name"] for r in named_controls(hwnd) if r["name"].startswith("Undo Remove"))
+            click_control(hwnd, wait_for(app, undo)[1])
+            wait_for(app, "Pinned Studio archive, Offline", role="Button")
+        finally:
+            close(app)
+    finally:
+        disconnected.rename(fixture)
+    app = launch(exe, output)
+    try:
+        wait_for(app, "Pinned Studio archive", role="Button")
+    finally:
+        close(app)
+    return dict(collapsed_create=True, pin_undo=True, pins_across_workspaces=True,
+                offline_removed_and_restored=True)
 
 
 if __name__ == "__main__":
@@ -250,4 +409,4 @@ if __name__ == "__main__":
             raise
     else:
         run([sys.executable, "-B", str(Path(__file__).resolve()), str(args.exe), str(args.test_exe),
-             str(args.output), "--worker"], 150)
+             str(args.output), "--worker"], 240)

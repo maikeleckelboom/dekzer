@@ -287,10 +287,7 @@ impl SkinState {
     }
     /// The width a row of controls below a pane's header may take.
     fn row_width(&self, node: NodeId) -> Option<f32> {
-        self.extents
-            .borrow()
-            .get(&node)
-            .map(|(_, w)| f32::from(*w) - crate::ui::theme::size::INSET)
+        self.extents.borrow().get(&node).map(|(_, w)| f32::from(*w))
     }
     /// An item dragged over `panel`'s tab: open the tab once it rests there.
     /// Hovering alone never changes anything but which tab is shown.
@@ -532,14 +529,15 @@ impl TabGroupRenderer for Tabs {
                 };
             let gap = window.pixel_snap(px(tabs::SPACING));
             let labels = tabs::TabLabels::new(&tabs, gap);
-            // Beside a corner cluster, a strip that would hide some of its
-            // tabs moves below the cluster, onto a row of its own the full
-            // width of the pane. The top row stays the window's caption.
-            let beside = labels.fit(
-                (size.width - lead - trail - trailing).max(px(0.)),
-                |width| window.pixel_snap(px(width)),
-            );
-            let wanted = lead + trail > px(0.) && beside.overflow;
+            // Beside a corner cluster a strip shows every label whole, or it
+            // moves below the cluster onto a row of its own the full width of
+            // the pane, where its labels may shorten. The top row stays the
+            // window's caption. A strip below returns only with room to spare,
+            // so a resize at the threshold never flips it back and forth.
+            let budget = (size.width - lead - trail - trailing).max(px(0.));
+            let beside = labels.fit(budget, |width| window.pixel_snap(px(width)));
+            let wanted = lead + trail > px(0.)
+                && !labels.fits_whole(budget, below, |width| window.pixel_snap(px(width)));
             if wanted != below && state.set_strip_below(node, wanted) {
                 state.relayout(&group, window, cx);
             }
@@ -560,6 +558,10 @@ impl TabGroupRenderer for Tabs {
                 .map(|&(ix, natural)| {
                     let width = widths.tab(natural);
                     let compact_width = (width < natural).then_some(width);
+                    // Short of its reserved close slot only, a label stays
+                    // whole and the close button rises over the tab's end.
+                    let snug = compact_width.is_some()
+                        && width + tabs::close_room(|w| window.pixel_snap(px(w))) >= natural;
                     (
                         ix,
                         tab(
@@ -568,6 +570,7 @@ impl TabGroupRenderer for Tabs {
                             &state,
                             width,
                             compact_width,
+                            snug,
                             TabStyle::Strip,
                             surface,
                             cx,
@@ -1032,6 +1035,10 @@ fn pane_header(
     let caption = state.caption(node);
     let (lead, trail) = state.reserves(Corner::Pane(node), window);
     let surface = m.canvas;
+    // In the window's top row a header is part of the one chrome band that
+    // runs across the window, and the pane's name is a tab connected to its
+    // surface, as in a strip. Below it a header continues its panel's surface.
+    let band = if caption { m.chrome } else { surface };
     let pane = panel_of(&group.panels()[ix]);
     let style = if !renaming
         && pane
@@ -1039,6 +1046,8 @@ fn pane_header(
             .is_some_and(|p| p.read(cx).content.names_itself())
     {
         TabStyle::Controls
+    } else if caption {
+        TabStyle::Strip
     } else {
         TabStyle::Identity
     };
@@ -1114,7 +1123,7 @@ fn pane_header(
             .h(header)
             .flex_shrink_0()
             .items_center()
-            .bg(surface)
+            .bg(band)
             .when(caption, |d| d.window_control_area(WindowControlArea::Drag))
             .child(div().w(lead).h_full().flex_shrink_0())
             .child(
@@ -1126,7 +1135,9 @@ fn pane_header(
                         *measured.borrow_mut() = rects.into_iter().map(|r| (ix, r)).collect();
                     })
                     .when(style != TabStyle::Controls && !name_below, |strip| {
-                        strip.child(tab(&group, ix, &state, width, compact, style, surface, cx))
+                        strip.child(tab(
+                            &group, ix, &state, width, compact, false, style, surface, cx,
+                        ))
                     }),
             )
             .child(controls.unwrap_or_else(|| {
@@ -1199,20 +1210,17 @@ fn controls_row(
     cx: &mut App,
 ) -> Option<AnyElement> {
     let m = *materials(cx);
-    let context = HeaderContext::plain(width);
-    let inset = if pane.read(cx).content.names_itself() {
+    let inset = if name.is_some() || pane.read(cx).content.names_itself() {
         0.
     } else {
         crate::ui::theme::size::INSET
     };
-    let controls = panel_controls(pane, context, window, cx);
-    if name.is_none() && controls.is_none() {
-        return None;
-    }
+    let mut leading = inset;
     let name = name.map(|(group, state)| {
         let ix = group.active_ix();
         let natural = tabs::label_width(group, ix, window, cx);
         let width = width.map_or(natural, |w| natural.min(px(w) / 2.));
+        leading = f32::from(width);
         let compact = (width < natural).then_some(width);
         tab(
             group,
@@ -1220,17 +1228,25 @@ fn controls_row(
             state,
             width,
             compact,
+            false,
             TabStyle::Identity,
             m.canvas,
             cx,
         )
     });
+    // A name moved out from under the caption shares this row with the
+    // controls. Report only the space remaining beside that tab.
+    let context = HeaderContext::plain(width.map(|w| (w - leading).max(0.)));
+    let controls = panel_controls(pane, context, window, cx);
+    if name.is_none() && controls.is_none() {
+        return None;
+    }
     Some(
         h_flex()
             .w_full()
             .h(px(crate::ui::theme::metrics().header))
             .flex_shrink_0()
-            .when(name.is_none(), |d| d.pl(px(inset)))
+            .pl(px(inset))
             .items_center()
             .bg(m.canvas)
             .children(name)
@@ -1384,6 +1400,7 @@ fn tab(
     state: &Rc<SkinState>,
     width: Pixels,
     compact_width: Option<Pixels>,
+    snug: bool,
     style: TabStyle,
     surface: Hsla,
     cx: &mut App,
@@ -1428,10 +1445,16 @@ fn tab(
     };
     let close_click = close.clone();
     let editing = renaming.is_some();
-    let compact = compact_width.is_some();
+    let compact = compact_width.is_some() && !snug;
     // Keep at least three ems for the name when the strip compresses a tab.
     let fits_close = compact_width
         .is_none_or(|width| width >= tabs::tab_width(px(3. * crate::ui::theme::size::text()), px));
+    // What shows behind a close button that rises over a snug tab's end.
+    let backing = if style == TabStyle::Strip && selected {
+        surface
+    } else {
+        m.chrome.blend(m.hover)
+    };
     let label_element = match renaming {
         Some(input) => {
             let pane = pane.clone();
@@ -1537,6 +1560,14 @@ fn tab(
                     .items_center()
                     .justify_center()
                     .rounded(px((crate::ui::theme::size::radius() - 2.).max(0.)))
+                    .when(snug, |d| {
+                        d.absolute()
+                            .right(px(TAB_END))
+                            .top(px(
+                                (crate::ui::theme::metrics().header - TAB_CLOSE) / 2. - 1.
+                            ))
+                            .bg(backing)
+                    })
                     .hover(|d| d.bg(m.control_hover))
                     // Shown only while the pointer is over the tab, always in
                     // the same place. Its space stays reserved, so the label

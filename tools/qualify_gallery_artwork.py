@@ -43,9 +43,13 @@ def journey(exe, test_exe, output):
         def gallery_report():
             result = subprocess.run([exe.with_name("dekzer-cli.exe"), "artwork-gallery", database, member, "release"],
                                     text=True, capture_output=True)
-            if result.returncode and "collection scan is required" in result.stderr:
-                return None
-            result.check_returncode()
+            if result.returncode:
+                # The read spans discovery and a binding check. An in-flight
+                # native edit can invalidate that snapshot before it returns.
+                if any(reason in result.stderr for reason in
+                       ("collection scan is required", "Gallery binding changed")):
+                    return None
+                raise RuntimeError(f"Reading the release gallery failed: {result.stderr.strip()}")
             return json.loads(result.stdout)
 
         gallery = until(gallery_report, timeout=60, message="completed startup collection scan")
@@ -118,7 +122,7 @@ def journey(exe, test_exe, output):
         click(app, "Save")
         def ordered_paths():
             report = gallery_report()
-            return [report["assets"][i]["path"] for i in report["booklet"]]
+            return [report["assets"][i]["path"] for i in report["booklet"]] if report else []
         until(lambda: ordered_paths()[:2] == [second.name, first.name], message="saved booklet order")
         click(app, "Dekzer menu")
         click(app, "Undo Arrange Booklet")

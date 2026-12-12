@@ -20,7 +20,10 @@ use crate::browse::collection::ReleaseLayout as Preference;
 /// a listener can make it, the narrowest the default keeps before the page
 /// becomes one column, and the widest.
 const SIDE_MIN: f32 = 240.;
-const SIDE_DEFAULT_MIN: f32 = 288.;
+const SIDE_DEFAULT_MIN: f32 = 256.;
+/// The listing already stacks artist credits below this width. Reserve room
+/// for its number, title, action and time in that composition.
+const TRACK_MIN: f32 = 384.;
 const SIDE_MAX: f32 = 560.;
 /// The identity's width until the listener chooses one. It does not follow
 /// the page, so resizing the window gives and takes from the tracks alone.
@@ -36,7 +39,7 @@ fn side_width(width: f32, preference: Preference, chosen: Option<f32>, scale: f3
     if preference == Preference::Single {
         return None;
     }
-    let tracks = LISTING_ARTIST_COLUMN * scale;
+    let tracks = TRACK_MIN * scale;
     let floor = chosen.map_or(SIDE_DEFAULT_MIN, |c| c.clamp(SIDE_MIN, SIDE_DEFAULT_MIN)) * scale;
     let wanted = chosen.unwrap_or(SIDE_DEFAULT) * scale;
     (width >= floor + tracks)
@@ -48,9 +51,7 @@ fn side_range(width: f32, scale: f32) -> (f32, f32) {
     let min = SIDE_MIN * scale;
     (
         min,
-        (width - LISTING_ARTIST_COLUMN * scale)
-            .min(SIDE_MAX * scale)
-            .max(min),
+        (width - TRACK_MIN * scale).min(SIDE_MAX * scale).max(min),
     )
 }
 
@@ -925,12 +926,12 @@ mod tests {
     #[test]
     fn columns_yield_to_the_track_measure_and_restore_the_requested_layout() {
         for scale in [0.92, 1., 1.14] {
-            assert!(side_width(600., Preference::Automatic, None, scale).is_none());
+            assert!(side_width(560., Preference::Automatic, None, scale).is_none());
             let side = side_width(1200., Preference::Automatic, None, scale).unwrap();
-            assert!(1200. - side >= super::LISTING_ARTIST_COLUMN * scale);
+            assert!(1200. - side >= super::TRACK_MIN * scale);
         }
         // Automatic keeps one breakpoint, whatever the release is called.
-        let breakpoint = 288. + super::LISTING_ARTIST_COLUMN;
+        let breakpoint = super::SIDE_DEFAULT_MIN + super::TRACK_MIN;
         assert!(side_width(breakpoint - 1., Preference::Automatic, None, 1.).is_none());
         assert!(side_width(breakpoint, Preference::Automatic, None, 1.).is_some());
         // The default does not follow the page, so a wider window widens
@@ -954,12 +955,12 @@ mod tests {
         assert_eq!(side(2400., 400.), Some(400.));
         // A narrower page takes from the identity down to the default's
         // floor, then becomes one column at the same width as before.
-        assert_eq!(side(900., 400.), Some(380.));
-        assert_eq!(side(808., 400.), Some(288.));
-        assert_eq!(side(807., 400.), None);
+        assert_eq!(side(900., 400.), Some(400.));
+        assert_eq!(side(640., 400.), Some(256.));
+        assert_eq!(side(639., 400.), None);
         // A narrow choice keeps two columns on narrower pages.
         assert_eq!(side(800., 240.), Some(240.));
-        assert_eq!(side(759., 240.), None);
+        assert_eq!(side(623., 240.), None);
         // Restoring room restores the choice.
         assert_eq!(side(1200., 240.), Some(240.));
     }

@@ -10,12 +10,12 @@ from pathlib import Path
 import numpy as np
 
 import capture_reference_workspaces as native
-from capture_interface import accessibility, modified_key
+from capture_interface import modified_key
 from private_desktop import run, verify_worker
-from qualify_music_browser import click, close, panel, register_fixture, tabs, wait_for
+from qualify_music_browser import click, close, panel, register_fixture, right_click, tabs, wait_for
 from qualify_settings import choice, middle, selected_choice, type_text
 from qualify_spectrum import click_control
-from qualify_transport import SLIDER, TOGGLE, choose, control, position, screen, value, wait
+from qualify_transport import SLIDER, TOGGLE, control, position, screen, value, wait
 
 
 def journey(exe, out):
@@ -62,15 +62,35 @@ def journey(exe, out):
         wait_for(app, "Back to Workspace")
 
         def geometry(label):
-            rows = {r["name"]: r for r in native.named_controls(hwnd)}
+            controls = native.named_controls(hwnd)
+            assert sum(r["name"] == "Player bar" for r in controls) == 1
+            rows = {r["name"]: r for r in controls}
             slot, play = rows["Player bar"], rows["Pause"]
             (out / (label + "-controls.json")).write_text(json.dumps(list(rows.values()), indent=2))
             native.capture(hwnd, out / (label + ".png"))
             clocks = [next(r for r in rows.values() if r["name"] == name or r["name"].startswith(name + " "))
                       for name in ("Elapsed", "Duration")]
-            assert all(slot["y"] < r["y"] and r["y"] + r["height"] <= slot["y"] + slot["height"]
-                       for r in [play, *clocks])
-            assert abs((2 * play["x"] + play["width"]) - (2 * slot["x"] + slot["width"])) <= 3
+            # A long title and hour clocks must leave every control in the bar,
+            # including both playback modes and the entire master fader.
+            buttons = [rows[name] for name in (
+                "Show playing artwork in panel", "Go to Playing Track", "Add to Favorites",
+                "Now Playing actions", "Shuffle off", "Previous", "Pause", "Next",
+                "Repeat all", "Mute", "Volume")]
+            for r in [*buttons, *clocks]:
+                assert slot["x"] <= r["x"] < r["x"] + r["width"] <= slot["x"] + slot["width"], (label, r)
+                assert slot["y"] < r["y"] < r["y"] + r["height"] <= slot["y"] + slot["height"], (label, r)
+            for left, right in zip(buttons, buttons[1:]):
+                assert left["x"] + left["width"] <= right["x"], (label, left, right)
+            # At minimum width the title takes the space left by the fixed
+            # master. Play stays centered on the deck between the clocks.
+            center = 2 * play["x"] + play["width"]
+            assert abs(center - (clocks[0]["x"] + clocks[1]["x"] + clocks[1]["width"])) <= 3
+            if label == "wide-slider":
+                assert abs(center - (2 * slot["x"] + slot["width"])) <= 3
+            else:
+                assert center > 2 * slot["x"] + slot["width"]
+            assert rows["Now Playing actions"]["x"] + rows["Now Playing actions"]["width"] <= clocks[0]["x"]
+            assert clocks[1]["x"] + clocks[1]["width"] <= rows["Mute"]["x"]
             assert all(r["height"] <= 22 * notes["dpi"] / 96 for r in clocks)
             assert "1:17:45" in clocks[1]["name"] or value(hwnd, clocks[1]["name"]).endswith("1:17:45")
             clearance = play["y"] - slot["y"]
@@ -89,13 +109,21 @@ def journey(exe, out):
             assert clearance >= play["height"] / 3 - 1, (label, clearance, play)
             if label == "compact-slider":
                 assert clearance <= play["height"] / 3 + 3, clearance
-                scope = accessibility(hwnd, ["Track scope"])["Track scope"]
-                assert not scope["enabled"] and scope["toggle"] == "Off", scope
+                assert "Track scope" not in rows
             notes[label] = dict(slot=slot, play=play, clocks=clocks)
 
+        native.resize(hwnd, 1280, 680)
+        assert wait(lambda: control(hwnd, "Player bar")["width"] >= 1200 * notes["dpi"] / 96)
+        geometry("wide-slider")
+        native.resize(hwnd, 720, 460)
+        assert wait(lambda: control(hwnd, "Player bar")["width"] <= 721 * notes["dpi"] / 96)
         geometry("compact-slider")
         bar = control(hwnd, SLIDER)
-        choose(app, hwnd, screen(bar["x"] + bar["width"] / 2, bar["y"] + bar["height"] / 2), TOGGLE)
+        right_click(hwnd, middle(bar))
+        wait_for(app, "Track", role="MenuItem")
+        assert not any(c["kind"] == "MenuItem" and c["name"].startswith("Full ")
+                       for c in native.named_controls(hwnd))
+        click(app, TOGGLE, role="MenuItem")
         assert wait(lambda: not control(hwnd, SLIDER))
         geometry("compact-overview")
 

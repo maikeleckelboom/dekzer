@@ -1,5 +1,4 @@
 use super::*;
-use crate::ui::theme::Materials;
 use crate::waveform::overview::{StripFrame, StripSurface, Surface};
 use audio_core::queue::OccurrenceId;
 use audio_core::scrub::{End as ScrubEnd, Gesture};
@@ -324,7 +323,6 @@ impl Player {
         if self.generation != generation {
             return;
         }
-        let previous_timeline = self.presented_timeline();
         let structural = matches!(
             event,
             Update::Program(_) | Update::NoOverview(_) | Update::Changed | Update::Failed(_)
@@ -384,8 +382,7 @@ impl Player {
             Update::Changed => self.request_wave(),
             Update::Detail => {
                 if self.visible {
-                    if self.presented_timeline() == Timeline::Waveform && self.camera.view.span < 1.
-                    {
+                    if self.timeline() == Timeline::Waveform && self.camera.view.span < 1. {
                         App::notify(cx, self.wave_strip.entity_id());
                     }
                     cx.emit(PlayerEvent::WaveEvidence);
@@ -394,7 +391,6 @@ impl Player {
             }
         }
         if self.visible {
-            let structural = structural || self.presented_timeline() != previous_timeline;
             cx.emit(if structural {
                 PlayerEvent::WaveChanged
             } else {
@@ -402,7 +398,7 @@ impl Player {
             });
             if structural {
                 cx.notify();
-            } else if self.presented_timeline() == Timeline::Waveform {
+            } else if self.timeline() == Timeline::Waveform {
                 App::notify(cx, self.wave_strip.entity_id());
             }
         }
@@ -598,7 +594,7 @@ impl Player {
             seek.preview = available.then_some(fraction);
             #[cfg(windows)]
             if first
-                && self.presented_timeline() == Timeline::Waveform
+                && self.timeline() == Timeline::Waveform
                 && let Some(fraction) = seek.preview
             {
                 // The input can arrive before an already queued scene is presented.
@@ -611,7 +607,7 @@ impl Player {
             }
             self.scrub = Some(seek);
         }
-        match self.presented_timeline() {
+        match self.timeline() {
             Timeline::Waveform => self
                 .wave_strip
                 .read(cx)
@@ -642,7 +638,7 @@ impl Player {
         else {
             return false;
         };
-        let camera = match self.presented_timeline() {
+        let camera = match self.timeline() {
             Timeline::Slider => camera::Camera::default(),
             Timeline::Waveform => self.camera,
         };
@@ -813,88 +809,45 @@ impl Player {
             .or_else(|| self.program.as_ref()?.limitation.as_deref())
     }
 
-    /// One slot in either perspective, including while program membership resolves.
-    pub(super) fn scope_toggle(&self, size: f32, m: &Materials, cx: &Context<Self>) -> Button {
-        let overview = self.overview();
-        let full = self.disc_view();
-        let enabled = overview.is_some_and(|o| o.enabled);
-        let label = overview.map_or("Track", |o| o.label);
-        // The toggle names what a click shows, with its keys; a scope that
-        // cannot be shown says why instead.
-        let unavailable = match overview {
-            None => Some("Track timeline".to_owned()),
-            Some(o) if !enabled => {
-                Some(o.unavailable_tip(self.scope_reason(), self.program.is_none()))
-            }
-            Some(_) => None,
-        };
-        let show = if full {
-            "Show Track".to_owned()
-        } else {
-            format!("Show {label}")
-        };
-        Button::new("timeline-scope")
-            .ghost()
-            .xsmall()
-            .size(px(size))
-            .p_0()
-            .key_context("PanelIconButton")
-            .toggled(full)
-            .disabled(!enabled)
-            .icon(
-                Icon::new(if full {
-                    IconName::Disc3
-                } else {
-                    IconName::Music
-                })
-                .size(px(15.))
-                .text_color(if full { m.accent } else { m.text_faint }),
-            )
-            .accessibility_id("timeline-scope")
-            .accessibility_label(format!("{} scope", if full { label } else { "Track" }))
-            .map(|b| match unavailable {
-                Some(tip) => b.tooltip(tip),
-                None => b.tooltip_with_action(
-                    show,
-                    &crate::playback::player::TogglePlaybackScope,
-                    Some("Dekzer"),
-                ),
-            })
-            .on_click(cx.listener(move |p, _, _, cx| p.set_perspective(!full, cx)))
-    }
-
     /// The timeline's own menu: its scope and how it is drawn.
     pub(super) fn timeline_items(player: &Entity<Player>, menu: PopupMenu, cx: &App) -> PopupMenu {
         let p = player.read(cx);
         let full = p.disc_view();
         let waveform = p.timeline == Timeline::Waveform;
-        let menu =
-            match p.overview() {
-                Some(overview) => {
-                    let (track, program) = (player.downgrade(), player.downgrade());
-                    menu.item(PopupMenuItem::new("Track").checked(!full).on_click(
-                        move |_, _, cx| {
-                            let _ = track.update(cx, |p, cx| p.set_perspective(false, cx));
-                        },
-                    ))
-                    .item(
-                        PopupMenuItem::new(overview.label)
-                            .checked(full)
-                            .disabled(!overview.enabled)
-                            .on_click(move |_, _, cx| {
-                                let _ = program.update(cx, |p, cx| p.set_perspective(true, cx));
-                            }),
-                    )
-                    .separator()
+        let mut menu = menu;
+        if p.status.track.is_some() {
+            let track = player.downgrade();
+            menu = menu.item(PopupMenuItem::new("Track").checked(!full).on_click(
+                move |_, _, cx| {
+                    let _ = track.update(cx, |p, cx| p.set_perspective(false, cx));
+                },
+            ));
+            if let Some(overview) = p.overview() {
+                let program = player.downgrade();
+                menu = menu.item(
+                    PopupMenuItem::new(overview.label)
+                        .checked(full)
+                        .disabled(!overview.enabled)
+                        .on_click(move |_, _, cx| {
+                            let _ = program.update(cx, |p, cx| p.set_perspective(true, cx));
+                        }),
+                );
+                if !overview.enabled {
+                    menu =
+                        menu.label(overview.unavailable_tip(p.scope_reason(), p.program.is_none()));
                 }
-                None => menu,
-            };
+            }
+            menu = menu.separator();
+        }
         let toggle = player.downgrade();
         menu.item(
             PopupMenuItem::new("Show Overview Waveform")
                 .checked(waveform)
-                .on_click(move |_, _, cx| {
+                .on_click(move |_, window, cx| {
                     let _ = toggle.update(cx, |p, cx| {
+                        if p.status.track.is_some() {
+                            p.timeline_focus.focus(window, cx);
+                        }
                         p.set_timeline(
                             if waveform {
                                 Timeline::Slider
@@ -1100,8 +1053,33 @@ impl Player {
         let zoomed = !self.camera.is_fit();
         let hover_move = hover.clone();
         let hover_leave = hover.clone();
+        let ready = self
+            .visible_wave_segment()
+            .and_then(|(i, _)| self.shapes.get(i))
+            .is_some_and(|s| !s.track.facts().is_empty());
         wave.when(active, |d| {
-            d.child(cursor)
+            d.when(ready, |d| d.child(cursor))
+                .when(!ready, |d| {
+                    let message = if self.unavailable.is_some() || self.overview_unprepared() {
+                        "Waveform unavailable"
+                    } else {
+                        "Preparing waveform…"
+                    };
+                    d.child(
+                        div()
+                            .id("overview-status")
+                            .role(Role::Status)
+                            .aria_label(message)
+                            .absolute()
+                            .inset_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_size(px(crate::ui::theme::size::label()))
+                            .text_color(m.text_muted)
+                            .child(message),
+                    )
+                })
                 .children(pointer.and_then(|pointer| {
                     self.strip_cue(pointer).and_then(|row| {
                         hover.label(row, self.cue_label(row), self.seek_bounds.get(), pointer, m)
@@ -1364,7 +1342,7 @@ impl WaveStrip {
             return false;
         };
         let p = player.read(cx);
-        if !p.visible || p.presented_timeline() != Timeline::Waveform || p.status.track.is_none() {
+        if !p.visible || p.timeline() != Timeline::Waveform || p.status.track.is_none() {
             return false;
         }
         let place = self.cursor.borrow_mut().place(p.wave_track().as_ref(), now);

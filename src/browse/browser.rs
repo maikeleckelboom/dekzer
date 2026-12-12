@@ -1139,11 +1139,6 @@ impl Browser {
             Grouping::Releases
         };
         let sections = Sections::new(groups, grouping);
-        let only_folders = !self.busy
-            && self.query.is_empty()
-            && !self.subfolders
-            && self.folder_count > 0
-            && self.raw.iter().flatten().next().is_none();
         let empty: SharedString = if self.busy {
             if self.slow {
                 "Opening folder…".into()
@@ -1154,12 +1149,8 @@ impl Browser {
             crate::browse::table::NO_MATCHES.into()
         } else if self.notice.is_some() && self.raw.is_empty() && self.folder_count == 0 {
             SharedString::default()
-        } else if only_folders {
-            "No recordings in this folder".into()
-        } else if self.subfolders {
-            "No supported recordings in this folder or its subfolders".into()
         } else {
-            "No supported recordings in this folder".into()
+            "No tracks".into()
         };
         let active = self.active;
         self.table.update(cx, |t, cx| {
@@ -1210,7 +1201,6 @@ impl Browser {
                     search: self.query.clone(),
                 });
             t.delegate_mut().empty = empty;
-            t.delegate_mut().offer_subfolders = only_folders;
             t.delegate_mut().offer_library = false;
             t.delegate_mut().unreadable = self.unreadable.clone();
             if discovered {
@@ -1246,8 +1236,10 @@ impl Browser {
             let selected = table
                 .selected_row()
                 .and_then(|i| table.delegate().key_at(i));
-            let viewport = crate::browse::table::Viewport::capture(table, height, |i| {
-                table.delegate().key_at(i)
+            let viewport = table.delegate().held.clone().unwrap_or_else(|| {
+                crate::browse::table::Viewport::capture(table, height, |i| {
+                    table.delegate().key_at(i)
+                })
             });
             table.delegate_mut().empty = empty.into();
             if table.delegate().directory_label != label {
@@ -1258,7 +1250,7 @@ impl Browser {
             let height = table.delegate().row_height();
             let ix = selected.and_then(|k| table.delegate().position(&k));
             reselect(table, ix, cx);
-            viewport.restore(table, height, |key| table.delegate().position(key));
+            viewport.restore_held(table, height, |d, key| d.position(key));
             cx.notify();
         });
     }
@@ -1286,7 +1278,9 @@ impl Browser {
             }
         });
         let selected = table.selected_row().and_then(|r| d.key_at(r));
-        let view = crate::browse::table::Viewport::capture(table, d.row_height(), |i| d.key_at(i));
+        let view = d.held.clone().unwrap_or_else(|| {
+            crate::browse::table::Viewport::capture(table, d.row_height(), |i| d.key_at(i))
+        });
         let mut keys = self
             .pending
             .as_ref()
@@ -1353,9 +1347,8 @@ impl Browser {
                                 .as_ref()
                                 .and_then(|key| table.delegate().position(key));
                             reselect(table, pos, cx);
-                            view.restore(table, table.delegate().row_height(), |k| {
-                                table.delegate().position(k)
-                            });
+                            let height = table.delegate().row_height();
+                            view.restore_held(table, height, |d, k| d.position(k));
                             cx.notify();
                         });
                     }
@@ -1444,7 +1437,6 @@ impl Browser {
             && self.catalog.read(cx).collections.is_empty();
         self.table.update(cx, |t, _| {
             t.delegate_mut().empty = empty;
-            t.delegate_mut().offer_subfolders = false;
             t.delegate_mut().offer_library = offer_library;
         });
         let search = self.query.clone();

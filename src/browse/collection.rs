@@ -140,6 +140,13 @@ pub struct Discs {
     /// Opens a row's destination in another browser.
     pub router: Option<Entity<crate::browse::router::Router>>,
     pub tracks: Option<WeakEntity<TableState<crate::browse::table::MusicTable>>>,
+    /// A bookmark whose anchor row is not listed yet.
+    pub(crate) held: Option<Viewport>,
+}
+impl crate::browse::table::HoldsViewport for Discs {
+    fn held_viewport(&mut self) -> &mut Option<Viewport> {
+        &mut self.held
+    }
 }
 impl Discs {
     pub fn new(
@@ -155,6 +162,7 @@ impl Discs {
             rows: Vec::new(),
             page: None,
             original: Arc::default(),
+            held: None,
             shelf_layout,
             directory_layout: Layout::for_fields(&[Field::Title]),
             artist_credit_layout,
@@ -246,7 +254,11 @@ impl Discs {
         let row_height = table.delegate().row_height();
         let key = |index| table.delegate().rows.get(index).map(Shelf::key);
         let selected = table.selected_row().and_then(key);
-        let viewport = Viewport::capture(table, row_height, key);
+        let viewport = table
+            .delegate()
+            .held
+            .clone()
+            .unwrap_or_else(|| Viewport::capture(table, row_height, key));
         table.delegate_mut().project();
         let position = |key: &_| {
             table
@@ -257,12 +269,8 @@ impl Discs {
         };
         let row = selected.as_ref().and_then(position);
         reselect(table, row, cx);
-        viewport.restore(table, row_height, |key| {
-            table
-                .delegate()
-                .rows
-                .iter()
-                .position(|row| row.key() == *key)
+        viewport.restore_held(table, row_height, |d, key| {
+            d.rows.iter().position(|row| row.key() == *key)
         });
     }
 

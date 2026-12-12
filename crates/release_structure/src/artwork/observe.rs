@@ -127,14 +127,25 @@ fn observe(
                 let relative = local.join(name);
                 let (owner, role, rule_origin) =
                     classify(stem, ext, &owner, scope, policy, &folder, depth > 0);
-                if let Some(edited) = edited
-                    && !edited.contains(relative.as_path())
-                    && !(["jpg", "jpeg", "png"]
+                if let Some(edited) = edited {
+                    let raster = ["jpg", "jpeg", "png"]
                         .iter()
-                        .any(|s| s.eq_ignore_ascii_case(ext))
-                        && matches!(role, Role::FrontCover | Role::DiscLabel))
-                {
-                    continue;
+                        .any(|s| s.eq_ignore_ascii_case(ext));
+                    let authored = edited.contains(relative.as_path());
+                    if raster {
+                        result
+                            .lone_images
+                            .entry(owner.clone())
+                            .and_modify(|path| *path = None)
+                            .or_insert_with(|| {
+                                (!authored && !matches!(role, Role::Proof | Role::FrontCover))
+                                    .then(|| relative.clone())
+                            });
+                    }
+                    if !authored && !(raster && matches!(role, Role::FrontCover | Role::DiscLabel))
+                    {
+                        continue;
+                    }
                 }
                 result.assets.push(Candidate {
                     path: relative,

@@ -359,7 +359,11 @@ impl CoverQuery {
             .then(|| plan.representative.as_deref())
             .flatten()
             .map(|path| plan.embedded(path, self.revision));
-        for file in plan.candidates(recording).chain(representative) {
+        for file in plan
+            .candidates(recording)
+            .chain(representative)
+            .chain(plan.alternate.iter().cloned())
+        {
             if let Some(cover) = CoverThumbnail::cover(&file, size, window, cx)? {
                 return Some(Some((file, cover)));
             }
@@ -592,6 +596,7 @@ pub async fn for_track(
     }
     info.cover = plan
         .candidates(Some(plan.embedded(&source, 0)))
+        .chain(plan.alternate.iter().cloned())
         .find_map(|source| source.render(288, &active, None).and_then(png));
     info
 }

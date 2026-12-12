@@ -32,6 +32,7 @@ pub enum Domain {
     Marks,
     CollectionName,
     ArtistOrganization,
+    Organization,
 }
 
 struct Table {
@@ -39,7 +40,12 @@ struct Table {
     name: &'static str,
     columns: &'static [&'static str],
 }
-const TABLES: [Table; 9] = [
+const TABLES: [Table; 10] = [
+    Table {
+        name: "personal_organization",
+        domain: Domain::Organization,
+        columns: &["id", "arrangement"],
+    },
     Table {
         name: "artists",
         domain: Domain::ArtistOrganization,

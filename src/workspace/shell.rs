@@ -5,8 +5,9 @@
 //! [`PanelKind`]. The workspace creates, places, closes, reopens, saves and
 //! restores instances through their kind's specification, and coordinates the
 //! one thing that spans them, the active Music Browser.
-//! The player is not a dock panel: it is part of the window, so no
-//! arrangement of panels can close it or interrupt playback.
+//! The window keeps one player bar below the workspace. Rearranging
+//! panels leaves the player and its playback session in place.
+mod background;
 mod chrome;
 mod docks;
 #[cfg(all(test, windows))]
@@ -245,6 +246,10 @@ pub struct Shell {
     /// Recent closed instances, with their former group companions.
     closed: Arc<Vec<ClosedPanel>>,
     search: Entity<search::LibrarySearch>,
+    /// Work the application does on its own, for the corner indicator.
+    background: Entity<background::Background>,
+    /// The Activity panel is on screen, so the corner leaves work to it.
+    activity_shown: std::cell::Cell<bool>,
     /// The Library search field is open over the top row.
     search_open: bool,
     search_visible: bool,
@@ -383,15 +388,7 @@ impl Shell {
         } else {
             System::new(events_tx, transport.sender())
         };
-        let mut presented = player.read(cx).presented_timeline();
         let subscriptions = vec![
-            cx.observe(&player, move |_: &mut Self, player, cx| {
-                let timeline = player.read(cx).presented_timeline();
-                if timeline != presented {
-                    presented = timeline;
-                    cx.notify();
-                }
-            }),
             cx.subscribe_in(&dock, window, |s: &mut Self, _, e, w, cx| match e {
                 DockEvent::LayoutChanged => s.layout_changed(w, cx),
                 // A sidebar folded away or returned with the window's width.
@@ -533,7 +530,10 @@ impl Shell {
                 PlayerEvent::Notice(text) => {
                     crate::editing::notify(w, text.clone(), cx);
                 }
-                PlayerEvent::TimelineChanged => s.schedule_save(cx),
+                PlayerEvent::TimelineChanged => {
+                    s.schedule_save(cx);
+                    cx.notify();
+                }
                 PlayerEvent::PlaySelection
                 | PlayerEvent::OutputChanged
                 | PlayerEvent::WaveChanged
@@ -560,6 +560,8 @@ impl Shell {
             search::LibrarySearch::new(owner, catalog.clone(), player.clone(), window, cx)
         });
         cx.observe(&search, |_, _, cx| cx.notify()).detach();
+        let background = cx.new(|cx| background::Background::new(catalog.clone(), cx));
+        cx.observe(&background, |_, _, cx| cx.notify()).detach();
         let mut app = Self {
             transport,
             output_policy: saved.output,
@@ -572,6 +574,8 @@ impl Shell {
             player_resize: None,
             drag_checkpoint: None,
             search,
+            background,
+            activity_shown: Default::default(),
             search_open: false,
             search_visible: false,
             docks_populated: [false; 2],
@@ -2061,13 +2065,9 @@ impl Render for Shell {
             self.sync_panel_display(cx);
         }
         let m = *materials(cx);
-        let resizable = self.services.player.read(cx).presented_timeline()
-            == crate::playback::player::Timeline::Waveform;
-        let player_height = self
-            .services
-            .player
-            .read(cx)
-            .allocated_height(self.overview_height);
+        let player = self.services.player.read(cx);
+        let resizable = player.timeline() == crate::playback::player::Timeline::Waveform;
+        let player_height = player.allocated_height(self.overview_height);
         let minimum = self.dock.read(cx).min_size(cx);
         let dock = AnyView::from(self.dock.clone());
         // Cached drawing omits descendants from subsequent accessibility trees.

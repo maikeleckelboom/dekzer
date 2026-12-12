@@ -46,6 +46,8 @@ gpui_kit::actions!(dekzer, [PlayPause, TogglePlaybackScope,]);
 /// The player's inset from the window edges, shared by the artwork and the
 /// master section so both line up with the timeline's ends.
 const EDGE: f32 = 16.;
+/// Reserve this much space for mute and gain when the two sides are unequal.
+const MASTER_WIDTH: f32 = 156.;
 pub const OVERVIEW_MIN_HEIGHT: f32 = 36.;
 const IDENTITY_ACTION: f32 = 22.;
 const METADATA_LINE_GAP: f32 = 2.;
@@ -79,15 +81,14 @@ struct PlayerGeometry {
     play: f32,
     artwork: f32,
     clock_line: f32,
-    scope: f32,
     controls: f32,
     play_clearance: f32,
     bottom_inset: f32,
 }
 impl PlayerGeometry {
-    /// The stacked transport's timeline row. It is as tall as the clocks,
-    /// so the rail sits close beneath the transport; the slider's and the
-    /// scope button's taller targets overflow it evenly.
+    /// The timeline row beneath Play. It is as tall as the clocks,
+    /// so the rail sits close beneath the transport. Its taller hit target
+    /// extends equally above and below the clocks.
     fn rail_row(&self) -> f32 {
         self.clock_line
     }
@@ -95,7 +96,7 @@ impl PlayerGeometry {
     /// What the rail row's targets add beyond it, kept below the clocks so
     /// the player stays as tall as before.
     fn rail_row_slack(&self) -> f32 {
-        self.clock_line.max(slider::HIT).max(self.scope) - self.rail_row()
+        self.clock_line.max(slider::HIT) - self.rail_row()
     }
 }
 impl PlayerGeometry {
@@ -106,29 +107,27 @@ impl PlayerGeometry {
         let bottom_inset = (metrics.section - 4.) / 2.;
         let play_clearance = (play / 3.).round();
         let clock_line = (crate::ui::theme::size::text_small() * 1.3).ceil();
-        let scope = 24.;
         let deck_height = match timeline {
             Timeline::Slider => {
                 play_clearance
                     + play
                     + TRANSPORT_ROW_GAP
-                    + clock_line.max(slider::HIT).max(scope)
+                    + clock_line.max(slider::HIT)
                     + bottom_inset
             }
-            Timeline::Waveform => play.max(clock_line).max(scope) + 2. * play_clearance,
+            Timeline::Waveform => play.max(clock_line) + 2. * play_clearance,
         };
         let title_row = (crate::ui::theme::size::title() * 1.25)
             .ceil()
             .max(IDENTITY_ACTION);
         let metadata = title_row + clock_line + 2. * METADATA_LINE_GAP;
-        // Center the side sections across the whole row. Only the stacked
-        // transport needs different insets above Play and below its clocks.
+        // Center the side sections across the whole row. Only the slider
+        // deck needs different insets above Play and below its clocks.
         let controls = deck_height.max(artwork.max(metadata) + 2. * bottom_inset);
         Self {
             play,
             artwork,
             clock_line,
-            scope,
             controls,
             play_clearance,
             bottom_inset,
@@ -274,6 +273,8 @@ pub struct Player {
     camera: camera::Camera,
     scrub: Option<wave::StripSeek>,
     pending_seek: Option<wave::PendingSeek>,
+    /// The slider and overview are two views of the same keyboard target.
+    timeline_focus: FocusHandle,
     seek_bounds: Rc<Cell<Bounds<Pixels>>>,
     /// The pointer's place on the seek slider, as a fraction of it.
     seek_hover: Option<f32>,
@@ -383,6 +384,7 @@ impl Player {
             camera: Default::default(),
             scrub: None,
             pending_seek: None,
+            timeline_focus: cx.focus_handle().tab_stop(true),
             seek_bounds: Default::default(),
             seek_hover: None,
             catalog: catalog.downgrade(),
@@ -411,6 +413,7 @@ impl Player {
             indicator,
         }
     }
+
     pub fn command(&mut self, c: Command, cx: &mut Context<Self>) {
         if matches!(c, Command::Toggle | Command::SetPlaying(true))
             && self.status.track.is_none()
@@ -498,6 +501,7 @@ impl Player {
         .detach();
         Ok(true)
     }
+
     /// The volume to remember: muting is temporary.
     pub fn saved_volume(&self, cx: &App) -> f32 {
         self.master.read(cx).saved_volume()
@@ -589,23 +593,58 @@ impl Player {
             .is_some_and(|shape| shape.unprepared)
     }
 
-    pub(crate) fn presented_timeline(&self) -> Timeline {
-        if self.overview_unprepared() {
-            Timeline::Slider
-        } else {
-            self.timeline
-        }
-    }
-
     /// The player's height with its overview waveform `overview` tall. The
     /// controls follow the interface's density; the waveform does not.
     pub fn allocated_height(&self, overview: f32) -> f32 {
-        let timeline = self.presented_timeline();
+        let timeline = self.timeline;
         let controls_and_divider = 1. + PlayerGeometry::new(timeline).controls;
         match timeline {
             Timeline::Slider => controls_and_divider,
             Timeline::Waveform => controls_and_divider + overview.max(OVERVIEW_MIN_HEIGHT),
         }
+    }
+
+    fn timeline_control(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let (position, duration) = self.wave_time();
+        let mut value = format!("{} of {}", clock(position), clock(duration));
+        if self.disc_view()
+            && let Some((program, i)) = self.program.as_ref().zip(self.segment)
+        {
+            value.push_str(", ");
+            value.push_str(&program.segments[i].track.title);
+        }
+        let control = div()
+            .id(id)
+            .role(Role::Slider)
+            .aria_label(label)
+            .aria_value(value);
+        if self.status.track.is_none() {
+            return control.a11y_synthetic_children(|tree| tree.parent_node().set_disabled());
+        }
+        let focus = materials(cx).focus_line();
+        control
+            .track_focus(&self.timeline_focus)
+            .focus_visible(move |d| d.border_1().border_color(focus))
+            .on_key_down(cx.listener(|p, e: &KeyDownEvent, _, cx| {
+                if e.keystroke.modifiers.modified() {
+                    return;
+                }
+                let seconds = match e.keystroke.key.as_str() {
+                    "left" => -5.,
+                    "right" => 5.,
+                    _ => return,
+                };
+                let (position, duration) = p.wave_time();
+                if duration > 0. {
+                    p.seek_fraction((position + seconds) / duration, cx);
+                }
+                cx.stop_propagation();
+            }))
     }
 
     /// Shows the slider or the overview waveform. Playback, scope and any
@@ -941,15 +980,18 @@ impl Render for Player {
         let _timer = diagnostics::Timer::measure(|d| &d.ui_us);
         diagnostics::stage(diagnostics::begin_stage(), "player_render", 0, 0);
         let m = *materials(cx);
-        let slider = self.presented_timeline() == Timeline::Slider;
+        let slider = self.timeline == Timeline::Slider;
         if slider {
             // No strip draws a playhead of its own, so position redraws the
             // slider.
             self.cursor_retained.set(false);
         }
+        let geometry = PlayerGeometry::new(self.timeline);
+        let width = window.viewport_size().width;
+        let compact = width < px(900.);
+        let balanced = width >= px(1200.);
         let s = &self.status;
         let active = s.track.is_some();
-        let compact = window.viewport_size().width < px(900.);
         let (position, duration) = self.wave_time();
         // While the timeline is held or a seek settles, the clock and the
         // slider show where playback is going.
@@ -964,7 +1006,6 @@ impl Render for Player {
             position
         };
 
-        let geometry = PlayerGeometry::new(self.presented_timeline());
         let identity = self.identity(&geometry, compact, window, cx);
         let play_will_pause = s.scrub.map_or(s.playing, |scrub| scrub.was_playing);
         let enabled = active || self.can_start;
@@ -1091,10 +1132,17 @@ impl Render for Player {
                 .child(time)
         };
 
+        // Center the deck between equal sides in wide windows. In narrower
+        // windows give the Track the space left by a fixed master section.
         let master = h_flex()
-            .flex_1()
+            .map(|row| {
+                if balanced {
+                    row.flex_1().flex_basis(px(0.))
+                } else {
+                    row.flex_none().w(px(MASTER_WIDTH))
+                }
+            })
             .min_w_0()
-            .flex_basis(px(0.))
             .items_center()
             .justify_end()
             .gap(px(8.))
@@ -1120,10 +1168,10 @@ impl Render for Player {
                 div()
                     .w_full()
                     .min_w_0()
-                    .max_w(px(if compact { 156. } else { 216. }))
+                    .max_w(px(if compact { MASTER_WIDTH } else { 216. }))
                     .child(self.master.clone()),
             );
-        let scope = self.scope_toggle(geometry.scope, &m, cx);
+
         // The deck: the transport, with the timeline beneath it as a slider
         // or, when the overview waveform runs beneath the whole player,
         // framed by the elapsed time and the length.
@@ -1132,7 +1180,8 @@ impl Render for Player {
                 .pt(px(geometry.play_clearance))
                 .pb(px(geometry.bottom_inset + geometry.rail_row_slack()))
                 .flex_shrink_0()
-                .w(relative(0.4))
+                // Unbalanced, the deck yields width to the Track's title.
+                .w(relative(if balanced { 0.4 } else { 0.32 }))
                 .min_w(px(300.))
                 .max_w(px(600.))
                 .gap(px(TRANSPORT_ROW_GAP))
@@ -1150,8 +1199,7 @@ impl Render for Player {
                                 .text_color(m.text_muted),
                         )
                         .child(self.seek_slider(shown, &geometry, window, cx))
-                        .child(time(duration, "total-time", "Duration"))
-                        .child(scope),
+                        .child(time(duration, "total-time", "Duration")),
                 )
                 .into_any_element()
         } else {
@@ -1159,7 +1207,6 @@ impl Render for Player {
                 .flex_shrink_0()
                 .gap(px(if compact { 4. } else { 8. }))
                 .items_center()
-                .child(div().w(px(geometry.scope)))
                 .child(
                     time(elapsed, "elapsed-time", "Elapsed")
                         .text_right()
@@ -1167,7 +1214,6 @@ impl Render for Player {
                 )
                 .child(transport)
                 .child(time(duration, "total-time", "Duration"))
-                .child(scope)
                 .into_any_element()
         };
         let controls = h_flex()
@@ -1203,8 +1249,8 @@ impl Render for Player {
             });
         // The waveform runs the full client width and takes the height the
         // player is given, anchoring the window's lower edge.
-        let lane = div()
-            .id("timeline-lane")
+        let lane = self
+            .timeline_control("timeline-lane", "Overview waveform position", cx)
             .w_full()
             .flex_1()
             .min_h(px(OVERVIEW_MIN_HEIGHT))

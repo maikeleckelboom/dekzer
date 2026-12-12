@@ -13,7 +13,7 @@ use crate::{
 use gpui_kit::{
     assets::IconName,
     component::{
-        Disableable, ElementExt, Icon, h_flex,
+        Disableable, ElementExt, Icon, Selectable, h_flex,
         menu::{ContextMenuExt, DropdownMenu},
         v_flex,
     },
@@ -27,12 +27,12 @@ const THUMB: f32 = 56.;
 /// tooltips and dialogs, which open over it.
 const FULL_WINDOW_PRIORITY: usize = 5;
 
-/// The reader's controls that fit its header. The menu holds every action,
-/// so it always stays; the others give way from the least needed.
+/// The reader's controls that fit its header. Keep the menu and the
+/// separate association action reachable as the available width shrinks.
 struct Shown {
     title: bool,
     detail: bool,
-    association: bool,
+    association_label: bool,
     zoom: bool,
     slideshow: bool,
     full_window: bool,
@@ -46,14 +46,14 @@ impl Shown {
             return Self {
                 title: true,
                 detail: chrome == Chrome::Browser || width >= 520.,
-                association: true,
+                association_label: true,
                 zoom: width >= 360.,
                 slideshow: width >= 320.,
                 full_window: width >= 320.,
             };
         };
         let icon = crate::ui::theme::metrics().icon_button + 3.;
-        let mut left = available - icon;
+        let mut left = available - icon - (size::INSET - 6.);
         let mut take = |need: f32| {
             let fits = left >= need;
             if fits {
@@ -61,8 +61,15 @@ impl Shown {
             }
             fits
         };
+        let association_label = association != 0
+            && take(
+                association as f32 * 7.5 * size::type_scale() + 2. * header::SCOPE_PADDING + 3.,
+            );
+        if association != 0 && !association_label {
+            take(icon);
+        }
         Self {
-            association: take(association as f32 * 7.5 + 2. * header::SCOPE_PADDING + 3.),
+            association_label,
             full_window: width >= 320. && take(icon),
             title: take(56.),
             slideshow: width >= 320. && take(icon),
@@ -100,7 +107,7 @@ impl ArtworkViewer {
         let item = edition.as_ref().and_then(|e| e.items.get(self.current));
         let count = self.count();
         let mut row = match context {
-            Some(_) => header::controls(),
+            Some(_) => header::controls().gap(px(3.)),
             None => panel_header().border_b_1().border_color(m.line),
         };
         let association = self.association.map(|association| match association {
@@ -199,12 +206,24 @@ impl ArtworkViewer {
                     .aria_value(label),
             );
         }
-        if let Some((label, name, action, target, selected)) =
-            association.filter(|_| shown.association)
-        {
+        if let Some((label, name, action, target, selected)) = association {
             let viewer = viewer.downgrade();
-            row = row.child(
+            // The association action has no duplicate in the menu. Keep both
+            // targets accessible when a panel name shares this row.
+            let choice = if shown.association_label {
                 header::scope_choice("artwork-association", label, selected, &m)
+            } else {
+                let icon = if self.association == Some(Association::Exploring) {
+                    IconName::RotateCcw
+                } else {
+                    IconName::LocateFixed
+                };
+                icon_button("artwork-association")
+                    .icon(Icon::new(icon).size(px(size::ICON_SMALL)))
+                    .selected(self.association == Some(Association::Following))
+            };
+            row = row.child(
+                choice
                     .accessibility_label(name)
                     .tooltip(action)
                     .disabled(target == Association::Pinned && self.subject.is_none())

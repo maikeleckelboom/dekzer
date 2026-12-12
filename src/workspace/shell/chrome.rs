@@ -11,6 +11,8 @@ const CAPTION_BUTTON: f32 = 46.;
 /// button.
 const CLUSTER_INSET: f32 = 6.;
 const CLUSTER_GAP: f32 = 2.;
+/// Holds a short status or coarse ETA without moving adjacent controls as it changes.
+const ACTIVITY_WIDTH: f32 = 106.;
 
 /// The leading corner: the application menu and the left dock.
 pub(super) fn leading_width() -> f32 {
@@ -18,11 +20,23 @@ pub(super) fn leading_width() -> f32 {
     2. * CLUSTER_INSET + 2. * m.icon_button + CLUSTER_GAP
 }
 
-/// The trailing corner: Library search, the right dock and the caption
-/// buttons.
+thread_local! {
+    /// The trailing corner holds the background activity indicator. The
+    /// shell sets it as it draws, before the headers that make room for the
+    /// corner.
+    static BACKGROUND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The trailing corner: background activity while there is any, Library
+/// search, the right dock and the caption buttons.
 pub(super) fn trailing_width() -> f32 {
     let m = crate::ui::theme::metrics();
-    2. * CLUSTER_INSET + 2. * m.icon_button + CLUSTER_GAP + 3. * CAPTION_BUTTON
+    let background = if BACKGROUND.get() {
+        ACTIVITY_WIDTH + CLUSTER_GAP
+    } else {
+        0.
+    };
+    2. * CLUSTER_INSET + 2. * m.icon_button + CLUSTER_GAP + background + 3. * CAPTION_BUTTON
 }
 
 /// The leading corner while a destination such as Settings replaces the
@@ -151,6 +165,16 @@ impl Shell {
     ) -> impl IntoElement {
         let m = *materials(cx);
         let searching = self.search_open;
+        let background = self
+            .settings
+            .is_none()
+            .then(|| self.background_indicator(cx))
+            .flatten();
+        let widened = background.is_some();
+        if BACKGROUND.replace(widened) != widened {
+            // Headers of the top row make room for the wider corner.
+            cx.refresh_windows();
+        }
         h_flex()
             .id("trailing-corner")
             .absolute()
@@ -165,6 +189,7 @@ impl Shell {
                         .px(px(CLUSTER_INSET))
                         .gap(px(CLUSTER_GAP))
                         .items_center()
+                        .children(background)
                         .child(
                             Button::new("library-search")
                                 .ghost()
@@ -193,6 +218,79 @@ impl Shell {
                 )
             })
             .child(caption_buttons(window, cx))
+    }
+}
+
+impl Shell {
+    /// Work the application does on its own, while the Activity panel is
+    /// out of view: one ring with every kind of work in its tooltip, or a
+    /// warning when analysis cannot continue. It opens the Activity panel.
+    fn background_indicator(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.activity_shown.get() {
+            return None;
+        }
+        let summary = self.background.read(cx).summary(cx)?;
+        let m = *materials(cx);
+        let metrics = crate::ui::theme::metrics();
+        let description = summary.lines.join("\n");
+        let glyph = if summary.blocked {
+            div()
+                .id("background-blocked")
+                .tooltip(crate::ui::tooltips::text(description.clone()))
+                .child(
+                    Icon::new(IconName::TriangleAlert)
+                        .size(px(crate::ui::activity::SIZE))
+                        .text_color(m.warning),
+                )
+                .into_any_element()
+        } else {
+            crate::ui::activity::Activity::new(
+                "background-activity",
+                description.clone(),
+                summary.phase,
+            )
+            .into_any_element()
+        };
+        Some(
+            h_flex()
+                .id("background-work")
+                .role(Role::Button)
+                .aria_label("Activity")
+                .aria_description(description)
+                .tab_index(0)
+                .h(px(metrics.icon_button))
+                .w(px(ACTIVITY_WIDTH))
+                .gap(px(5.))
+                .px(px(4.))
+                .flex_shrink_0()
+                .items_center()
+                .justify_center()
+                .rounded(px(crate::ui::theme::size::radius()))
+                .cursor_pointer()
+                .border_1()
+                .border_color(transparent_black())
+                .focus_visible(|d| d.border_color(m.focus_line()))
+                .hover(|d| d.bg(m.control_hover))
+                .key_context("AnalysisControl")
+                .on_action(cx.listener(
+                    |s, _: &crate::analysis::controls::ActivateAnalysisControl, w, cx| {
+                        cx.stop_propagation();
+                        s.open_panel(PanelKind::Preparation, None, w, cx);
+                    },
+                ))
+                .on_click(cx.listener(|s, _, w, cx| {
+                    s.open_panel(PanelKind::Preparation, None, w, cx);
+                }))
+                .child(glyph)
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(px(crate::ui::theme::size::label()))
+                        .text_color(m.text_muted)
+                        .child(summary.label),
+                )
+                .into_any_element(),
+        )
     }
 }
 

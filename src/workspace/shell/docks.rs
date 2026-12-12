@@ -46,15 +46,18 @@ impl Shell {
                 }
             });
         }
+        let mut activity_shown = false;
         for (shown, panels, active_ix) in groups {
             for (ix, id) in panels.iter().enumerate() {
                 if let Some(t) = self.panels.get(id) {
                     let presented =
                         self.window_visible && !self.dock_covered && shown && ix == active_ix;
+                    activity_shown |= presented && t.panel.read(cx).kind == PanelKind::Preparation;
                     t.panel.update(cx, |p, cx| p.set_presented(presented, cx));
                 }
             }
         }
+        self.activity_shown.set(activity_shown);
         // The panes along the top edge are the window's caption.
         let dock = self.dock.read(cx);
         let empty = |side| dock.is_dock_shown(side) && dock.is_empty(side, cx);

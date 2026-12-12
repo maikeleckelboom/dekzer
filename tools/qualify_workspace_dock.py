@@ -91,6 +91,12 @@ def journey(exe, test_exe, output):
         click(process, "Redo Change Repeat")
         wait_for(process, "Repeat all")
         checks["queue mode undo and redo during playback"] = reference.playing(hwnd)
+
+        def player_bar():
+            bar, = [c for c in reference.named_controls(hwnd) if c["name"] == "Player bar"]
+            return bar
+
+        original_bar = player_bar()
         start = visible_tabs(hwnd)
         browser = tab(start, "Reference Library")
         point = center(browser)
@@ -107,6 +113,9 @@ def journey(exe, test_exe, output):
         wait_for(process, "Open a Panel Here", role="Button")
         checks["showing an empty sidebar creates no panel"] = "Queue History" not in [t[0] for t in visible_tabs(hwnd)]
         click(process, "Open a Panel Here")
+        wait_for(process, "Queue History", role="MenuItem")
+        checks["the picker only offers workspace panels"] = not any(
+            c["name"] == "Player" and c["kind"] == "MenuItem" for c in reference.named_controls(hwnd))
         click(process, "Queue History", role="MenuItem")
         wait_for(process, "Queue History", role="TabItem")
         click(process, "Dekzer menu")
@@ -115,6 +124,7 @@ def journey(exe, test_exe, output):
         click(process, "Dekzer menu")
         click(process, "Redo Open Panel")
         wait_for(process, "Queue History", role="TabItem")
+        checks["opening the right dock kept the player in place"] = player_bar() == original_bar
         opened = [t[0] for t in visible_tabs(hwnd)]
         checks["right dock opens without moving Queue"] = (
             "Library" not in opened and opened.count("Queue") == 1
@@ -135,6 +145,7 @@ def journey(exe, test_exe, output):
         result.update(before_hide=before, after_show=restored)
         checks["restored tab order and geometry"] = geometry_matches(before, restored)
         checks["playing after toggles"] = reference.playing(hwnd)
+        checks["the player stayed below the workspace during dock toggles"] = player_bar() == original_bar
 
         # The split handle lies just to the left of the Waveform pane.
         wave = tab(restored, "Waveform")
@@ -184,6 +195,7 @@ def journey(exe, test_exe, output):
             browser[2] < queue[2] < tab(after, "Listening Statistics")[2])
         checks["dock edits kept all instances"] = [t[0] for t in after] == [t[0] for t in before]
         checks["playing after dock edits"] = reference.playing(hwnd)
+        checks["the player stayed in place after the split"] = player_bar() == original_bar
         reference.capture(hwnd, output / "split.png")
     finally:
         close(process)

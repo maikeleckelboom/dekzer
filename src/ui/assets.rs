@@ -99,6 +99,11 @@ pub const HEART_FILL: &str = "icons/heart-fill.svg";
 pub const PLAY_FILL: &str = "icons/play-fill.svg";
 pub const PLAYBACK_PLAY: &str = "icons/playback-play.svg";
 pub const PLAYBACK_PAUSE: &str = "icons/playback-pause.svg";
+/// Marks what holds the current playback while it plays: a state, never an
+/// action, so it never takes the shape of Play or Pause.
+pub const PLAYBACK_CURRENT: &str = "icons/playback-current.svg";
+/// Marks what holds the current playback while it is paused.
+pub const PLAYBACK_RESTING: &str = "icons/playback-resting.svg";
 /// Filled variants of Lucide's skip back and skip forward (ISC license), so
 /// Previous and Next share the play button's solid glyphs.
 pub const SKIP_BACK_FILL: &str = "icons/skip-back-fill.svg";
@@ -115,6 +120,8 @@ impl AssetSource for Assets {
             "icons/play-fill.svg",
             "icons/playback-play.svg",
             "icons/playback-pause.svg",
+            "icons/playback-current.svg",
+            "icons/playback-resting.svg",
             "icons/skip-back-fill.svg",
             "icons/skip-forward-fill.svg",
             "files/16/folder.svg",

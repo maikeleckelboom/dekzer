@@ -44,6 +44,7 @@ pub(crate) struct CoverQuery {
 pub(crate) struct Plan {
     pub explicit: Vec<ThumbnailSource>,
     pub automatic: Vec<ThumbnailSource>,
+    pub alternate: Option<ThumbnailSource>,
     pub representative: Option<PathBuf>,
     pub picture_roles: Vec<PictureRole>,
     /// A disc's own label picture, the printed face of the disc. Only a disc
@@ -478,6 +479,7 @@ pub(super) fn album_plan(
         owner(Owner::Release, &release),
         owner(Owner::Disc(number), &disc),
     );
+    plan.alternate = alternate(&names, scope.root(), number, view);
     plan.representative = representative;
     if view == View::Disc {
         plan.label = contexts.resolve(
@@ -491,6 +493,24 @@ pub(super) fn album_plan(
     plan.picture_roles.extend(contexts.picture_roles(&release));
     plan.picture_roles.extend(contexts.picture_roles(&disc));
     Ok(plan)
+}
+
+/// Use an owner's solitary picture after the normal cover choices have
+/// failed. A disc and its release keep their own visual identities.
+fn alternate(
+    names: &artwork::Manifest,
+    root: &Path,
+    number: u32,
+    view: View,
+) -> Option<ThumbnailSource> {
+    let owners = if view == View::Release {
+        [Owner::Release, Owner::Disc(number)]
+    } else {
+        [Owner::Disc(number), Owner::Release]
+    };
+    owners
+        .iter()
+        .find_map(|owner| ThumbnailSource::scoped(root, names.lone_image(owner)?))
 }
 
 fn names(
@@ -527,6 +547,7 @@ fn folder_plan(
         ..OwnerCover::default()
     };
     let mut plan = Plan::for_view(view, front(Owner::Release), front(Owner::Disc(number)));
+    plan.alternate = alternate(&names, cover.scope.root(), number, view);
     if view == View::Disc {
         plan.label = names
             .disc_label(&Owner::Disc(number))

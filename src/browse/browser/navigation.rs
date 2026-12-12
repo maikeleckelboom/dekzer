@@ -672,7 +672,9 @@ impl Browser {
             Bookmark {
                 selected: table.selected_row().and_then(key),
                 marked: None,
-                viewport: Viewport::capture(table, table.delegate().row_height(), key),
+                viewport: table.delegate().held.clone().unwrap_or_else(|| {
+                    Viewport::capture(table, table.delegate().row_height(), key)
+                }),
             }
         } else {
             let table = self.table.read(cx);
@@ -748,6 +750,7 @@ impl Browser {
     }
 
     pub(super) fn cancel_pending(&mut self, cx: &mut App) {
+        self.release_held_viewports(cx);
         self.cancel_tree_reveal(cx);
         self.intent.next();
         self.navigation += 1;
@@ -770,7 +773,18 @@ impl Browser {
         revision
     }
 
+    /// Lets go of bookmarks that wait for their rows: the listener moved on
+    /// or another visit arrives.
+    pub(super) fn release_held_viewports(&mut self, cx: &mut App) {
+        use crate::browse::table::HoldsViewport;
+        self.table
+            .update(cx, |t, _| t.delegate_mut().release_held());
+        self.discs
+            .update(cx, |t, _| t.delegate_mut().release_held());
+    }
+
     pub(crate) fn cancel_context_for_input(&mut self, cx: &mut Context<Self>) {
+        self.release_held_viewports(cx);
         self.intent.next();
         self.navigation += 1;
         if self.cancel_tree_reveal(cx) || self.waiting_for_context() {
@@ -1000,6 +1014,7 @@ impl Browser {
             }
         }
         let target = target.or_else(|| if file.is_none() { visit.reveal } else { None });
+        self.release_held_viewports(cx);
         self.pending = Some(Pending {
             bookmark: if target.is_some() {
                 Bookmark::default()
@@ -1443,9 +1458,8 @@ impl Browser {
                 });
                 reselect(t, selected, cx);
                 if pending.target.is_none() {
-                    mark.viewport.restore(t, t.delegate().row_height(), |key| {
-                        shelf_position(t.delegate(), key)
-                    });
+                    let height = t.delegate().row_height();
+                    mark.viewport.restore_held(t, height, shelf_position);
                 }
                 if let Some(row) = target {
                     reveal(&t.vertical_scroll_handle, row);

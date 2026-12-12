@@ -6,6 +6,7 @@
 pub(crate) mod cli;
 pub(crate) mod controls;
 pub(crate) mod host;
+pub(crate) mod pace;
 
 use crate::{
     analysis::host::{AnalysisHost, PinnedStream},
@@ -187,15 +188,17 @@ impl ProgramPreparer {
                         };
                         let send = |u| drawing() && tx.send_blocking((id, u)).is_ok();
                         let catalog = PlaybackCatalog::lookup(host.as_ref(), &watch.program);
+                        // Detail reads verified audio of every segment in
+                        // the playing program, registered or not, through
+                        // its own bounded, revision-checked reader.
                         tiles.lock().unwrap().set_sources(
                             id,
                             watch
                                 .program
                                 .segments
                                 .iter()
-                                .enumerate()
-                                .filter(|(index, _)| catalog.registered(*index).is_some())
-                                .map(|(_, segment)| &segment.source),
+                                .filter(|segment| segment.source.available)
+                                .map(|segment| &segment.source),
                         );
                         diagnostics::stage(
                             diagnostics::begin_stage(),
@@ -405,47 +408,37 @@ fn analyze(
                 ))
             };
             before_chunk(&mut session);
-            let catalog = session.catalog;
-            let registered = catalog.registered(i);
-            let Some(coordinator) = session.coordinator else {
-                if preview {
-                    send(Update::NoOverview(i));
-                }
-                continue;
-            };
-            if registered.is_none()
-                && (!preview
-                    || !coordinator
-                        .has_candidate(
+            let registered = session.catalog.registered(i);
+            let durable = registered.is_some() && session.coordinator.is_some();
+            let result = (|| -> anyhow::Result<Option<Page>> {
+                let Some(coordinator) = session.coordinator else {
+                    return Ok(None);
+                };
+                let (target, source, stream) = if let Some((_, row)) = registered {
+                    bindings.playback_target(row, &current)?
+                } else {
+                    // A location hit can belong to a different revision or
+                    // chapter. Only an exact retained overview replaces the
+                    // in-memory preview and color passes.
+                    if !preview
+                        || !coordinator.has_candidate(
                             &segment.source.path,
                             analysis_core::Output::WaveformOverview,
-                        )
-                        .unwrap_or(false))
-            {
-                if preview {
-                    send(Update::NoOverview(i));
-                }
-                continue;
-            }
-            let bound = match registered {
-                Some((_, row)) => bindings.playback_target(row, &current),
-                None => match PinnedStream::retained(
-                    &mut pinned,
-                    coordinator,
-                    &segment.source.path,
-                    &current,
-                ) {
-                    Ok(Some(pin)) => pin
-                        .track(&segment.track)
-                        .map(|target| (target, &pin.source, &pin.stream)),
-                    Ok(None) => {
-                        send(Update::NoOverview(i));
-                        continue;
+                        )?
+                    {
+                        return Ok(None);
                     }
-                    Err(error) => Err(error),
-                },
-            };
-            let result = bound.and_then(|(target, source, stream)| {
+                    let Some(pin) = PinnedStream::retained(
+                        &mut pinned,
+                        coordinator,
+                        &segment.source.path,
+                        &current,
+                    )?
+                    else {
+                        return Ok(None);
+                    };
+                    (pin.track(&segment.track)?, &pin.source, &pin.stream)
+                };
                 anyhow::ensure!(
                     segment
                         .source
@@ -463,7 +456,7 @@ fn analyze(
                 })?;
                 source.revalidate_while(&current)?;
                 Ok(page)
-            });
+            })();
             match result {
                 Ok(Some(page)) => {
                     let page = Arc::new(page);
@@ -473,12 +466,15 @@ fn analyze(
                     }
                     continue;
                 }
-                Ok(None) if registered.is_some() && preview => {}
+                Ok(None) if preview || !durable => {}
                 Ok(None) => {
                     send(Update::NoOverview(i));
                     continue;
                 }
                 Err(_) if !current() => return,
+                Err(error) if !durable && program.unchanged() => {
+                    eprintln!("Read retained waveform: {error:#}");
+                }
                 Err(error) => {
                     eprintln!("Read playback waveform: {error:#}");
                     send(Update::NoOverview(i));
@@ -487,7 +483,7 @@ fn analyze(
                 }
             }
             let request = Evidence {
-                plan: plan.preview(),
+                plan: if preview { plan.preview() } else { plan },
                 ..exact
             };
             let result = measure_overview(
@@ -510,6 +506,7 @@ fn analyze(
                         send(Update::Changed);
                         return;
                     }
+                    send(Update::NoOverview(i));
                     send(Update::Failed(format!("Waveform unavailable · {error}")));
                 }
             }
@@ -631,6 +628,102 @@ mod evidence_tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         None
+    }
+
+    /// The overview pages published for the playing recording, until its
+    /// colored overview arrives.
+    fn prepared(updates: &async_channel::Receiver<(u64, Update)>) -> Vec<Arc<Page>> {
+        let mut pages = Vec::new();
+        while let Some(update) = next(updates, Duration::from_secs(10)) {
+            match update {
+                Update::Wave(0, shape) => {
+                    assert!(!shape.unprepared);
+                    let done = !shape.track.is_preview();
+                    pages.push(shape.track);
+                    if done {
+                        break;
+                    }
+                }
+                Update::NoOverview(_) | Update::Failed(_) => panic!("waveform was refused"),
+                _ => {}
+            }
+        }
+        pages
+    }
+
+    #[test]
+    fn an_unregistered_recording_is_prepared_in_memory_for_the_waveform_showing_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sample.wav");
+        write_wav(&path, 2);
+        let profile = dir.path().join("profile");
+        for host in [Some(AnalysisHost::new(profile.clone())), None] {
+            let (analysis, updates) = ProgramPreparer::new(host);
+            analysis.request(
+                Arc::new(Track::file(path.clone())),
+                DiscContext::Inferred,
+                true,
+            );
+            assert!(matches!(
+                next(&updates, Duration::from_secs(10)),
+                Some(Update::Program(_))
+            ));
+            let pages = prepared(&updates);
+            // Geometry first, then its colors over the same columns.
+            let (last, first) = (pages.last().unwrap(), pages.first().unwrap());
+            assert!(first.is_preview());
+            assert!(!last.is_preview());
+            assert_eq!(first.frames_per_column(), last.frames_per_column());
+        }
+        // Preparation is interactive: it admits nothing durable.
+        let analysis = profile.join("dekzer-analysis.sqlite3");
+        if analysis.exists() {
+            let db = library_core::testing::rusqlite::Connection::open(&analysis).unwrap();
+            let durable: i64 = db
+                .query_row(
+                    "SELECT (SELECT count(*) FROM requests) + (SELECT count(*) FROM jobs)
+                        + (SELECT count(*) FROM artifacts)",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(durable, 0);
+        }
+    }
+
+    #[test]
+    fn retained_evidence_for_a_different_interval_does_not_suppress_external_preview()
+    -> anyhow::Result<()> {
+        use analysis_core::{BoundSource, Coordinator, Member, Output};
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("sample.wav");
+        write_wav(&path, 2);
+        let profile = dir.path().join("profile");
+        let coordinator = Coordinator::open(&profile, Default::default())?;
+        let target = BoundSource::open(&path, None)?.frames(0, 8000)?;
+        let id = coordinator.submit(
+            "partial",
+            [1; 16],
+            [Member { track: 1, target }],
+            Output::WaveformOverview,
+        )?;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !coordinator.has_candidate(&path, Output::WaveformOverview)? {
+            assert!(Instant::now() < deadline, "{:?}", coordinator.status(id)?);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        drop(coordinator);
+        let host = AnalysisHost::new(profile);
+        assert!(
+            host.coordinator()?
+                .has_candidate(&path, Output::WaveformOverview)?
+        );
+        let (analysis, updates) = ProgramPreparer::new(Some(host));
+        analysis.request(Arc::new(Track::file(path)), DiscContext::Inferred, true);
+        let pages = prepared(&updates);
+        assert!(pages.first().unwrap().is_preview());
+        assert!(!pages.last().unwrap().is_preview());
+        Ok(())
     }
 
     #[test]

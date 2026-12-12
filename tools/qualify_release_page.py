@@ -1,11 +1,14 @@
 """Exercise release-page scrolling, the disc navigator, Favorite disclosure and the artwork reader on a private desktop."""
 import argparse
+from contextlib import closing
 import ctypes as C
 from ctypes import wintypes as W
 from itertools import cycle
 import json
 from pathlib import Path
+import sqlite3
 import sys
+import threading
 import traceback
 
 from capture_interface import accessibility, control_rects, held_modifier, hover, modified_key, press
@@ -388,13 +391,23 @@ def journey(exe, test_exe, output, empty_only=False):
         y = heart[1] + heart[3] // 2
         # A non-input desktop can deliver a leave between synthetic moves.
         # Exercise movement within the row and sample the resulting native frame.
-        row_offsets = cycle((30, 31))
-        def revealed_by_row():
-            hover(hwnd, art[0] + art[2] + next(row_offsets), y)
-            return heart_contrast(hwnd, heart) > 30
-        until(revealed_by_row, message="row-wide Favorite disclosure")
-        assert control_rects(hwnd, ["Remove from Favorites"])[0] == heart
-        capture(hwnd, output / "favorite-hover.png")
+        row = next(r for r in named_controls(hwnd) if r["kind"] == "DataItem" and r["y"] <= y < r["y"] + r["height"]
+                   and r["x"] <= heart[0] < r["x"] + r["width"])
+        stop = threading.Event()
+        def move_within_row():
+            for offset in cycle(range(3)):
+                hover(hwnd, row["x"] + row["width"] // 3 + offset, y)
+                if stop.wait(.003):
+                    return
+        motion = threading.Thread(target=move_within_row, daemon=True)
+        motion.start()
+        try:
+            until(lambda: heart_contrast(hwnd, heart) > 30, message="row-wide Favorite disclosure")
+            assert control_rects(hwnd, ["Remove from Favorites"])[0] == heart
+            capture(hwnd, output / "favorite-hover.png")
+        finally:
+            stop.set()
+            motion.join()
         hover(hwnd, toolbar[0] + 8, toolbar[1] + 8)
         control_rects(hwnd, ["Remove from Favorites"], focus=True)
         press(hwnd, 0x0D)
@@ -476,6 +489,21 @@ def journey(exe, test_exe, output, empty_only=False):
     restored = browser_states(workspace)[1]["current"]["bookmark"]["viewport"]
     assert restored["anchor"] == saved["anchor"], (restored, saved)
     assert abs(restored["within_row"] - saved["within_row"]) < 1, (restored, saved)
+    # Close a real window while its catalog is still inaccessible. A provisional
+    # empty list must preserve the saved identity, selection and scroll offset.
+    before_open = browser_states(workspace)[1]["current"]["bookmark"]
+    with closing(sqlite3.connect(profile / "dekzer-library.sqlite3")) as locked:
+        locked.execute("PRAGMA locking_mode=EXCLUSIVE")
+        locked.execute("BEGIN EXCLUSIVE")
+        app = launch(exe, profile)
+        try:
+            hwnd = wait_for(app)
+            C.windll.user32.SendMessageW(hwnd, 0x0010, 0, 0)
+        finally:
+            locked.rollback()
+    assert app.wait(15) == 0
+    early_exit = browser_states(workspace)[1]["current"]["bookmark"]
+    assert early_exit == before_open, (early_exit, before_open)
     geometry = long_credits(exe, profile, root, albums, output)
     (output / "result.json").write_text(json.dumps(dict(dpi=dpi, minimum_disc=geometry, action_height_px=play[3],
         authored_queue=len(queue), favorite_geometry=heart, viewport=restored, disc_navigator=cds), indent=2))

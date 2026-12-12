@@ -129,6 +129,34 @@ pub(crate) fn execute(profile: &Path, args: &[String], out: &mut impl Write) -> 
         };
         return json(out, &analysis_requests::owner(profile, id(n)?, release)?);
     }
+    #[cfg(feature = "qualification")]
+    if let ("verify-products", [leader, plan, control, missing, rest @ ..]) =
+        (command.as_str(), args)
+    {
+        let scope = scope(rest)?;
+        let missing = (missing != "none").then(|| id(missing)).transpose()?;
+        let (catalog, members) =
+            analysis_requests::qualification_members(profile, &scope, missing)?;
+        let product = (plan != "all").then(|| output(plan)).transpose()?;
+        ensure!(
+            matches!(control.as_str(), "active" | "canceled"),
+            "Unexpected control"
+        );
+        AnalysisReader::open(profile)?.verify_workload(
+            RequestId(id(leader)?),
+            analysis_core::ExpectedWorkload {
+                catalog,
+                scope: &scope,
+                products: product
+                    .as_ref()
+                    .map_or(&analysis_core::TRACK_PRODUCTS[..], std::slice::from_ref),
+                members: &members,
+                missing,
+                dismissed: control == "canceled",
+            },
+        )?;
+        return json(out, &members.iter().map(|m| m.track).collect::<Vec<_>>());
+    }
     if matches!(command.as_str(), "status" | "list" | "activity") {
         let reader = AnalysisReader::open(profile)?;
         return match (command.as_str(), args) {
@@ -182,11 +210,15 @@ pub(crate) fn execute(profile: &Path, args: &[String], out: &mut impl Write) -> 
     match (command.as_str(), args) {
         ("submit", [token, product, rest @ ..]) => {
             let scope = scope(rest)?;
+            let label = analysis_requests::scope_label(profile, catalog, &scope)?;
             let submission = if product == "all" {
                 coordinator.begin_all(token, catalog, scope)?
             } else {
                 coordinator.begin_scope(token, catalog, scope, output(product)?)?
             };
+            if let Some(label) = label {
+                coordinator.label_request(submission.id, &label)?;
+            }
             json(out, &submission)?;
             if !coordinator.paused() {
                 analysis_requests::complete(profile, &coordinator, submission, &|| true)?;

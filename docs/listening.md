@@ -4,15 +4,15 @@ Open a file, folder or CUE sheet from Files, drop it on the player, or pass its 
 
 ## Find and play
 
-**Tracks** follows the current list order. **Releases** shows the local release, its discs and artwork. **Tree** follows physical folders in Files and musical relationships in Library. In Files, **Include subfolders** remembers the choice for that folder. Each Music Browser keeps its own location, filter, selection and scroll state.
+**Tracks** follows the current list order. **Releases** shows the local release, its discs and artwork. **Tree** follows physical folders in Files and musical relationships in Library. In Files, **Folder & subfolders** remembers the choice for that folder. Each Music Browser keeps its own location, filter, selection and scroll state.
 
-Double-click a Track to play from that position. The context menu can play only that Track, insert it next or append it to the queue. **Play Disc** and **Play Release** follow authored order. Use the player artwork to return to the current Track. The queue survives navigation.
+Double-click a Track to play from that position. The context menu can play only that Track, insert it next or append it to the queue. **Play Disc** and **Play Release** follow authored order. Select the title in the player to return to the current Track. Select its cover to open the Artwork panel. The queue survives navigation.
 
 **Ctrl+K** opens indexed library search. **Ctrl+F** filters one browser. **Alt+Q** reveals the Queue. Playlists preserve individual occurrences, including repeats. Listening History records qualified listens and Listening Statistics summarizes them.
 
 ## Read the audio
 
-Use the seek slider or choose **Show Overview Waveform** from its menu. **Alt+W** switches Track and program scope where both exist. Zoom with the wheel and pan with Shift+wheel. The fitted overview stays still as the playhead advances. A dedicated Waveform panel can follow a much shorter interval.
+Right-click the slider or overview to choose **Track**, the full program (such as **Full CD**) when available, or **Show Overview Waveform**. **Alt+W** switches between Track and program scope. With either timeline focused, **Left** and **Right** seek five seconds. Zoom the overview with the wheel and pan with Shift+wheel. The fitted overview stays still as the playhead advances. A dedicated Waveform panel can follow a much shorter interval.
 
 Open Spectrum, Spectrogram or Stereo Field from Workspace. Each instance keeps its settings. Persistent analysis uses registered audio. Browsing files can show compatible retained previews.
 

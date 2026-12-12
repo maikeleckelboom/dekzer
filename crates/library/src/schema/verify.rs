@@ -24,6 +24,7 @@ const SECTIONS: &[(&str, &str)] = &[
         "registered collections",
         "SELECT id, path, path_key, name, added_at FROM roots ORDER BY id",
     ),
+    ("library organization", "SELECT arrangement FROM personal_organization WHERE id=1"),
     (
         "favorites",
         "SELECT track_id, liked_at FROM likes ORDER BY track_id",

@@ -338,8 +338,13 @@ impl Player {
                 }))
         });
 
-        // The Track: artwork, title with its Favorite and actions, and
-        // where it comes from.
+        // Let long titles truncate before either action loses its hit target.
+        let actions = h_flex()
+            .flex_shrink_0()
+            .gap(px(2.))
+            .items_center()
+            .children(favorite)
+            .children(reveal_menu);
         h_flex()
             .flex_1()
             .flex_basis(px(0.))
@@ -357,11 +362,11 @@ impl Player {
                     .child(
                         h_flex()
                             .min_w_0()
+                            .max_w_full()
                             .gap(px(2.))
                             .items_center()
                             .child(title)
-                            .children(favorite)
-                            .children(reveal_menu),
+                            .child(actions),
                     )
                     .child(subtitle),
             )
