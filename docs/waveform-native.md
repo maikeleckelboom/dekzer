@@ -24,8 +24,16 @@ For an external file without a compatible artifact, publish temporary measuremen
 
 Keep the strongest accepted coverage when a hidden waveform resumes. Whole-bin partial color is provisional. It can replace neutral ink and support pending detail but cannot count as a completed overview. The stored product format is unchanged. Plan each view outside the shared lock, recheck its generation before submission and return emptied vectors after synchronous draws. Withdraw hidden demand and join the worker off the UI thread on final exit.
 
+## Playback headroom
+
+The transport uses the same foreground pressure signal for startup and low decoded headroom. It samples existing source counters on commands and ticks. At high sample rates it checks between ticks without publishing more UI updates. A playing voice with a pending refill holds pressure below 80 ms of decoded audio and releases at 160 ms. Cap those thresholds at 4,096 and 8,192 source frames for the 16,384-frame streaming rings. Pause, retirement and a fully decoded tail also release the hold. The driver does not guarantee these source margins. A stalled I/O operation or a late callback can still interrupt playback.
+
+On a conventional seek, let the decoder transfer a first block before handing the new sound to the renderer. A subsequent decoder request confirms the scheduler consumed at least 12.5 ms of source frames, capped at 8,192. The transport waits up to 5 ms for that notification. A terminal block can end the decoder without confirmation. Prepared cues already have attack PCM and skip this wait. No pressure lock, wait or channel send runs in the audio callback.
+
 ## Qualification observations
 
 With presentation tracing enabled, `wave_strip_geometry` reports measured and playable frames for the strip page. `wave_strip_color` reports source frames with available color and a completion flag. Both require a successful nonempty surface submission. They measure whole-page support. Individual pixels may be outside the viewport. `wave_detail_exact` reports a successful submission with exact required coverage. The stage timestamp is the end of the operation.
+
+The qualification stage `audio_prime` measures the transport wait. A value of one means a subsequent decoder request confirmed the initial transfer. Zero includes a timeout or decoder exit. Check the first committed PCM separately.
 
 During active rendering, `audio_demand` records fractional source frames as f64 bits and `audio_decoded_ahead` reports decoded frames beyond the committed cursor. Pair these with `audio_commit` by voice and timestamp. Discard incomplete series and runs with `audio_trace_dropped`. The two additional records use the existing bounded callback ring and timestamp only in Windows qualification builds. Compare committed movement, callback spacing, decode margin and backend errors together. This cannot establish hardware buffer occupancy, physical output or scanout.

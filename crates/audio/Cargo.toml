@@ -33,6 +33,7 @@ waveform-core.workspace = true
 windows = { workspace = true, features = ["Win32_System_Com"] }
 
 [dev-dependencies]
+analysis-core = { workspace = true, features = ["test-fixtures"] }
 chrono.workspace = true
 library-core = { workspace = true, features = ["test-support"] }
 lofty.workspace = true

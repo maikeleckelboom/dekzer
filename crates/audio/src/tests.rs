@@ -6,6 +6,98 @@ use library_core::playback_reader::cue_tick_frame;
 use library_core::testing::rusqlite;
 use std::time::Instant;
 
+#[test]
+fn low_decode_margin_holds_shared_analysis_until_refilled_or_retired() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let coordinator = analysis_core::Coordinator::open(dir.path(), Default::default())?;
+    let pressure = analysis_core::Pressure::default();
+    pressure.attach(&coordinator);
+    let state = Arc::new(OutputState {
+        state: AtomicU8::new(PlaybackState::Playing as u8),
+        cursor: AtomicUsize::new(48_000),
+        ..Default::default()
+    });
+    let mut engine = Engine {
+        analysis_pressure: Some(pressure.clone()),
+        voice: Some(OutputVoice {
+            state: state.clone(),
+            rate: 48_000.,
+            clock: Arc::new(clock::Clock::new(0)),
+            #[cfg(all(windows, feature = "qualification"))]
+            trace: None,
+        }),
+        limit: 3.,
+        ..Default::default()
+    };
+    engine.status.playing = true;
+    let active = coordinator.try_reserve_waveform(1 << 20)?.unwrap();
+    let sample = |engine: &mut Engine, margin: usize| {
+        state.decoded.store(48_000 + margin, Ordering::Release);
+        engine.update_decode_pressure();
+        coordinator.foreground_busy()
+    };
+    assert!(!sample(&mut engine, 3840));
+    assert!(sample(&mut engine, 3839));
+    assert!(!active.permitted());
+    drop(active);
+    assert!(coordinator.try_reserve_waveform(1 << 20)?.is_none());
+    assert!(sample(&mut engine, 6000));
+    assert!(!sample(&mut engine, 7680));
+    assert!(!sample(&mut engine, 6000));
+    assert!(sample(&mut engine, 0));
+    engine.status.playing = false;
+    assert!(!sample(&mut engine, 0));
+    engine.status.playing = true;
+    engine.limit = 1.01;
+    assert!(!sample(&mut engine, 480)); // Entire tail decoded.
+    engine.limit = 3.;
+    assert!(sample(&mut engine, 1));
+    let tick = Duration::from_millis(40);
+    assert_eq!(engine.pressure_interval(tick), tick);
+    engine.voice.as_mut().unwrap().rate = 192_000.;
+    assert!(engine.pressure_interval(tick) < Duration::from_millis(11));
+    assert!(!sample(&mut engine, 8192));
+    assert!(sample(&mut engine, 4095));
+    let other = pressure.hold();
+    engine.stop_voice();
+    assert!(coordinator.foreground_busy());
+    drop(other);
+    assert!(coordinator.try_reserve_waveform(1 << 20)?.is_some());
+    Ok(())
+}
+
+#[test]
+fn startup_requires_the_scheduler_to_consume_the_first_block() -> anyhow::Result<()> {
+    for frames in [240, 32_000] {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("startup.wav");
+        fixture(&path, 48_000, frames);
+        let (sender, receiver) = mpsc::sync_channel(1);
+        let mut decoder = ObservedDecoder {
+            reader: PlaybackReader::open(&Track::file(path), None)?,
+            state: Arc::default(),
+            cursor: 0,
+            priming: Some((600, sender)),
+            failed: false,
+        };
+        decoder.seek(0)?;
+        let mut returned = 0;
+        while returned < 600 && returned < frames {
+            let block = decoder.decode()?;
+            assert!(!block.is_empty());
+            returned += block.len();
+            assert_eq!(receiver.try_recv(), Err(mpsc::TryRecvError::Empty));
+        }
+        if returned < frames {
+            let _ = decoder.decode()?;
+            receiver.try_recv()?;
+        }
+        drop(decoder);
+        assert_eq!(receiver.try_recv(), Err(mpsc::TryRecvError::Disconnected));
+    }
+    Ok(())
+}
+
 struct Capture(Option<Renderer>);
 impl Backend for Capture {
     type Settings = ();
