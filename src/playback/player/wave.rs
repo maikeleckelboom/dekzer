@@ -292,6 +292,10 @@ impl Player {
         Some(gesture)
     }
 
+    pub(crate) fn stop_waveform(&mut self) -> Option<std::thread::JoinHandle<()>> {
+        self.preparer.stop()
+    }
+
     pub(super) fn request_wave(&mut self) {
         self.markers.reset();
         if let Some(gesture) = self.waveform_scrub.take() {
@@ -364,7 +368,9 @@ impl Player {
             }
             Update::Wave(i, shape) => {
                 if let Some(slot) = self.shapes.get_mut(i) {
-                    *slot = shape;
+                    if !slot.advance(shape) {
+                        return;
+                    }
                     if let Some(d) = diagnostics::get() {
                         if self.segment == Some(i)
                             && let Some(start) = self.view_trace.request.take()

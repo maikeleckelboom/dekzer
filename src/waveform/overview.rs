@@ -137,27 +137,57 @@ impl StripSurface {
                 first: surface.viewport.first + first as f64,
                 ..surface.viewport
             };
-            let data = detail.residency(frame.generation, &frame.source, preview, |latency| {
-                waveform::planning::residency(
-                    rate,
-                    segment,
-                    view.required_range(),
-                    physical,
-                    view.width as f64,
-                    Default::default(),
-                    latency,
-                )
-            });
+            let data =
+                detail.residency(frame.generation, &frame.source, preview, |plan, latency| {
+                    plan.update(
+                        rate,
+                        segment,
+                        view.required_range(),
+                        physical,
+                        view.width as f64,
+                        Default::default(),
+                        latency,
+                    )
+                });
             evidence.pages = data.pages;
             evidence.samples = data.samples;
         }
-        if retained {
+        let start = diagnostics::begin_stage();
+        let ready = if retained {
             self.texture
                 .repaint(window, cx, view, &evidence, surface.viewport.first)
         } else {
             self.texture
                 .paint(window, cx, target, view, &evidence, surface.viewport.first)
+        };
+        if ready && start.is_some() && frame.page.frame_count() > 0 {
+            let page = &frame.page;
+            let bins = page
+                .display_spectrum()
+                .map_or(0, |v| v.len() / waveform::analysis::OCTAVE_BANDS);
+            let frames = page.frame_count();
+            let color = if page.is_preview() {
+                (bins * page.frames_per_column()).min(frames)
+            } else {
+                frames
+            };
+            diagnostics::stage(
+                start,
+                "wave_strip_geometry",
+                frames as u64,
+                surface.playable.len() as u64,
+            );
+            diagnostics::stage(
+                start,
+                "wave_strip_color",
+                color as u64,
+                u64::from(!page.is_preview()),
+            );
         }
+        if let Some(detail) = &self.detail {
+            detail.recycle(evidence);
+        }
+        ready
     }
 }
 

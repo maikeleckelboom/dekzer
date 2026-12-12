@@ -144,7 +144,35 @@ pub struct Segment {
     /// Program time in nanoseconds.
     pub nanos: Range<u64>,
 }
+#[derive(Debug)]
+pub struct RevisionChanged;
+impl std::fmt::Display for RevisionChanged {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Playback audio changed during preparation")
+    }
+}
+impl std::error::Error for RevisionChanged {}
+
 impl Segment {
+    /// Protect a first, in-memory geometry prefix until the verified reader
+    /// takes over. Never use this guard as a persistent revision or cache key.
+    pub fn preview_guard(&self) -> Result<Option<std::fs::File>> {
+        #[cfg(windows)]
+        if let Some(change) = self.source_change {
+            use std::os::windows::fs::OpenOptionsExt;
+            let file = std::fs::File::options()
+                .read(true)
+                .share_mode(1) // FILE_SHARE_READ only, including across decoder opens.
+                .open(&self.source.path)?;
+            ensure!(
+                FileChange::read(&self.source.path) == Some(change) && self.source.unchanged(),
+                RevisionChanged
+            );
+            return Ok(Some(file));
+        }
+        Ok(None)
+    }
+
     pub fn at(&self, frame: usize) -> u64 {
         self.nanos.start
             + (frame_nanos(
