@@ -996,10 +996,14 @@ impl AnalysisPanel {
                         let mut menu = menu;
                         if let Some((selected, count, ceiling, capacity)) = profile {
                             use analysis_core::Performance;
-                            menu = menu.label(format!(
-                                "Analysis · up to {count} {}",
-                                if count == 1 { "worker" } else { "workers" }
-                            ));
+                            menu = if count == 0 {
+                                menu.label("Analysis · waiting for memory")
+                            } else {
+                                menu.label(format!(
+                                    "Analysis · up to {count} {}",
+                                    if count == 1 { "worker" } else { "workers" }
+                                ))
+                            };
                             for (name, value) in [
                                 ("Quiet", Performance::Quiet),
                                 ("Balanced", Performance::Balanced),

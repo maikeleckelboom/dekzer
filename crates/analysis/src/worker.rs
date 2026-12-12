@@ -267,7 +267,10 @@ pub(crate) fn run(inner: &Inner, lane: usize) -> Result<()> {
         };
         let Some(batch) = next else {
             pin.borrow_mut().take();
-            inner.wait(seq, Duration::from_secs(60));
+            // At zero capacity no running attempt remains to sample memory.
+            // One existing worker rechecks and wakes the others on recovery.
+            let suspended = lane == 0 && !inner.admits_lane(0);
+            inner.wait(seq, Duration::from_secs(if suspended { 2 } else { 60 }));
             continue;
         };
         if batch.engine.pcm == crate::PcmAccess::None {
@@ -306,6 +309,10 @@ fn drive(
     let active_source = RefCell::new(None::<std::path::PathBuf>);
     let checked = std::cell::Cell::new(std::time::Instant::now());
     let current = || {
+        let check_catalog = checked.get().elapsed() >= Duration::from_millis(250);
+        if check_catalog {
+            inner.refresh_budget(None);
+        }
         if !inner.admits_lane(lane) {
             // A smaller budget returns unfinished work to the durable queue.
             wanted.set(false);
@@ -314,10 +321,6 @@ fn drive(
             return false;
         }
         let epoch = inner.generation.load(Ordering::Acquire);
-        let check_catalog = checked.get().elapsed() >= Duration::from_millis(250);
-        if check_catalog {
-            inner.refresh_budget(None);
-        }
         if epoch != observed.get() || check_catalog {
             let mut db = inner.db();
             if check_catalog {

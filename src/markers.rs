@@ -6,7 +6,7 @@ use std::{cell::Cell, ops::Range, sync::Arc};
 
 mod grid;
 mod layer;
-pub(crate) use grid::{Grid, GridStyle};
+pub(crate) use grid::{Chapter, Grid, GridStyle};
 mod locator;
 pub(crate) use layer::CueLayer;
 pub(crate) use locator::{CueHover, CueStyle, cue_at};
@@ -143,21 +143,83 @@ impl Overlay {
         };
         window.with_content_mask(Some(ContentMask { bounds }), |w| {
             if let Some(grid) = &self.grid {
-                for d in grid.divisions(view, first, scale) {
+                let lines = grid.divisions(view, first, scale);
+                for d in &lines {
                     let at = along(d.stem);
-                    let hair = px(if d.bar { 2. } else { 1. } / scale);
-                    let rect = if axis.vertical() {
-                        Bounds::new(
-                            point(bounds.left(), at - hair / 2.),
-                            size(bounds.size.width, hair),
-                        )
+                    let hair = px(d.width(1.));
+                    let cross = if axis.vertical() {
+                        bounds.size.width
                     } else {
-                        Bounds::new(
-                            point(at - hair / 2., bounds.top()),
-                            size(hair, bounds.size.height),
-                        )
+                        bounds.size.height
                     };
-                    w.paint_quad(fill(rect, Hsla::from(grid.ink).opacity(d.alpha)));
+                    for span in d.strokes(f32::from(cross), 1.) {
+                        let len = px(span.end - span.start);
+                        let rect = if axis.vertical() {
+                            Bounds::new(
+                                point(bounds.left() + px(span.start), at - hair / 2.),
+                                size(len, hair),
+                            )
+                        } else {
+                            Bounds::new(
+                                point(at - hair / 2., bounds.top() + px(span.start)),
+                                size(hair, len),
+                            )
+                        };
+                        w.paint_quad(fill(rect, Hsla::from(grid.ink).opacity(d.alpha)));
+                    }
+                }
+                let font = Font {
+                    weight: FontWeight::SEMIBOLD,
+                    ..font(crate::ui::theme::interface_font())
+                };
+                let shape = |w: &Window, text: SharedString, alpha| {
+                    let run = TextRun {
+                        len: text.len(),
+                        font: font.clone(),
+                        color: Hsla::from(grid.ink).opacity(alpha),
+                        background_color: None,
+                        underline: None,
+                        strikethrough: None,
+                    };
+                    w.text_system()
+                        .shape_line(text, px(grid::NUMERAL), &[run], None)
+                };
+                let metrics = shape(w, "0123456789−".into(), 1.);
+                let digit = metrics
+                    .text
+                    .char_indices()
+                    .map(|(i, c)| metrics.x_for_index(i + c.len_utf8()) - metrics.x_for_index(i))
+                    .fold(px(0.), Pixels::max);
+                let dimensions = view.surface_size().map(|n| n as f32);
+                for l in grid::labels(
+                    &lines,
+                    &placed,
+                    axis,
+                    dimensions,
+                    scale,
+                    f32::from(digit) * scale,
+                    f32::from(metrics.ascent + metrics.descent.abs()) * scale,
+                ) {
+                    let rect = Bounds::new(
+                        bounds.origin + point(px(l.rect.left() / scale), px(l.rect.top() / scale)),
+                        size(
+                            px(l.rect.size.width / scale),
+                            px(l.rect.size.height / scale),
+                        ),
+                    );
+                    w.paint_quad(fill(
+                        rect,
+                        Hsla::from(grid.background).opacity(l.alpha * 0.83),
+                    ));
+                    let text = shape(w, l.text.into(), l.alpha);
+                    let _ = text.paint(
+                        rect.origin,
+                        rect.size.height,
+                        TextAlign::Center,
+                        Some(rect.size.width),
+                        w,
+                        cx,
+                    );
                 }
             }
             for cue in &placed {

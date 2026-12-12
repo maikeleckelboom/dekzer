@@ -115,9 +115,6 @@ impl PartialEq for MarkerLease {
 }
 
 impl MarkerLease {
-    pub(super) fn verified(&self) -> &VerifiedSource {
-        &self.0.source
-    }
     pub fn sheet_identity(
         &self,
     ) -> (
@@ -236,7 +233,7 @@ impl ProgramMedia {
         segment: &Segment,
         locator: &Locator,
         alive: &dyn Fn() -> bool,
-    ) -> Result<(AudioRevision, FrameBinding)> {
+    ) -> Result<(&VerifiedSource, FrameBinding)> {
         let audio = reuse(&mut self.audio, &segment.source.path, || {
             Audio::open(&segment.source, alive)
         })?;
@@ -254,6 +251,6 @@ impl ProgramMedia {
             sheet.pin.revalidate_while(alive)?;
         }
         audio.pin.revalidate_while(alive)?;
-        Ok((audio.pin.audio_revision(), audio.frames(segment)))
+        Ok((&audio.pin, audio.frames(segment)))
     }
 }

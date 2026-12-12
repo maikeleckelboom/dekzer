@@ -141,11 +141,15 @@ impl Observer {
                             return Ok(None);
                         }
                         let mut result = query.read(coordinator)?;
-                        if let Query::Summary { catalog, .. } = &*query
+                        if let Query::Summary { catalog, tracks } = &*query
                             && let Snapshot::Summary(rows) = &mut result.data
                         {
                             library_core::store::markers::music::apply_corrections(
-                                &host.0.profile, *catalog, rows,
+                                &host.0.profile,
+                                *catalog,
+                                tracks,
+                                rows,
+                                &|| worker_ticket.is_current(generation),
                             )?;
                         }
                         Ok(Some(result))

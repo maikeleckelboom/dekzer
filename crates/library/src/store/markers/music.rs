@@ -1,5 +1,5 @@
 //! Personal musical interpretations use the same media and CUE lease as cue points.
-use super::{MarkerBinding, MarkerLease, Segment, Store, TrackId};
+use super::{Locator, MarkerBinding, MarkerLease, Segment, Store, TrackId, media::ProgramMedia};
 use crate::store::Direction;
 use analysis_core::{
     Coordinator, Target, TrackSummary,
@@ -9,6 +9,15 @@ use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use std::path::Path;
 
+// Keep the verified stream dimensions with the personal edit. Never require
+// a machine product (or its job) to identify an authored interpretation.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Saved {
+    stream: Option<(u32, u32, u64)>,
+    #[serde(flatten)]
+    edits: Corrections,
+}
+
 #[derive(Clone, Debug)]
 pub struct Interpretation {
     pub target: Target,
@@ -17,6 +26,25 @@ pub struct Interpretation {
     pub corrections: Corrections,
     pub suspended: bool,
     owner: Owner,
+}
+
+impl Interpretation {
+    /// Stable source and chapter identity across playback occurrences and producer revisions.
+    pub fn binding(&self) -> [u8; 32] {
+        self.owner.identity
+    }
+
+    pub fn timeline(&self) -> Option<&analysis_core::musical::Timeline> {
+        self.corrections
+            .grid
+            .as_ref()
+            .or_else(|| self.automatic.as_ref().map(|a| &a.timeline))
+    }
+
+    pub fn extent(&self) -> std::ops::Range<Frame> {
+        let range = self.target.interval();
+        Frame(range.start)..Frame(range.end)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -40,12 +68,43 @@ fn read(db: &Connection, track: TrackId, identity: [u8; 32]) -> Result<Correctio
         .unwrap_or_default())
 }
 
+// Old edits carry the binding but lack the default stream dimensions.
+// Only resolve these on the reader worker if a retained product cannot supply them.
+fn legacy_stream(
+    db: &Connection,
+    track: TrackId,
+    alive: &dyn Fn() -> bool,
+) -> Result<Option<(u32, u32, u64)>> {
+    let path: Option<String> = db
+        .query_row(
+            "SELECT f.path FROM files f JOIN tracks t ON f.id=t.source
+             WHERE t.id=? AND f.present=1",
+            [track],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(path) = path else {
+        return Ok(None);
+    };
+    let Ok(source) = analysis_core::BoundSource::open_while(Path::new(&path), None, alive) else {
+        return Ok(None);
+    };
+    Ok(Some((
+        source.stream_id(),
+        source.sample_rate(),
+        source.frame_count(),
+    )))
+}
+
 pub fn apply_corrections(
     profile: &Path,
     catalog: [u8; 16],
+    tracks: &[(i64, Option<analysis_core::CatalogPreview>)],
     rows: &mut [TrackSummary],
+    alive: &dyn Fn() -> bool,
 ) -> Result<()> {
-    if !rows.iter().any(|r| r.music.is_some()) {
+    ensure!(tracks.len() == rows.len(), "Musical viewport changed");
+    if rows.is_empty() {
         return Ok(());
     }
     let db = crate::schema::open_reader(&crate::schema::database(profile))?;
@@ -54,13 +113,52 @@ pub fn apply_corrections(
         crate::schema::catalog_instance(&tx)? == catalog,
         "Musical catalog changed"
     );
-    for row in rows {
+    for ((id, preview), row) in tracks.iter().zip(rows) {
+        ensure!(
+            row.key.catalog == catalog && row.key.track == *id,
+            "Musical Track changed"
+        );
+        let track = TrackId::from_key(*id);
+        let mut personal = None;
+        if row.music.is_none()
+            && let Some(key) = preview
+        {
+            let mut query = tx.prepare_cached(
+                "SELECT binding, interpretation FROM musical_corrections WHERE track_id=?",
+            )?;
+            let mut candidates = query.query([track])?;
+            let mut legacy = None;
+            while let Some(candidate) = candidates.next()? {
+                let digest: [u8; 32] = candidate.get(0)?;
+                let saved: Saved = serde_json::from_str(&candidate.get::<_, String>(1)?)?;
+                let dimensions = match saved.stream {
+                    Some(d) => Some(d),
+                    None => match legacy {
+                        Some(cached) => cached,
+                        None => *legacy.insert(legacy_stream(&tx, track, alive)?),
+                    },
+                };
+                ensure!(alive(), super::super::Canceled);
+                if let Some((stream, rate, len)) = dimensions
+                    && let Some(basis) = key.music_basis(stream, rate, len)?
+                    && basis.binding == digest
+                {
+                    row.music = Some(basis);
+                    personal = Some(saved.edits);
+                    break;
+                }
+            }
+        }
         if let Some(summary) = &mut row.music {
-            let edits = read(&tx, TrackId::from_key(row.key.track), summary.binding)?;
+            let edits = match personal {
+                Some(edits) => edits,
+                None => read(&tx, track, summary.binding)?,
+            };
             edits.validate(summary.rate, summary.range.clone())?;
             summary.authored_key = edits.key;
             if let Some(grid) = edits.grid {
                 summary.bpm = grid.tempo();
+                summary.alternate_bpm = None;
                 summary.authored_timing = true;
             }
         }
@@ -69,22 +167,55 @@ pub fn apply_corrections(
     Ok(())
 }
 
-impl Store {
-    pub fn interpretation(
-        &self,
-        coordinator: &Coordinator,
+/// One worker read across consecutive chapters. Keep only the current
+/// verified audio and sheet, and resolve its stream and tags once.
+pub struct MusicReader<'a> {
+    store: &'a Store,
+    coordinator: &'a Coordinator,
+    media: ProgramMedia,
+    current: Option<(
+        std::path::PathBuf,
+        analysis_core::BoundSource,
+        Option<String>,
+    )>,
+}
+
+impl MusicReader<'_> {
+    pub fn chapter(
+        &mut self,
         segment: &Segment,
         binding: &MarkerBinding,
         alive: &dyn Fn() -> bool,
     ) -> Result<Interpretation> {
-        let (lease, _) = MarkerLease::open(segment, binding, alive)?;
-        let track = self.check_owner(binding, segment, &lease)?;
-        let source = lease.verified();
-        let stream = match coordinator.retained_stream(source)? {
-            Some(stream) => stream,
-            None => analysis_core::BoundSource::from_verified(source, None, alive)?,
-        };
-        let f = lease.frames();
+        ensure!(alive(), super::super::Canceled);
+        ensure!(
+            binding.locator == Locator::of(&segment.track)
+                && binding.source_change == segment.source_change,
+            "Musical chapter changed"
+        );
+        let path = &segment.source.path;
+        if self.current.as_ref().is_some_and(|(p, ..)| p != path) {
+            self.current = None;
+        }
+        let (source, f) = self.media.bind(segment, &binding.locator, alive)?;
+        ensure!(
+            binding.frames.as_ref().is_none_or(|old| *old == f),
+            "Musical source changed"
+        );
+        let track = self
+            .store
+            .check_owner(binding, segment, source.audio_revision())?;
+        if self.current.is_none() {
+            let stream = match self.coordinator.retained_stream(source)? {
+                Some(stream) => stream,
+                None => analysis_core::BoundSource::from_verified(source, None, alive)?,
+            };
+            let key = media_core::read_tags_from_file_while(source.reader()?, false, alive)
+                .ok()
+                .and_then(|tags| tags.initial_key);
+            self.current = Some((path.clone(), stream, key));
+        }
+        let (_, stream, embedded_key) = self.current.as_ref().unwrap();
         ensure!(
             stream.sample_rate() == f.rate
                 && stream.stream_id() == f.stream
@@ -94,23 +225,21 @@ impl Store {
         let target = stream.target(segment.track.analysis_span())?;
         check_interval(segment, &target)?;
         let identity = target.music_identity()?;
-        let automatic = coordinator.music(&target)?;
-        let embedded_key = media_core::read_tags_from_file_while(source.reader()?, false, alive)
-            .ok()
-            .and_then(|tags| tags.initial_key);
-        let corrections = read(&self.db, track, identity)?;
+        let automatic = self.coordinator.music(&target)?;
+        let corrections = read(&self.store.db, track, identity)?;
         corrections.validate(f.rate, Frame(f.first as u64)..Frame(f.end as u64))?;
         let suspended = self
+            .store
             .db
             .prepare_cached("SELECT 1 FROM musical_corrections WHERE track_id=? AND binding<>?")?
             .exists(params![track, identity])?;
-        lease.validate(alive)?;
+        source.revalidate_while(alive)?;
         let mut binding = binding.clone();
         binding.frames = Some(f.clone());
         Ok(Interpretation {
             target,
             automatic,
-            embedded_key,
+            embedded_key: embedded_key.clone(),
             corrections,
             suspended,
             owner: Owner {
@@ -121,19 +250,41 @@ impl Store {
             },
         })
     }
+}
+
+impl Store {
+    pub fn music_reader<'a>(&'a self, coordinator: &'a Coordinator) -> MusicReader<'a> {
+        MusicReader {
+            store: self,
+            coordinator,
+            media: ProgramMedia::default(),
+            current: None,
+        }
+    }
+
+    pub fn interpretation(
+        &self,
+        coordinator: &Coordinator,
+        segment: &Segment,
+        binding: &MarkerBinding,
+        alive: &dyn Fn() -> bool,
+    ) -> Result<Interpretation> {
+        self.music_reader(coordinator)
+            .chapter(segment, binding, alive)
+    }
 
     fn check_owner(
         &self,
         binding: &MarkerBinding,
         segment: &Segment,
-        lease: &MarkerLease,
+        audio: media_core::AudioRevision,
     ) -> Result<TrackId> {
         ensure!(
             self.catalog_instance()? == binding.catalog,
             "Musical catalog changed"
         );
         let track = self
-            .marker_owner(&binding.locator, lease.audio(), segment.track.library_id)?
+            .marker_owner(&binding.locator, audio, segment.track.library_id)?
             .context("Register the Track before editing its grid")?;
         ensure!(Some(track) == binding.track_id, "Musical Track changed");
         Ok(track)
@@ -191,7 +342,7 @@ impl MusicChange {
         desired.validate(f.rate, Frame(f.first as u64)..Frame(f.end as u64))?;
         let tx = Transaction::new_unchecked(&store.db, TransactionBehavior::Immediate)?;
         ensure!(
-            store.check_owner(binding, segment, &lease)? == *track,
+            store.check_owner(binding, segment, lease.audio())? == *track,
             "Musical Track changed"
         );
         ensure!(
@@ -204,7 +355,11 @@ impl MusicChange {
                 params![track, identity],
             )?;
         } else {
-            tx.execute("INSERT INTO musical_corrections(track_id,binding,interpretation) VALUES(?,?,?) ON CONFLICT(track_id,binding) DO UPDATE SET interpretation=excluded.interpretation",params![track,identity,serde_json::to_string(desired)?])?;
+            let saved = Saved {
+                stream: Some((f.stream, f.rate, f.length as u64)),
+                edits: desired.clone(),
+            };
+            tx.execute("INSERT INTO musical_corrections(track_id,binding,interpretation) VALUES(?,?,?) ON CONFLICT(track_id,binding) DO UPDATE SET interpretation=excluded.interpretation",params![track,identity,serde_json::to_string(&saved)?])?;
         }
         lease.validate(&|| true)?;
         tx.commit()?;

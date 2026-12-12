@@ -112,8 +112,53 @@ mod native {
         /// The overview triangle and its keyline, at the origin of the time axis.
         tick: [ID2D1PathGeometry; 2],
         numerals: Option<IDWriteTextFormat>,
+        ruler: Option<RulerType>,
         last: Option<(Overlay, waveform::OrientedView, f64)>,
         empty: bool,
+    }
+
+    // Shape the ten digits and minus sign once per target and scale. The
+    // conservative maximum advance keeps groups stable even in proportional fonts.
+    struct RulerType {
+        format: IDWriteTextFormat,
+        digit: f32,
+        height: f32,
+    }
+
+    impl RulerType {
+        fn new(scale: f32) -> anyhow::Result<Self> {
+            // SAFETY: all layouts and formats are local to the render thread.
+            unsafe {
+                let write: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+                let format = write.CreateTextFormat(
+                    &HSTRING::from(crate::ui::theme::interface_font()),
+                    None,
+                    DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                    DWRITE_FONT_STYLE_NORMAL,
+                    DWRITE_FONT_STRETCH_NORMAL,
+                    grid::NUMERAL * scale,
+                    &HSTRING::from("en-us"),
+                )?;
+                format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
+                format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+                format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+                let mut digit = 0f32;
+                let mut height = 0f32;
+                for glyph in "0123456789−".encode_utf16() {
+                    let layout =
+                        write.CreateTextLayout(&[glyph], &format, 128. * scale, 64. * scale)?;
+                    let mut m = DWRITE_TEXT_METRICS::default();
+                    layout.GetMetrics(&mut m)?;
+                    digit = digit.max(m.width);
+                    height = height.max(m.height);
+                }
+                Ok(Self {
+                    format,
+                    digit,
+                    height,
+                })
+            }
+        }
     }
 
     /// The triangle hanging from the positive amplitude edge at the origin.
@@ -227,6 +272,11 @@ mod native {
                     brush,
                     tick,
                     numerals,
+                    ruler: if style == CueStyle::Detail {
+                        RulerType::new(scale).ok()
+                    } else {
+                        None
+                    },
                     last: None,
                     empty: false,
                 })
@@ -350,42 +400,51 @@ mod native {
                         CueStyle::Detail => {
                             self.render.SetTransform(&identity);
                             if let Some(g) = grid {
+                                let unit = self.scale;
                                 for d in &lines {
-                                    self.brush.SetColor(&ink(g.ink, d.alpha));
-                                    let hair = if d.bar { 2. } else { 1. };
-                                    self.render.FillRectangle(&line(d.stem, hair), &self.brush);
-                                    if let (Some(number), Some(format)) = (d.label, &self.numerals)
-                                    {
-                                        let unit = self.scale;
-                                        let rect = if vertical {
-                                            D2D_RECT_F {
-                                                left: 2. * unit,
-                                                right: 44. * unit,
-                                                top: d.stem + 2. * unit,
-                                                bottom: d.stem + 20. * unit,
+                                    let hair = d.width(unit);
+                                    for span in d.strokes(cross, unit) {
+                                        let stroke = |w| {
+                                            let mut rect = line(d.stem, w);
+                                            if vertical {
+                                                (rect.left, rect.right) = (span.start, span.end);
+                                            } else {
+                                                (rect.top, rect.bottom) = (span.start, span.end);
                                             }
-                                        } else {
-                                            D2D_RECT_F {
-                                                left: d.stem + 2. * unit,
-                                                right: d.stem + 34. * unit,
-                                                top: height - 20. * unit,
-                                                bottom: height - 2. * unit,
-                                            }
+                                            rect
                                         };
-                                        let text: Vec<u16> = if g.reference.is_some() && number > 0
-                                        {
-                                            format!("+{number}")
-                                        } else {
-                                            number.to_string()
-                                        }
-                                        .encode_utf16()
-                                        .collect();
-                                        self.brush.SetColor(&ink(g.background, 0.87));
+                                        self.brush.SetColor(&ink(g.background, 0.44 * d.alpha));
+                                        self.render
+                                            .FillRectangle(&stroke(hair + 1.6 * unit), &self.brush);
+                                        self.brush.SetColor(&ink(g.ink, d.alpha));
+                                        self.render.FillRectangle(&stroke(hair), &self.brush);
+                                    }
+                                }
+                                if let Some(font) = &self.ruler {
+                                    for label in grid::labels(
+                                        &lines,
+                                        rows,
+                                        view.axis,
+                                        [width, height],
+                                        unit,
+                                        font.digit,
+                                        font.height,
+                                    ) {
+                                        let alpha = label.alpha;
+                                        let r = label.rect;
+                                        let rect = D2D_RECT_F {
+                                            left: r.left(),
+                                            top: r.top(),
+                                            right: r.right(),
+                                            bottom: r.bottom(),
+                                        };
+                                        let text: Vec<u16> = label.text.encode_utf16().collect();
+                                        self.brush.SetColor(&ink(g.background, alpha * 0.83));
                                         self.render.FillRectangle(&rect, &self.brush);
-                                        self.brush.SetColor(&ink(g.ink, 1.));
+                                        self.brush.SetColor(&ink(g.ink, alpha));
                                         self.render.DrawText(
                                             &text,
-                                            format,
+                                            &font.format,
                                             &rect,
                                             &self.brush,
                                             D2D1_DRAW_TEXT_OPTIONS_NONE,

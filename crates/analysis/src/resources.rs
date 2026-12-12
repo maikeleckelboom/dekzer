@@ -65,7 +65,7 @@ impl Capacity {
         let memory = c
             .available
             .map_or(1, |b| (b.saturating_sub(1 << 30) / WORKING_SET) as usize);
-        cpu.min(self.readers).min(self.ceiling).min(memory).max(1)
+        cpu.min(self.readers).min(self.ceiling).min(memory)
     }
 }
 
@@ -102,7 +102,14 @@ impl Inner {
         }
         state.1 = Instant::now();
         let limit = state.0.budget(platform::conditions());
-        if self.resources.lanes.swap(limit, Ordering::AcqRel) != limit {
+        self.apply_budget(limit);
+    }
+    fn apply_budget(&self, limit: usize) {
+        let old = self.resources.lanes.swap(limit, Ordering::AcqRel);
+        if limit < old {
+            self.recordings.lock().unwrap().truncate(limit);
+        }
+        if old != limit {
             self.notify();
         }
     }
@@ -240,9 +247,7 @@ impl Coordinator {
         inner.healthy()?;
         anyhow::ensure!(!inner.stop.load(Ordering::Acquire), "Analysis has stopped");
         if self.foreground_busy()
-            || platform::conditions()
-                .available
-                .is_some_and(|b| b < working_bytes + (256 << 20))
+            || !waveform_fits(platform::conditions(), working_bytes)
             || inner
                 .resources
                 .interactive
@@ -251,7 +256,13 @@ impl Coordinator {
         {
             return Ok(None);
         }
-        let guard = WaveformReservation(Arc::downgrade(&self.0.inner));
+        let guard = WaveformReservation {
+            owner: Arc::downgrade(&self.0.inner),
+            working_bytes,
+            since: Instant::now(),
+            checked: AtomicUsize::new(0),
+            revoked: AtomicBool::new(false),
+        };
         inner.notify();
         anyhow::ensure!(!inner.stop.load(Ordering::Acquire), "Analysis has stopped");
         Ok(guard.permitted().then_some(guard))
@@ -261,17 +272,40 @@ use std::sync::Arc;
 /// A single active waveform preparation. Do not retain across a wait for
 /// durable results. Poll permission at the same boundaries as cancellation.
 #[must_use]
-pub struct WaveformReservation(Weak<Inner>);
+pub struct WaveformReservation {
+    owner: Weak<Inner>,
+    working_bytes: u64,
+    since: Instant,
+    checked: AtomicUsize,
+    revoked: AtomicBool,
+}
+
+fn waveform_fits(c: Conditions, working_bytes: u64) -> bool {
+    c.available.is_none_or(|b| b >= working_bytes + (256 << 20))
+}
 impl WaveformReservation {
     pub fn permitted(&self) -> bool {
-        self.0.upgrade().is_some_and(|inner| {
-            !inner.stop.load(Ordering::Acquire) && !inner.pressure.load(Ordering::Acquire)
-        })
+        let Some(inner) = self.owner.upgrade() else {
+            return false;
+        };
+        if inner.stop.load(Ordering::Acquire) || inner.pressure.load(Ordering::Acquire) {
+            return false;
+        }
+        // This path is polled inside decoder loops, including when durable
+        // lanes are paused. Sample without waiting on the coordinator locks.
+        let tick = (self.since.elapsed().as_millis() / 250) as usize;
+        if self.checked.load(Ordering::Relaxed) != tick
+            && self.checked.swap(tick, Ordering::Relaxed) != tick
+            && !waveform_fits(platform::conditions(), self.working_bytes)
+        {
+            self.revoked.store(true, Ordering::Release);
+        }
+        !self.revoked.load(Ordering::Acquire)
     }
 }
 impl Drop for WaveformReservation {
     fn drop(&mut self) {
-        if let Some(inner) = self.0.upgrade() {
+        if let Some(inner) = self.owner.upgrade() {
             inner.resources.interactive.store(false, Ordering::Release);
             inner.notify();
         }
@@ -303,7 +337,45 @@ mod tests {
         c.saving = true;
         assert_eq!(cap.budget(c), 1);
         assert_eq!(cap.budget(Conditions::default()), 1);
+        c.available = Some((1280 << 20) - 1);
+        assert_eq!(cap.budget(c), 0);
+        assert!(waveform_fits(c, 32 << 20));
+        c.available = Some((288 << 20) - 1);
+        assert!(!waveform_fits(c, 32 << 20));
+        c.available = Some(1280 << 20);
+        assert_eq!(cap.budget(c), 1);
     }
+    #[test]
+    fn idle_workers_resume_after_memory_returns_without_a_new_request() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let c = Coordinator::open(dir.path(), Limits::default())?;
+        let inner = c.inner();
+        for _ in 0..2 {
+            {
+                let mut state = inner.resources.state.lock().unwrap();
+                state.1 = Instant::now();
+                inner.apply_budget(state.0.budget(Conditions {
+                    available: Some(128 << 20),
+                    ..Default::default()
+                }));
+            }
+            assert_eq!(c.worker_budget(), 0);
+            let deadline = Instant::now() + Duration::from_secs(8);
+            while c.worker_budget() == 0 {
+                let seq = inner.sequence();
+                if c.worker_budget() != 0 {
+                    break;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "no worker rechecked available memory"
+                );
+                inner.wait(seq, Duration::from_millis(100));
+            }
+        }
+        Ok(())
+    }
+
     #[test]
     fn interactive_work_shares_a_lane_and_always_yields_to_playback() -> Result<()> {
         let dir = tempfile::tempdir()?;

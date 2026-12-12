@@ -24,6 +24,28 @@ pub struct CatalogPreview {
 }
 
 impl CatalogPreview {
+    /// Reconstruct the verified interval of a personal edit from the current
+    /// catalog observation, even when the analysis store is entirely empty.
+    /// The caller must compare the resulting binding to the saved digest.
+    pub fn music_basis(
+        &self,
+        id: u32,
+        rate: u32,
+        frames: u64,
+    ) -> Result<Option<crate::MusicSummary>> {
+        let stream = Stream {
+            scheme: self.scheme.clone(),
+            audio: self.audio,
+            id,
+            rate,
+            frames,
+        };
+        let Ok(spec) = stream.span(self.span) else {
+            return Ok(None);
+        };
+        Ok(Some(crate::MusicSummary::empty(&spec)?))
+    }
+
     pub fn new(scheme: &str, audio: [u8; 32], span: CueSpan) -> Self {
         Self {
             scheme: scheme.into(),

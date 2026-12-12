@@ -185,6 +185,51 @@ pub(crate) fn collect(
     }
 }
 
+pub(crate) fn tonal(frames: &[Evidence]) -> bool {
+    frames.len() >= 48 && frames.iter().filter(|f| f.sustained).count() * 50 >= frames.len()
+}
+
+pub(crate) fn tonal_run(pitch: &[Evidence], first: Frame, last: Frame) -> bool {
+    let a = pitch.partition_point(|x| x.frame < first);
+    let b = pitch.partition_point(|x| x.frame <= last);
+    tonal(&pitch[a..b])
+}
+
+/// Harmonic change around a supported pulse. Use two neighborhood sizes:
+/// a short chord change and the longer context distinguish different phases
+/// of the same recurring drum pattern. Missing context is not a transition.
+pub(crate) fn change(pitch: &[Evidence], at: Frame, period: u64) -> f32 {
+    let split = pitch.partition_point(|p| p.frame < at);
+    let mut before = [0f32; 12];
+    let mut after = [0f32; 12];
+    let mut left = split;
+    let mut right = split;
+    let mut change = 0.;
+    for width in [2 * period, 4 * period] {
+        while left > 0 && pitch[left - 1].frame.0 >= at.0.saturating_sub(width) {
+            left -= 1;
+            for (s, x) in before.iter_mut().zip(pitch[left].values) {
+                *s += x;
+            }
+        }
+        while right < pitch.len() && pitch[right].frame.0 < at.0 + width {
+            for (s, x) in after.iter_mut().zip(pitch[right].values) {
+                *s += x;
+            }
+            right += 1;
+        }
+        if left < split && right > split {
+            change += before
+                .iter()
+                .zip(after)
+                .map(|(x, y)| (x / (split - left) as f32 - y / (right - split) as f32).powi(2))
+                .sum::<f32>()
+                .sqrt();
+        }
+    }
+    change
+}
+
 // Krumhansl-Kessler probe tone profiles, C through B.
 const PROFILES: [[f32; 12]; 2] = [
     [
@@ -209,7 +254,7 @@ pub(crate) fn estimate(evidence: &[Evidence], range: &Range<Frame>) -> (Harmony,
     let start = evidence.partition_point(|x| x.frame < range.start);
     let end = evidence.partition_point(|x| x.frame < range.end);
     let frames = &evidence[start..end];
-    if frames.len() < 48 || frames.iter().filter(|f| f.sustained).count() * 50 < frames.len() {
+    if !tonal(frames) {
         return (Harmony::Unknown, None);
     }
     let mut values = [0.; 12];

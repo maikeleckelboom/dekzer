@@ -550,6 +550,9 @@ impl Render for Inspector {
                 "{tempo} · {}",
                 key_label(music.authored_key, music.harmony)
             )));
+            if let Some(alternate) = music.alternate_bpm {
+                body = body.child(format!("Also supports about {alternate:.1} BPM"));
+            }
             if music.bpm.is_some() && !music.authored_timing && music.automatic_coverage < 0.98 {
                 body = body.child(format!(
                     "Beats cover {:.0}% of this Track",
@@ -561,7 +564,9 @@ impl Render for Inspector {
             }
             if let analysis_core::musical::Harmony::Ambiguous(a, b) = music.harmony {
                 body = body.child(format!("Detected · {} or {}", a.name(true), b.name(true)));
-            } else if music.authored_key.is_some() {
+            } else if music.authored_key.is_some()
+                && summary.is_some_and(|s| s.retained.contains(&analysis_core::Output::Music))
+            {
                 body = body.child(format!("Detected · {}", key_label(None, music.harmony)));
             }
         }

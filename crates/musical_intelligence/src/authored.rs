@@ -18,7 +18,11 @@ pub enum Edit {
     Anchor,
     Shift(i64),
     Tempo(u32),
+    /// Keep the nearest beat and its parity. Retain bar starts only when
+    /// every downbeat survives on that parity.
     Half,
+    /// Insert the midpoint of each pair. Keep the existing bar duration
+    /// where its doubled pulse count is representable.
     Double,
     Downbeat(u8),
 }
@@ -105,7 +109,13 @@ impl Timeline {
                 }
                 Edit::Half => {
                     s.frames = s.frames.iter().skip(beat % 2).step_by(2).copied().collect();
-                    s.meter = None;
+                    s.meter = s.meter.and_then(|m| {
+                        (m.pulses >= 4 && m.pulses % 2 == 0 && usize::from(m.phase) % 2 == beat % 2)
+                            .then_some(Meter {
+                                pulses: m.pulses / 2,
+                                phase: m.phase / 2,
+                            })
+                    });
                 }
                 Edit::Double => {
                     let mut frames = Vec::with_capacity(s.frames.len() * 2);
@@ -119,7 +129,12 @@ impl Timeline {
                     }
                     frames.push(*s.frames.last().unwrap());
                     s.frames = frames;
-                    s.meter = None;
+                    s.meter = s.meter.and_then(|m| {
+                        (m.pulses <= 6).then_some(Meter {
+                            pulses: m.pulses * 2,
+                            phase: m.phase * 2,
+                        })
+                    });
                 }
                 Edit::Tempo(bpm) => {
                     let extent = s.frames[0]..Frame(s.frames.last().unwrap().0 + 1);
@@ -205,4 +220,35 @@ fn anchor_is_exact_after_an_hour_and_octaves_keep_the_selected_beat() {
         let adjusted = t.edited(range.clone(), at, edit).unwrap();
         assert_eq!(adjusted.position(at).unwrap().numerator, 0);
     }
+}
+
+#[test]
+fn pulse_level_edits_preserve_exact_bar_frames_when_possible() {
+    let extent = Frame(0)..Frame(48000 * 16);
+    let at = Frame(24000);
+    let t = Timeline::empty(48000)
+        .unwrap()
+        .edited(extent.clone(), at, Edit::Tempo(120000))
+        .unwrap()
+        .edited(extent.clone(), at, Edit::Downbeat(4))
+        .unwrap();
+    let starts = |g: &Timeline| {
+        let s = &g.sections[0];
+        s.frames
+            .iter()
+            .enumerate()
+            .filter_map(|(i, f)| {
+                let b = s.bar(i)?;
+                (b.pulse == 1).then_some((*f, b.number))
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(starts(&t).len(), 8);
+    for edit in [Edit::Half, Edit::Double] {
+        let shifted = t.edited(extent.clone(), at, edit).unwrap();
+        assert_eq!(starts(&t), starts(&shifted));
+    }
+    let off = t.edited(extent, Frame(48000), Edit::Half).unwrap();
+    assert!(off.sections[0].meter().is_none());
+    assert_eq!(off.position(Frame(48000)).unwrap().numerator, 0);
 }

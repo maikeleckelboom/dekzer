@@ -20,7 +20,7 @@ use std::{ops::Range, sync::OnceLock};
 pub use timeline::{Bar, Frame, Meter, Position, Section, Shape, Timeline};
 
 /// Bump when changing signal interpretation, model or estimator.
-pub const REVISION: &str = "student4-5c8efab9-t24c8-peak8192-ks2-grid3";
+pub const REVISION: &str = "student4-5c8efab9-t24c8-peak8192-ks2-grid4";
 /// Includes the embedded image, expanded weights and allocation overhead. Shared across jobs.
 pub const MODEL_BYTES: usize = 5 * 1024 * 1024;
 /// Attribution shipped with the embedded model and adapted inference implementation.
@@ -143,7 +143,8 @@ impl Analyzer {
             self.tile(alive)?;
         }
         ensure!(alive(), "Analysis canceled");
-        let (timeline, detections) = rhythm::interpret(&self.rhythm, self.rate, frames);
+        let (timeline, detections) =
+            rhythm::interpret(&self.rhythm, &self.pitch, self.rate, frames, alive)?;
         timeline.validate(Frame(0)..Frame(frames))?;
         Ok(Recording {
             frames,
@@ -195,7 +196,21 @@ impl Recording {
         })
     }
 }
+/// Pulse rate used by the timeline and a competing octave supported by
+/// sustained intervals in the same chapter. Neither is a calibrated probability.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PulseRates {
+    pub bpm: f64,
+    pub alternative: Option<f64>,
+}
+
 impl Analysis {
+    pub fn pulse_rates(&self) -> Option<PulseRates> {
+        let bpm = self.tempo()?;
+        let alternative = self.timeline.other_pulse(bpm, &self.range);
+        Some(PulseRates { bpm, alternative })
+    }
+
     pub fn validate(&self, rate: u32, frames: u64, range: Range<Frame>) -> Result<()> {
         ensure!(
             self.range == range
@@ -249,6 +264,48 @@ impl Analysis {
 }
 
 impl Timeline {
+    /// Count time, not events, so the faster interpretation doesn't get two
+    /// votes for the same duration. Ignore isolated missing or extra pulses.
+    fn other_pulse(&self, bpm: f64, range: &Range<Frame>) -> Option<f64> {
+        let support = |rate: f64| {
+            let mut duration = 0;
+            let mut count = 0;
+            let period = 60. * self.rate as f64 / rate;
+            for s in &self.sections {
+                let mut run = 0;
+                let mut span = 0;
+                for pair in s.frames.windows(2) {
+                    let dt = pair[1].0 - pair[0].0;
+                    if (dt as f64 / period - 1.).abs() > 0.1
+                        || !range.contains(&pair[0])
+                        || !range.contains(&pair[1])
+                    {
+                        run = 0;
+                        span = 0;
+                        continue;
+                    }
+                    run += 1;
+                    span += dt;
+                    if run == 3 {
+                        duration += span;
+                        count += 3;
+                    } else if run > 3 {
+                        duration += dt;
+                        count += 1;
+                    }
+                }
+            }
+            if count >= 8 && duration * 5 >= range.end.0 - range.start.0 {
+                duration
+            } else {
+                0
+            }
+        };
+        let slow = support(bpm * 0.5);
+        let fast = support(bpm * 2.);
+        (slow != fast).then_some(if slow > fast { bpm * 0.5 } else { bpm * 2. })
+    }
+
     /// Take the median over short spans. A single quantized interval at
     /// 50 Hz can move an estimate by almost ten BPM in fast music.
     pub fn tempo(&self) -> Option<f64> {
@@ -269,4 +326,23 @@ impl Timeline {
         let period = *gaps.select_nth_unstable_by(i, f64::total_cmp).1;
         Some(60. * f64::from(self.rate) / period)
     }
+}
+
+#[test]
+fn pulse_ambiguity_needs_repeated_octave_support_inside_the_chapter() {
+    let section = |origin, period, count| Section {
+        frames: (0..=count).map(|i| Frame(origin + period * i)).collect(),
+        meter: None,
+        first_bar: 0,
+        shape: Shape::Steady,
+    };
+    let t = Timeline {
+        rate: 48000,
+        sections: vec![section(0u64, 16000u64, 36u64), section(600000, 32000, 10)],
+    };
+    assert_eq!(t.tempo(), Some(180.));
+    assert_eq!(t.other_pulse(180., &(Frame(0)..Frame(930000))), Some(90.));
+    assert_eq!(t.other_pulse(90., &(Frame(0)..Frame(930000))), Some(180.));
+    assert_eq!(t.other_pulse(180., &(Frame(0)..Frame(790000))), None);
+    assert_eq!(t.other_pulse(180., &(Frame(0)..Frame(2000000))), None);
 }

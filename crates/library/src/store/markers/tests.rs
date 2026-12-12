@@ -464,7 +464,32 @@ fn musical_edits_replay_across_reopen_but_refuse_a_different_chapter_or_source()
     let mut store = Store::open(&database)?;
     assert_eq!(get(&store, 1)?.corrections, edits);
     assert_eq!(get(&store, 0)?.corrections, Corrections::default());
+    // No analysis job has ever existed. A retained machine product cannot
+    // supply either the identity or the timing of this personal grid.
+    let b = bindings.segments[1].as_ref().unwrap();
+    let track = b.track_id.unwrap().get();
+    let audio = media_core::VerifiedSource::open_while(&source, &|| true)?.audio_revision();
+    let summarize = |span, digest| -> Result<_> {
+        let preview = analysis_core::CatalogPreview::new(audio.scheme(), digest, span);
+        let tracks = [(track, Some(preview))];
+        let mut rows = coordinator.observe_summary(b.catalog(), &tracks)?.data;
+        assert!(rows[0].retained.is_empty());
+        music::apply_corrections(&profile, b.catalog(), &tracks, &mut rows, &|| true)?;
+        Ok(rows.remove(0).music)
+    };
+    let span = p.segments[1].track.analysis_span();
+    let summary = summarize(span, *audio.as_bytes())?.unwrap();
+    assert!(summary.authored_timing && (summary.bpm.unwrap() - 190.).abs() < 0.01);
+    assert_eq!(summary.authored_key, edits.key);
+    store.db.execute(
+        "UPDATE musical_corrections SET interpretation=? WHERE track_id=?",
+        rusqlite::params![serde_json::to_string(&edits)?, track],
+    )?;
+    assert_eq!(summarize(span, *audio.as_bytes())?, Some(summary));
+    assert!(summarize(span, [1; 32])?.is_none());
+    assert!(summarize(p.segments[0].track.analysis_span(), *audio.as_bytes())?.is_none());
     change.replay(&mut store, Direction::Undo)?;
+    assert!(summarize(span, *audio.as_bytes())?.is_none());
     assert_eq!(get(&store, 1)?.corrections, Corrections::default());
     change.replay(&mut store, Direction::Redo)?;
     assert!(change.replay(&mut store, Direction::Redo).is_err());

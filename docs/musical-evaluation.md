@@ -1,5 +1,7 @@
 # Musical evaluation and dependencies
 
+This is the original grid3 evaluation. Keep it as a historical baseline. The [grid4 comparison](musical-refinement.md) uses additional recordings, new operational metrics and separate research references.
+
 This is a small, frozen, local benchmark for [musical intelligence](musical-intelligence.md). The strongest application is inspecting regular electronic material. Check downbeats, slow tempos and key by ear. A detector can be confidently wrong about all three.
 
 ## What was measured

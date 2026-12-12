@@ -322,8 +322,9 @@ impl Store {
                         source_change: segment.source_change,
                     });
                 }
-                let (revision, frames) = media.bind(segment, &locator, alive)?;
-                let track_id = self.marker_owner(&locator, revision, segment.track.library_id)?;
+                let (source, frames) = media.bind(segment, &locator, alive)?;
+                let track_id =
+                    self.marker_owner(&locator, source.audio_revision(), segment.track.library_id)?;
                 if saved
                     .iter()
                     .any(|marker| Some(marker.track_id) != track_id || marker.frames != frames)

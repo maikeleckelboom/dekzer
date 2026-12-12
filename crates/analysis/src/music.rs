@@ -166,10 +166,27 @@ pub struct MusicSummary {
     pub rate: u32,
     pub range: std::ops::Range<Frame>,
     pub bpm: Option<f64>,
+    pub alternate_bpm: Option<f64>,
     pub automatic_coverage: f64,
     pub harmony: mir::Harmony,
     pub authored_key: Option<mir::Key>,
     pub authored_timing: bool,
+}
+
+impl MusicSummary {
+    pub(crate) fn empty(spec: &Spec) -> Result<Self> {
+        Ok(Self {
+            binding: identity(spec)?,
+            rate: spec.stream.rate,
+            range: Frame(spec.first)..Frame(spec.end),
+            bpm: None,
+            alternate_bpm: None,
+            automatic_coverage: 0.,
+            harmony: mir::Harmony::Unknown,
+            authored_key: None,
+            authored_timing: false,
+        })
+    }
 }
 
 /// Payload verification and projection happen on a worker, once per resident
@@ -198,15 +215,13 @@ impl Summaries {
             return Ok(None);
         };
         let x = decode(spec, &bytes)?;
+        let pulse = x.pulse_rates();
         let summary = MusicSummary {
-            binding: identity(spec)?,
-            rate: spec.stream.rate,
-            bpm: x.tempo(),
+            bpm: pulse.map(|p| p.bpm),
+            alternate_bpm: pulse.and_then(|p| p.alternative),
             automatic_coverage: x.coverage(),
-            range: x.range,
             harmony: x.harmony,
-            authored_key: None,
-            authored_timing: false,
+            ..MusicSummary::empty(spec)?
         };
         if self.0.len() >= 256 {
             self.0.pop_front();

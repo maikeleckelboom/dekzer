@@ -199,8 +199,12 @@ impl Player {
         self.segment
     }
 
-    pub(crate) fn navigate_music(&mut self, frame: usize, cx: &mut Context<Self>) {
-        let Some((program, i)) = self.program.as_ref().zip(self.segment) else {
+    pub(crate) fn navigate_music(&mut self, destination: Position, cx: &mut Context<Self>) {
+        let Position { segment: i, frame } = destination;
+        if !self.marker_scope().is_some_and(|s| s.contains(&i)) {
+            return;
+        }
+        let Some(program) = self.program.as_ref() else {
             return;
         };
         let segment = &program.segments[i];
@@ -737,7 +741,7 @@ impl Player {
         rows.get(index)
     }
 
-    fn contiguous_segments(&self, program: &Program) -> Option<Range<usize>> {
+    pub(crate) fn contiguous_segments(&self, program: &Program) -> Option<Range<usize>> {
         let current = self.segment?;
         let adjacent = |i: usize, j: usize| {
             let (a, b) = (&program.segments[i], &program.segments[j]);

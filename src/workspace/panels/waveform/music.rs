@@ -3,7 +3,7 @@
 use super::*;
 use crate::{
     analysis::host::{AnalysisHost, presentation::Preparation},
-    markers::{Grid, GridStyle, Overlay},
+    markers::{Chapter, Grid, GridStyle, Overlay},
     playback::player::markers::Position,
     ui::drag_value::{Change, DragValue, Scale},
 };
@@ -23,7 +23,8 @@ pub(super) struct State {
     ticket: Ticket,
     current: Option<Arc<Interpretation>>,
     grid: Option<Arc<Grid>>,
-    reference: Option<Frame>,
+    reference: Option<([u8; 32], Frame)>,
+    failures: Vec<(usize, String)>,
     status: String,
     tempo: Option<f64>,
     preview: Option<f64>,
@@ -31,6 +32,43 @@ pub(super) struct State {
     saving: bool,
 }
 impl State {
+    fn reset(&mut self) {
+        let reference = self.reference;
+        *self = Self::default();
+        self.reference = reference;
+    }
+
+    fn reference_frame(&self) -> Option<Frame> {
+        let (binding, frame) = self.reference?;
+        self.grid
+            .as_ref()?
+            .tracks
+            .values()
+            .any(|c| c.data.binding() == binding)
+            .then_some(frame)
+    }
+    fn select(&mut self, index: usize) {
+        let chapter = self.grid.as_ref().and_then(|g| g.tracks.get(&index));
+        self.current = chapter.map(|c| c.data.clone());
+        self.tempo = chapter.and_then(|c| c.tempo);
+        self.status = self
+            .current
+            .as_deref()
+            .map_or_else(|| "Register this Track to prepare beats".into(), label);
+        if let Some(bpm) = chapter.and_then(|c| c.alternate) {
+            self.status.push_str(&format!(" · Also ~{bpm:.1} BPM"));
+        }
+        if let Some((_, e)) = self.failures.iter().find(|(i, _)| *i == index) {
+            self.status = format!("Grid unavailable · {e}");
+        }
+        self.preview = None;
+    }
+    fn contains(&self, data: &Arc<Interpretation>) -> bool {
+        self.grid
+            .as_ref()
+            .is_some_and(|g| g.tracks.values().any(|c| Arc::ptr_eq(&c.data, data)))
+    }
+
     pub(super) fn summary(&self, tempo_control: bool) -> String {
         if !tempo_control && let Some(bpm) = self.tempo {
             return format!("{bpm:.2} BPM · {}", self.status);
@@ -44,16 +82,6 @@ impl Drop for State {
     }
 }
 
-fn effective(data: &Interpretation) -> Option<&Timeline> {
-    data.corrections
-        .grid
-        .as_ref()
-        .or_else(|| data.automatic.as_ref().map(|a| &a.timeline))
-}
-fn extent(data: &Interpretation) -> std::ops::Range<Frame> {
-    let range = data.target.interval();
-    Frame(range.start)..Frame(range.end)
-}
 fn label(data: &Interpretation) -> String {
     let mut parts = Vec::new();
     if data.corrections.grid.is_some() {
@@ -68,9 +96,9 @@ fn label(data: &Interpretation) -> String {
             Harmony::Unknown => "Key unknown".to_string(),
         });
     }
-    if effective(data).is_none() {
+    if data.timeline().is_none() {
         parts.push("Choose Analyze Beats and Key".into());
-    } else if let Some(t) = effective(data) {
+    } else if let Some(t) = data.timeline() {
         if t.sections().is_empty() {
             parts.push("No clear beat".into());
         } else if data.corrections.grid.is_none()
@@ -111,32 +139,30 @@ impl Waveform {
             source().filter(|_| active && self.settings.grid)
         else {
             if self.music.subject.is_some() {
-                self.music = State::default();
+                self.music.reset();
                 self.tempo_control.update(cx, |v, cx| v.discard_entry(cx));
             }
             return;
         };
-        if self
-            .music
-            .subject
-            .as_ref()
-            .is_some_and(|(g, i, s)| *g == generation && *i == index && Arc::ptr_eq(s, &snapshot))
-        {
-            return;
-        }
-        self.music = State::default();
-        self.tempo_control.update(cx, |v, cx| v.discard_entry(cx));
-        self.music.subject = Some((generation, index, snapshot.clone()));
-        let Some(binding) = snapshot
-            .segments
-            .get(index)
-            .cloned()
-            .flatten()
-            .filter(|b| b.track_id.is_some())
-        else {
-            self.music.status = "Register this Track to prepare beats".into();
+        let Some(run) = player.contiguous_segments(&program) else {
             return;
         };
+        if let Some((g, i, s)) = self.music.subject.as_ref()
+            && Arc::ptr_eq(s, &snapshot)
+            && run.contains(i)
+        {
+            if *i != index || *g != generation {
+                self.music.subject = Some((generation, index, snapshot));
+                if self.music.grid.is_some() {
+                    self.music.select(index);
+                }
+                self.tempo_control.update(cx, |v, cx| v.discard_entry(cx));
+            }
+            return;
+        }
+        self.music.reset();
+        self.tempo_control.update(cx, |v, cx| v.discard_entry(cx));
+        self.music.subject = Some((generation, index, snapshot.clone()));
         self.music.status = "Reading beats…".into();
         let ticket = self.music.ticket.clone();
         let epoch = ticket.next();
@@ -167,61 +193,57 @@ impl Waveform {
                 watched = checks;
                 last = Some(stamp);
                 if reload {
-                    let (h, segments, program, binding, alive) = (
+                    let (h, segments, program, run, alive) = (
                         host.clone(),
                         snapshot.clone(),
                         program.clone(),
-                        binding.clone(),
+                        run.clone(),
                         ticket.clone(),
                     );
                     let result = store
                         .query(&ticket, epoch, move |store| {
                             let c = h.coordinator()?;
-                            let current = &program.segments[index];
                             let valid = || alive.is_current(epoch);
-                            let data =
-                                Arc::new(store.interpretation(c, current, &binding, &valid)?);
-                            let mut tracks = Vec::new();
+                            let mut reader = store.music_reader(c);
+                            let mut tracks = std::collections::BTreeMap::new();
                             let mut watch = vec![];
-                            // Immediate neighbors in the same source keep chapter edges continuous.
-                            let mut add = |d: &Interpretation| {
-                                watch.push((d.target.clone(), d.automatic.is_some()));
-                                if let Some(t) = effective(d) {
-                                    tracks.push((extent(d), t.clone()));
-                                }
-                            };
-                            for i in index.saturating_sub(1)
-                                ..=(index + 1).min(program.segments.len() - 1)
-                            {
-                                let s = &program.segments[i];
-                                if i == index {
-                                    add(&data);
-                                } else if Arc::ptr_eq(&s.source, &current.source)
-                                    && (s.frames.end == current.frames.start
-                                        || s.frames.start == current.frames.end)
-                                    && let Some(b) = &segments.segments[i]
-                                    && let Ok(neighbor) = store.interpretation(c, s, b, &valid)
-                                {
-                                    add(&neighbor);
+                            let mut failures = Vec::new();
+                            for i in run.clone() {
+                                let Some(b) = segments
+                                    .segments
+                                    .get(i)
+                                    .and_then(Option::as_ref)
+                                    .filter(|b| b.track_id.is_some())
+                                else {
+                                    continue;
+                                };
+                                anyhow::ensure!(valid(), "Musical view changed");
+                                match reader.chapter(&program.segments[i], b, &valid) {
+                                    Ok(d) => {
+                                        watch.push((d.target.clone(), d.automatic.is_some()));
+                                        tracks.insert(i, Chapter::new(d));
+                                    }
+                                    Err(e) => failures.push((i, e.to_string())),
                                 }
                             }
-                            let bpm = effective(&data).and_then(Timeline::tempo);
-                            Ok((data, Arc::new(Grid { tracks }), watch, bpm))
+                            Ok((Arc::new(Grid::new(run, tracks)), watch, failures))
                         })
                         .await;
                     if !ticket.is_current(epoch) {
                         break;
                     }
                     match result {
-                        Ok((data, grid, watch, bpm)) => {
+                        Ok((grid, watch, failures)) => {
                             watched = watch;
                             if panel
                                 .update(cx, |p, cx| {
-                                    p.music.status = label(&data);
-                                    p.music.tempo = bpm;
-                                    p.music.current = Some(data);
+                                    let Some((_, active, _)) = p.music.subject.as_ref() else {
+                                        return;
+                                    };
+                                    let active = *active;
                                     p.music.grid = Some(grid);
-                                    p.music.preview = None;
+                                    p.music.failures = failures;
+                                    p.music.select(active);
                                     p.music.saving = false;
                                     cx.notify();
                                 })
@@ -274,7 +296,7 @@ impl Waveform {
                     grid,
                     ink: m.text.into(),
                     background: m.canvas.into(),
-                    reference: self.music.reference,
+                    reference: self.music.reference_frame(),
                 }),
         )
     }
@@ -328,6 +350,14 @@ impl Waveform {
                     p.music.preview = (change == Change::Preview).then_some(v);
                     if change == Change::Commit
                         && let Some(pos) = p.player.read(cx).marker_playhead()
+                        && p.music
+                            .subject
+                            .as_ref()
+                            .is_some_and(|(_, i, _)| *i == pos.segment)
+                        && p.music
+                            .current
+                            .as_ref()
+                            .is_some_and(|current| Arc::ptr_eq(current, &data))
                     {
                         p.save(
                             &data,
@@ -346,14 +376,7 @@ impl Waveform {
     }
 
     fn save(&mut self, data: &Arc<Interpretation>, action: Action, cx: &mut Context<Self>) {
-        if self.music.saving
-            || !crate::editing::accepting(cx)
-            || !self
-                .music
-                .current
-                .as_ref()
-                .is_some_and(|d| Arc::ptr_eq(d, data))
-        {
+        if self.music.saving || !crate::editing::accepting(cx) || !self.music.contains(data) {
             return;
         }
         let player = self.player.read(cx);
@@ -383,8 +406,8 @@ impl Waveform {
                 Action::Key(key) => next.key = key,
                 Action::Timing(at, edit) => {
                     let empty = Timeline::empty(data.target.sample_rate())?;
-                    next.grid = Some(effective(&data).unwrap_or(&empty).edited(
-                        extent(&data),
+                    next.grid = Some(data.timeline().unwrap_or(&empty).edited(
+                        data.extent(),
                         at,
                         edit,
                     )?);
@@ -419,12 +442,7 @@ impl Waveform {
             }
             Err(e) => {
                 let _ = panel.update(cx, |p, cx| {
-                    if !p
-                        .music
-                        .current
-                        .as_ref()
-                        .is_some_and(|x| saving.ptr_eq(&Arc::downgrade(x)))
-                    {
+                    if !saving.upgrade().is_some_and(|x| p.music.contains(&x)) {
                         return;
                     }
                     p.music.saving = false;
@@ -438,7 +456,123 @@ impl Waveform {
     }
 }
 
+/// Only anchors owned by this chapter are eligible. Clipped timelines also
+/// contain exterior knots for interpolation which must never become seek targets.
+fn next_in_chapter(
+    timeline: &Timeline,
+    bounds: std::ops::Range<Frame>,
+    at: Option<Frame>,
+    forward: bool,
+    bars: bool,
+) -> Option<Frame> {
+    let edge = match at {
+        Some(frame) => frame,
+        None if !forward => bounds.end,
+        None if bounds.start.0 > 0 => Frame(bounds.start.0 - 1),
+        None => {
+            if let Some(pos) = timeline.position(Frame(0))
+                && (!bars
+                    || timeline.sections()[pos.section]
+                        .bar(pos.beat)
+                        .is_some_and(|b| b.pulse == 1))
+            {
+                return Some(Frame(0));
+            }
+            Frame(0)
+        }
+    };
+    timeline
+        .neighbor(edge, forward, bars)
+        .filter(|x| bounds.contains(x))
+}
+
+fn destination(
+    data: &Interpretation,
+    segment: usize,
+    here: Position,
+    forward: bool,
+    bars: bool,
+) -> Option<Position> {
+    let at = (segment == here.segment).then_some(Frame(here.frame as u64));
+    let frame = next_in_chapter(data.timeline()?, data.extent(), at, forward, bars)?;
+    Some(Position {
+        segment,
+        frame: usize::try_from(frame.0).ok()?,
+    })
+}
+
+fn search_order(scope: std::ops::Range<usize>, forward: bool) -> impl Iterator<Item = usize> {
+    let (start, end) = (scope.start, scope.end);
+    scope.map(move |i| if forward { i } else { end - 1 - (i - start) })
+}
+
 impl Waveform {
+    // Defer opening another physical source until an explicit program jump.
+    // No weak menu or previous playback occurrence may seek a replacement.
+    fn seek_across_sources(
+        &self,
+        tail: std::ops::Range<usize>,
+        here: Position,
+        forward: bool,
+        bars: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let p = self.player.read(cx);
+        let (Some(program), Some(snapshot), Some(store), Some(guard), Some(scope)) = (
+            p.program.clone(),
+            p.program_markers().cloned(),
+            p.musical_store(),
+            p.marker_context(),
+            p.marker_scope(),
+        ) else {
+            return;
+        };
+        let host = cx.global::<AnalysisHost>().clone();
+        let edits = host.music_generation();
+        let h = host.clone();
+        let check = guard.clone();
+        let work = store.query(&guard.ticket, guard.generation, move |store| {
+            let alive = || check.current() && h.music_generation() == edits;
+            let mut reader = store.music_reader(h.coordinator()?);
+            for i in search_order(tail, forward) {
+                anyhow::ensure!(alive(), "Musical navigation interrupted");
+                let Some(b) = snapshot
+                    .segments
+                    .get(i)
+                    .and_then(Option::as_ref)
+                    .filter(|b| b.track_id.is_some())
+                else {
+                    continue;
+                };
+                let data = reader.chapter(&program.segments[i], b, &alive)?;
+                if let Some(pos) = destination(&data, i, here, forward, bars) {
+                    return Ok(Some(pos));
+                }
+            }
+            Ok(None)
+        });
+        let player = self.player.downgrade();
+        cx.spawn(async move |_, cx| {
+            let result = work.await;
+            let _ = player.update(cx, |p, cx| {
+                if !guard.current()
+                    || p.marker_scope() != Some(scope)
+                    || edits != host.music_generation()
+                {
+                    return;
+                }
+                match result {
+                    Ok(Some(pos)) => p.navigate_music(pos, cx),
+                    Ok(None) => cx.emit(PlayerEvent::Notice(
+                        "No further prepared musical boundary".into(),
+                    )),
+                    Err(e) => cx.emit(PlayerEvent::Notice(e.to_string())),
+                }
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn musical_menu(
         panel: &Entity<Self>,
         mut menu: PopupMenu,
@@ -454,19 +588,79 @@ impl Waveform {
             },
         ));
         let p = panel.read(cx).player.read(cx);
-        let Some(index) = p.musical_segment() else {
-            return menu;
-        };
-        let Some(binding) = p
-            .program_markers()
-            .and_then(|m| m.segments.get(index)?.as_ref())
+        let (Some(context), Some(scope), Some(snapshot)) =
+            (p.marker_context(), p.marker_scope(), p.program_markers())
         else {
             return menu;
         };
-        let Some(id) = binding.track_id else {
+        let state = &panel.read(cx).music;
+        let prepared = state.grid.as_ref().filter(|_| {
+            show && state.subject.as_ref().is_some_and(|(_, i, s)| {
+                Some(*i) == p.musical_segment() && Arc::ptr_eq(s, snapshot)
+            })
+        });
+        if let Some(g) = prepared
+            && let Some(here) = p.marker_playhead().filter(|h| scope.contains(&h.segment))
+        {
+            for (name, forward, bars) in [
+                ("Previous Beat", false, false),
+                ("Next Beat", true, false),
+                ("Previous Bar", false, true),
+                ("Next Bar", true, true),
+            ] {
+                let scan = if forward {
+                    here.segment..scope.end.min(g.run.end)
+                } else {
+                    scope.start.max(g.run.start)..here.segment + 1
+                };
+                let pos = search_order(scan, forward)
+                    .find_map(|i| destination(&g.tracks.get(&i)?.data, i, here, forward, bars));
+                let tail = if forward {
+                    g.run.end..scope.end
+                } else {
+                    scope.start..g.run.start
+                };
+                let (weak, guard, old_scope, old_grid) =
+                    (panel.downgrade(), context.clone(), scope.clone(), g.clone());
+                menu = menu.item(
+                    PopupMenuItem::new(name)
+                        .disabled(pos.is_none() && tail.is_empty())
+                        .on_click(move |_, _, cx| {
+                            if !guard.current() {
+                                return;
+                            }
+                            let _ = weak.update(cx, |w, cx| {
+                                if w.player.read(cx).marker_scope() != Some(old_scope.clone())
+                                    || !w
+                                        .music
+                                        .grid
+                                        .as_ref()
+                                        .is_some_and(|g| Arc::ptr_eq(g, &old_grid))
+                                {
+                                    return;
+                                }
+                                if let Some(pos) = pos {
+                                    w.player.update(cx, |p, cx| p.navigate_music(pos, cx));
+                                } else if !tail.is_empty() {
+                                    w.seek_across_sources(tail.clone(), here, forward, bars, cx);
+                                }
+                            });
+                        }),
+                );
+            }
+        }
+        // An unavailable or out-of-scope pointer is not a request to edit the playhead.
+        let Some(&Position {
+            segment: index,
+            frame,
+        }) = selected.filter(|pos| scope.contains(&pos.segment))
+        else {
             return menu;
         };
-        let Some(context) = p.marker_context() else {
+        let Some(binding) = snapshot.segments.get(index).and_then(Option::as_ref) else {
+            return menu;
+        };
+        let Some(id) = binding.track_id else {
             return menu;
         };
         let target = Preparation::catalog(
@@ -490,65 +684,62 @@ impl Waveform {
                 target.prepare(Some(Output::Music), false, w, cx);
             }),
         );
-        let Some(data) = panel.read(cx).music.current.clone().filter(|_| show) else {
+        let Some(data) = prepared
+            .and_then(|grid| grid.tracks.get(&index))
+            .map(|c| c.data.clone())
+        else {
             return menu;
         };
-        let Some(here) = p.marker_playhead().filter(|p| p.segment == index) else {
+        let base = Frame(frame as u64);
+        if !data.extent().contains(&base) {
             return menu;
-        };
-        let at = Frame(here.frame as u64);
-        let pointer = selected
-            .filter(|p| p.segment == index)
-            .map(|p| Frame(p.frame as u64));
-        let base = pointer.unwrap_or(at);
-        let Some(rate) = p.wave_track().map(|t| t.source.rate) else {
-            return menu;
-        };
-        let grid = effective(&data);
-        for (name, forward, bars) in [
-            ("Previous Beat", false, false),
-            ("Next Beat", true, false),
-            ("Previous Bar", false, true),
-            ("Next Bar", true, true),
-        ] {
-            let frame = grid
-                .and_then(|g| g.neighbor(at, forward, bars))
-                .filter(|&f| extent(&data).contains(&f));
-            let (player, context) = (panel.read(cx).player.downgrade(), context.clone());
-            menu = menu.item(PopupMenuItem::new(name).disabled(frame.is_none()).on_click(
-                move |_, _, cx| {
-                    if let Some(frame) = frame
-                        && context.current()
-                    {
-                        let _ = player.update(cx, |p, cx| p.navigate_music(frame.0 as usize, cx));
-                    }
-                },
-            ));
         }
+        let rate = data.target.sample_rate();
+        let grid = data.timeline();
         let weak = panel.downgrade();
-        let relative = panel.read(cx).music.reference.is_some();
+        let relative = state.reference_frame().is_some();
         let can_count = grid
             .and_then(|g| {
-                g.position(base)
-                    .and_then(|p| g.sections()[p.section].bar(p.beat))
+                let p = g.position(base)?;
+                let s = &g.sections()[p.section];
+                let bar = s.bar(p.beat)?;
+                (bar.number > 0).then_some(bar)
             })
             .is_some();
+        let reference_data = data.clone();
         let at_context = context.clone();
         menu = menu.item(
-            PopupMenuItem::new("Count Bars from Here")
-                .disabled(!relative && !can_count)
-                .checked(relative)
+            PopupMenuItem::new("Count This Bar as 1")
+                .disabled(!can_count)
                 .on_click(move |_, _, cx| {
                     if !at_context.current() {
                         return;
                     }
                     let _ = weak.update(cx, |p, cx| {
-                        p.music.reference = (!relative).then_some(base);
-                        cx.notify();
+                        if p.music.contains(&reference_data) {
+                            p.music.reference = Some((reference_data.binding(), base));
+                            cx.notify();
+                        }
                     });
                 }),
         );
+        if relative {
+            let weak = panel.downgrade();
+            let guard = context.clone();
+            menu = menu.item(PopupMenuItem::new("Use Absolute Bar Numbers").on_click(
+                move |_, _, cx| {
+                    if guard.current() {
+                        let _ = weak.update(cx, |p, cx| {
+                            p.music.reference = None;
+                            cx.notify();
+                        });
+                    }
+                },
+            ));
+        }
         let embedded = data.embedded_key.clone();
+        let authored = data.corrections.key;
+        let local = grid.and_then(|t| t.local_bpm(base));
         let detected = data.automatic.as_ref().map(|a| match a.harmony {
             Harmony::Estimated {
                 key,
@@ -582,17 +773,33 @@ impl Waveform {
                 ("Shift 5 ms Later", Edit::Shift(step)),
                 ("Make Nearest Beat One · 4 Beats", Edit::Downbeat(4)),
                 ("Make Nearest Beat One · 3 Beats", Edit::Downbeat(3)),
-                ("Half Tempo", Edit::Half),
-                ("Double Tempo", Edit::Double),
                 ("Set 120 BPM", Edit::Tempo(120000)),
             ] {
                 menu = menu.item(timing(name.into(), Action::Timing(base, edit)));
+            }
+            if let Some(bpm) = local {
+                for (name, factor, edit) in [
+                    ("Half Tempo", 0.5, Edit::Half),
+                    ("Double Tempo", 2., Edit::Double),
+                ] {
+                    let rate = bpm * factor;
+                    menu = menu.item(
+                        timing(
+                            format!("{name} · {rate:.1} BPM"),
+                            Action::Timing(base, edit),
+                        )
+                        .disabled(!(20.0..=400.).contains(&rate)),
+                    );
+                }
             }
             menu
         });
         menu = menu.item(PopupMenuItem::submenu("Correct Beatgrid", sub));
         let keys = item.clone();
         let sub = PopupMenu::build(window, cx, move |mut menu, w, cx| {
+            if let Some(key) = authored {
+                menu = menu.label(format!("Your key · {} · {}", key.name(true), key.camelot()));
+            }
             if let Some(h) = &detected {
                 menu = menu.label(h.clone());
             }
@@ -620,5 +827,46 @@ impl Waveform {
                 "Restore Automatic Beats and Key".into(),
                 Action::Restore,
             ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Edit, Frame, Timeline, next_in_chapter, search_order};
+    #[test]
+    fn navigation_clips_interpolation_knots_and_includes_frame_zero_on_entry() {
+        let range = Frame(0)..Frame(240000);
+        let grid = Timeline::empty(48000)
+            .unwrap()
+            .edited(range.clone(), Frame(0), Edit::Tempo(120000))
+            .unwrap()
+            .edited(range.clone(), Frame(0), Edit::Downbeat(4))
+            .unwrap();
+        for bars in [false, true] {
+            assert_eq!(
+                next_in_chapter(&grid, range.clone(), None, true, bars),
+                Some(Frame(0))
+            );
+            let chapter = Frame(96000)..Frame(192000);
+            assert_eq!(
+                next_in_chapter(&grid, chapter.clone(), None, true, bars),
+                Some(Frame(96000))
+            );
+            assert_eq!(
+                next_in_chapter(&grid, chapter.clone(), Some(Frame(168000)), true, bars),
+                None
+            );
+            assert_eq!(
+                next_in_chapter(&grid, chapter.clone(), Some(Frame(96000)), false, bars),
+                None
+            );
+            let last = if bars { 96000 } else { 168000 };
+            assert_eq!(
+                next_in_chapter(&grid, chapter, None, false, bars),
+                Some(Frame(last))
+            );
+        }
+        assert_eq!(search_order(1..4, false).collect::<Vec<_>>(), [3, 2, 1]);
+        assert_eq!(search_order(2..3, true).collect::<Vec<_>>(), [2]);
     }
 }
