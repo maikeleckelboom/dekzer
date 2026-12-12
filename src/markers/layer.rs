@@ -160,6 +160,7 @@ mod native {
                     metrics.height = metrics.height.max(m.height);
                     cells.push(layout);
                 }
+                let mut top = metrics.height;
                 for (i, c) in cells.iter().enumerate() {
                     c.SetMaxWidth(if i == 10 {
                         metrics.minus
@@ -167,6 +168,22 @@ mod native {
                         metrics.digit
                     })?;
                     c.SetMaxHeight(metrics.height)?;
+                    top = top.min(-c.GetOverhangMetrics()?.top);
+                }
+                // Move the baseline within the original cells. A single lift for
+                // the entire font keeps signed and changing counts aligned.
+                let lift = grid::numeral_lift(top, scale);
+                if lift > 0. {
+                    let mut line = [DWRITE_LINE_METRICS::default()];
+                    let mut count = 0;
+                    cells[0].GetLineMetrics(Some(&mut line), &mut count)?;
+                    for cell in &cells {
+                        cell.SetLineSpacing(
+                            DWRITE_LINE_SPACING_METHOD_UNIFORM,
+                            metrics.height,
+                            line[0].baseline - lift,
+                        )?;
+                    }
                 }
                 Ok(Self { cells, metrics })
             }

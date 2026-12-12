@@ -190,6 +190,12 @@ pub(super) const NUMERAL: f32 = 11.;
 pub(super) const RIM: f32 = 0.8;
 pub(super) const TEXT_RIM: [[f32; 2]; 4] = [[-RIM, 0.], [RIM, 0.], [0., -RIM], [0., RIM]];
 
+/// Device pixels above the highest glyph must still fit its keyline and
+/// the one-device-pixel track boundary after the optical adjustment.
+pub(super) fn numeral_lift(top: f32, unit: f32) -> f32 {
+    (top - RIM * unit - 1.).max(0.).min(unit)
+}
+
 /// Measured in device pixels. Digits occupy tabular cells. The minus has
 /// its own advance and does not change the gap to the bar.
 #[derive(Clone, Copy)]
@@ -454,6 +460,17 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn optical_lift_reserves_the_boundary_and_keyline_at_each_scale() {
+        for unit in [1., 1.25, 1.5, 2.] {
+            let reserve = RIM * unit + 1.;
+            assert_eq!(numeral_lift(4. * unit, unit), unit);
+            assert_eq!(numeral_lift(reserve - 0.25, unit), 0.);
+            let top = reserve + unit * 0.5;
+            assert!((top - numeral_lift(top, unit) - reserve).abs() < 1e-5);
         }
     }
 

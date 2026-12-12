@@ -168,6 +168,14 @@ impl Overlay {
                     .take(10)
                     .map(|(i, c)| metrics.x_for_index(i + c.len_utf8()) - metrics.x_for_index(i))
                     .fold(px(0.), Pixels::max);
+                let system = w.text_system();
+                let id = system.resolve_font(&font);
+                let em = px(grid::NUMERAL);
+                let cap = system.cap_height(id, em);
+                let ink = system
+                    .typographic_bounds(id, em, '0')
+                    .map_or(cap, |b| cap.max(b.size.height));
+                let lift = grid::numeral_lift(f32::from(metrics.ascent - ink) * scale, scale);
                 let dimensions = view.surface_size().map(|n| n as f32);
                 let m = grid::Metrics {
                     digit: f32::from(digit) * scale,
@@ -215,35 +223,27 @@ impl Overlay {
                     }
                 }
                 placed = self.placed(style, view, first, scale, reach);
+                // GPUI centers the ascent and descent in the paint height.
+                // Keep the measured box intact for clipping and cue priority.
+                let line_height = px((m.height - 2. * lift) / scale);
                 for l in grid::labels(&lines, &placed, axis, dimensions, scale, m) {
-                    let rect = Bounds::new(
-                        bounds.origin + point(px(l.rect.left() / scale), px(l.rect.top() / scale)),
-                        size(
-                            px(l.rect.size.width / scale),
-                            px(l.rect.size.height / scale),
-                        ),
-                    );
+                    let origin =
+                        bounds.origin + point(px(l.rect.left() / scale), px(l.rect.top() / scale));
+                    let width = px(l.rect.size.width / scale);
                     let value: SharedString = l.text().into();
                     let rim = shape(w, value.clone(), grid.background, l.alpha);
                     for [dx, dy] in grid::TEXT_RIM {
                         let _ = rim.paint(
-                            rect.origin + point(px(dx), px(dy)),
-                            rect.size.height,
+                            origin + point(px(dx), px(dy)),
+                            line_height,
                             TextAlign::Center,
-                            Some(rect.size.width),
+                            Some(width),
                             w,
                             cx,
                         );
                     }
                     let text = shape(w, value, grid.ink, l.alpha);
-                    let _ = text.paint(
-                        rect.origin,
-                        rect.size.height,
-                        TextAlign::Center,
-                        Some(rect.size.width),
-                        w,
-                        cx,
-                    );
+                    let _ = text.paint(origin, line_height, TextAlign::Center, Some(width), w, cx);
                 }
             } else {
                 placed = self.placed(style, view, first, scale, 0.);
