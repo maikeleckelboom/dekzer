@@ -53,6 +53,9 @@ fn low_decode_margin_holds_shared_analysis_until_refilled_or_retired() -> anyhow
     engine.limit = 3.;
     assert!(sample(&mut engine, 1));
     let tick = Duration::from_millis(40);
+    assert_eq!(engine.pressure_interval(tick), Duration::from_millis(2));
+    assert!(sample(&mut engine, 7600));
+    assert!(!sample(&mut engine, 7680));
     assert_eq!(engine.pressure_interval(tick), tick);
     engine.voice.as_mut().unwrap().rate = 192_000.;
     assert!(engine.pressure_interval(tick) < Duration::from_millis(11));

@@ -20,6 +20,7 @@ pub(super) fn run<T>(
     };
     let token = RefCell::new(None::<WaveformReservation>);
     let failure = RefCell::new(None);
+    let retry = std::cell::Cell::new(1);
     let ready = || {
         while current() && failure.borrow().is_none() {
             if token
@@ -31,8 +32,15 @@ pub(super) fn run<T>(
             }
             token.take();
             match coordinator.try_reserve_waveform(WORKING_BYTES) {
-                Ok(Some(grant)) => *token.borrow_mut() = Some(grant),
-                Ok(None) => std::thread::sleep(Duration::from_millis(8)),
+                Ok(Some(grant)) => {
+                    retry.set(1);
+                    *token.borrow_mut() = Some(grant);
+                }
+                Ok(None) => {
+                    // Short startup holds often clear before a full backoff.
+                    std::thread::sleep(Duration::from_millis(retry.get()));
+                    retry.set((retry.get() * 2).min(8));
+                }
                 Err(error) => *failure.borrow_mut() = Some(error),
             }
         }

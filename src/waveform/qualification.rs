@@ -318,7 +318,10 @@ fn start_stage_trace() {
     let Ok(file) = OpenOptions::new().write(true).create_new(true).open(path) else {
         return;
     };
-    let (send, receive) = mpsc::sync_channel::<FrameStage>(8192);
+    // A two-deck 240 Hz trace can emit over 8,000 records a second.
+    // Absorb a multi-second file stall without blocking producers. Retain
+    // the drop counter so overload still invalidates a qualification run.
+    let (send, receive) = mpsc::sync_channel::<FrameStage>(65_536);
     listen_to_stages(move |record| {
         if send.try_send(record).is_err() {
             DROPPED.fetch_add(1, Relaxed);

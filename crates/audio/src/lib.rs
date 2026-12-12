@@ -2741,6 +2741,11 @@ impl Engine {
             && self.status.playing
             && let Some(voice) = &self.voice
         {
+            // The ring often fills within a few milliseconds of a new voice.
+            // Recheck the release watermark promptly while pressure is held.
+            if self.decode_pressure.is_some() {
+                return wait.min(Duration::from_millis(2));
+            }
             return wait
                 .min(Duration::from_secs_f64(2048. / voice.rate).max(Duration::from_millis(1)));
         }
