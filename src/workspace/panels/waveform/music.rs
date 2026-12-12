@@ -2,13 +2,17 @@
 //! edits and Analysis Core owns all preparation, including progress and retry.
 use super::*;
 use crate::{
-    analysis::host::{AnalysisHost, observation::passive_music_read, presentation::Preparation},
+    analysis::host::{
+        AnalysisHost,
+        observation::{self, passive_music_read},
+        presentation::Preparation,
+    },
     markers::{Chapter, Grid, GridStyle, Overlay},
     playback::player::markers::Position,
     ui::drag_value::{Change, DragValue, Scale},
 };
 use analysis_core::{
-    ArtifactState, Output, Scope,
+    ArtifactState, MusicPhase, Output, Scope, TrackKey,
     musical::{Corrections, Edit, Frame, Harmony, Key, Mode, Timeline},
 };
 use gpui_kit::component::{Selectable, menu::PopupMenu};
@@ -16,6 +20,20 @@ use library_core::store::{
     Ticket,
     markers::{ProgramMarkers, music::Interpretation},
 };
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Inspection {
+    generation: u64,
+    segment: usize,
+    track: TrackKey,
+    binding: [u8; 32],
+}
+
+struct Demand {
+    key: (TrackKey, [u8; 32]),
+    phases: async_channel::Receiver<MusicPhase>,
+    _subscription: Task<()>,
+}
 
 #[derive(Default)]
 pub(super) struct State {
@@ -30,12 +48,17 @@ pub(super) struct State {
     preview: Option<f64>,
     worker: Option<Task<()>>,
     saving: bool,
+    demand: Option<Demand>,
+    phase: Option<MusicPhase>,
+    canceled: Option<Inspection>,
 }
 impl State {
-    fn reset(&mut self) {
+    pub(super) fn reset(&mut self) {
         let reference = self.reference;
+        let canceled = self.canceled;
         *self = Self::default();
         self.reference = reference;
+        self.canceled = canceled;
     }
 
     fn reference_frame(&self) -> Option<Frame> {
@@ -47,21 +70,116 @@ impl State {
             .any(|c| c.data.binding() == binding)
             .then_some(frame)
     }
-    fn select(&mut self, index: usize) {
+    fn select(&mut self, index: usize, cx: &mut Context<Waveform>) {
         let chapter = self.grid.as_ref().and_then(|g| g.tracks.get(&index));
         self.current = chapter.map(|c| c.data.clone());
         self.tempo = chapter.and_then(|c| c.tempo);
         self.status = self
             .current
             .as_deref()
-            .map_or_else(|| "Register this Track to prepare beats".into(), label);
+            .map_or_else(|| "Grid unavailable".into(), label);
         if let Some(bpm) = chapter.and_then(|c| c.alternate) {
             self.status.push_str(&format!(" · Also ~{bpm:.1} BPM"));
         }
-        if let Some((_, e)) = self.failures.iter().find(|(i, _)| *i == index) {
-            self.status = format!("Grid unavailable · {e}");
-        }
         self.preview = None;
+        self.prepare(false, cx);
+    }
+
+    fn inspection(&self, (track, binding): (TrackKey, [u8; 32])) -> Option<Inspection> {
+        let &(generation, segment, _) = self.subject.as_ref()?;
+        Some(Inspection {
+            generation,
+            segment,
+            track,
+            binding,
+        })
+    }
+
+    fn prepare(&mut self, retry: bool, cx: &mut Context<Waveform>) {
+        let Some(data) = self.current.as_ref() else {
+            self.demand = None;
+            self.phase = self
+                .failures
+                .iter()
+                .find(|(i, _)| Some(*i) == self.subject.as_ref().map(|s| s.1))
+                .map(|(_, e)| MusicPhase::Failed(e.clone()));
+            return;
+        };
+        let Some(track) = data.preparation() else {
+            self.phase = None;
+            if data.automatic.is_none()
+                || self
+                    .demand
+                    .as_ref()
+                    .is_some_and(|d| d.key.1 != data.binding())
+            {
+                self.demand = None;
+            }
+            if data.automatic.is_none()
+                && (data.timeline().is_none() || data.corrections.key.is_none())
+            {
+                if !self.status.is_empty() {
+                    self.status.push_str(" · ");
+                }
+                self.status.push_str("Add folder to Library for analysis");
+            }
+            return;
+        };
+        let key = (track, data.binding());
+        if !retry && self.demand.as_ref().is_some_and(|d| d.key == key) {
+            return;
+        }
+        // Visibility and marker refreshes do not override a listener's
+        // cancellation for this occurrence. The inline Retry is explicit.
+        if !retry && self.canceled.is_some() && self.canceled == self.inspection(key) {
+            self.phase = Some(MusicPhase::Canceled);
+            self.demand = None;
+            return;
+        }
+        self.canceled = None;
+        let previous = self.demand.take().map(|d| d.phases);
+        let phases = observation::inspect_music(
+            cx.global::<AnalysisHost>().clone(),
+            track,
+            data.target.clone(),
+            retry,
+            previous,
+            cx,
+        );
+        self.phase = Some(MusicPhase::Queued);
+        let events = phases.clone();
+        let subscription = cx.spawn(async move |panel, cx| {
+            while let Ok(phase) = events.recv().await {
+                if panel
+                    .update(cx, |p, cx| {
+                        if p.music
+                            .demand
+                            .as_ref()
+                            .is_some_and(|d| d.phases.same_channel(&events))
+                        {
+                            if phase == MusicPhase::Canceled {
+                                p.music.canceled = p.music.inspection(key);
+                            }
+                            p.music.phase = p
+                                .music
+                                .current
+                                .as_ref()
+                                .and_then(|d| d.preparation())
+                                .map(|_| phase);
+                            cx.notify();
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
+        self.demand = Some(Demand {
+            key,
+            phases,
+            _subscription: subscription,
+        });
     }
     fn contains(&self, data: &Arc<Interpretation>) -> bool {
         self.grid
@@ -70,10 +188,32 @@ impl State {
     }
 
     pub(super) fn summary(&self, tempo_control: bool) -> String {
+        let mut parts = Vec::new();
         if !tempo_control && let Some(bpm) = self.tempo {
-            return format!("{bpm:.2} BPM · {}", self.status);
+            parts.push(format!("{bpm:.2} BPM"));
         }
-        self.status.clone()
+        if !self.status.is_empty()
+            && !(matches!(self.phase, Some(MusicPhase::Failed(_))) && self.current.is_none())
+        {
+            parts.push(self.status.clone());
+        }
+        if !self.saving
+            && let Some(phase) = &self.phase
+        {
+            parts.push(
+                match phase {
+                    MusicPhase::Ready => "Preparing…",
+                    MusicPhase::Queued => "Queued",
+                    MusicPhase::Waiting => "Waiting for resources",
+                    MusicPhase::Running(_) => "Analyzing…",
+                    MusicPhase::Paused => "Analysis paused",
+                    MusicPhase::Canceled => "Canceled",
+                    MusicPhase::Failed(_) => "Analysis failed",
+                }
+                .to_owned(),
+            );
+        }
+        parts.join(" · ")
     }
 }
 impl Drop for State {
@@ -102,9 +242,7 @@ fn label(data: &Interpretation) -> String {
         (false, true) => parts.push("Edited key".into()),
         (false, false) => {}
     }
-    if data.timeline().is_none() {
-        parts.push("Choose Analyze Beats and Key".into());
-    } else if let Some(t) = data.timeline() {
+    if let Some(t) = data.timeline() {
         if t.sections().is_empty() {
             parts.push("No clear beat".into());
         } else if data.corrections.grid.is_none()
@@ -113,6 +251,8 @@ fn label(data: &Interpretation) -> String {
             parts.push("Partial grid".into());
         } else if t.sections().iter().all(|s| s.meter().is_none()) {
             parts.push("Bar starts uncertain".into());
+        } else if t.sections().iter().any(|s| s.meter().is_none()) {
+            parts.push("Partial bar grid".into());
         }
     }
     if data.suspended {
@@ -129,7 +269,18 @@ enum Action {
 }
 
 impl Waveform {
-    pub(super) fn observe_music(&mut self, active: bool, cx: &mut Context<Self>) {
+    fn music_read_failed(&mut self, error: anyhow::Error, cx: &mut Context<Self>) {
+        self.music.demand = None;
+        self.music.phase = Some(MusicPhase::Failed(error.to_string()));
+        if self.music.current.is_none() {
+            self.music.status.clear();
+        }
+        self.music.saving = false;
+        cx.notify();
+    }
+
+    pub(super) fn observe_music(&mut self, cx: &mut Context<Self>) {
+        let active = self.presented && self.window_visible;
         let player = self.player.read(cx);
         let source = || {
             Some((
@@ -160,16 +311,28 @@ impl Waveform {
             if *i != index || *g != generation {
                 self.music.subject = Some((generation, index, snapshot));
                 if self.music.grid.is_some() {
-                    self.music.select(index);
+                    self.music.select(index, cx);
                 }
                 self.tempo_control.update(cx, |v, cx| v.discard_entry(cx));
             }
             return;
         }
+        // An update to personal markers replaces the snapshot, even for
+        // the same occurrence. Recheck the binding before switching demand.
+        let retained = self
+            .music
+            .subject
+            .as_ref()
+            .is_some_and(|(g, i, _)| *g == generation && *i == index)
+            .then(|| (self.music.demand.take(), self.music.phase.take()));
         self.music.reset();
+        if let Some((demand, phase)) = retained {
+            self.music.demand = demand;
+            self.music.phase = phase;
+        }
         self.tempo_control.update(cx, |v, cx| v.discard_entry(cx));
         self.music.subject = Some((generation, index, snapshot.clone()));
-        self.music.status = "Reading beats…".into();
+        self.music.status = "Preparing…".into();
         let ticket = self.music.ticket.clone();
         let epoch = ticket.next();
         self.music.worker = Some(cx.spawn(async move |panel, cx| {
@@ -196,8 +359,12 @@ impl Waveform {
                         anyhow::Ok((Some(stamp), checks, reload))
                     })
                     .await;
-                let Ok((stamp, checks, reload)) = check else {
-                    break;
+                let (stamp, checks, reload) = match check {
+                    Ok(result) => result,
+                    Err(error) => {
+                        let _ = panel.update(cx, |p, cx| p.music_read_failed(error, cx));
+                        break;
+                    }
                 };
                 watched = checks;
                 last = stamp;
@@ -218,11 +385,7 @@ impl Waveform {
                                 let mut watch = vec![];
                                 let mut failures = Vec::new();
                                 for i in run.clone() {
-                                    let Some(b) = segments
-                                        .segments
-                                        .get(i)
-                                        .and_then(Option::as_ref)
-                                        .filter(|b| b.track_id.is_some())
+                                    let Some(b) = segments.segments.get(i).and_then(Option::as_ref)
                                     else {
                                         continue;
                                     };
@@ -235,8 +398,7 @@ impl Waveform {
                                         Err(e) => failures.push((i, e.to_string())),
                                     }
                                 }
-                                let frames = program.segments[run.start].source.frames;
-                                Ok((Arc::new(Grid::new(run, tracks, frames)), watch, failures))
+                                Ok((Arc::new(Grid::new(run, tracks)), watch, failures))
                             })
                         })
                         .await;
@@ -255,7 +417,7 @@ impl Waveform {
                                     let active = *active;
                                     p.music.grid = Some(grid);
                                     p.music.failures = failures;
-                                    p.music.select(active);
+                                    p.music.select(active, cx);
                                     p.music.saving = false;
                                     cx.notify();
                                 })
@@ -265,12 +427,7 @@ impl Waveform {
                             }
                         }
                         Err(e) => {
-                            let _ = panel.update(cx, |p, cx| {
-                                p.music.grid = None;
-                                p.music.current = None;
-                                p.music.status = format!("Grid unavailable · {e}");
-                                cx.notify();
-                            });
+                            let _ = panel.update(cx, |p, cx| p.music_read_failed(e, cx));
                             break;
                         }
                     }
@@ -306,6 +463,7 @@ impl Waveform {
                 .unwrap_or_else(|| Overlay::new(snapshot.clone(), 0..0))
                 .with_grid(GridStyle {
                     grid,
+                    program: player.disc_view().then(|| player.marker_scope()).flatten(),
                     ink: m.text.into(),
                     background: m.canvas.into(),
                     reference: self.music.reference_frame(),
@@ -319,13 +477,62 @@ impl Waveform {
         crate::editing::record(cx, "Show Beatgrid", move |dir, _, cx| {
             owner.update(cx, |panel, cx| {
                 panel.settings.grid = *dir.values(&before, &!before).1;
+                panel.observe_music(cx);
                 cx.emit(SettingsChanged);
                 cx.notify();
             })?;
             Ok(())
         });
         self.settings.grid = !before;
+        self.observe_music(cx);
         cx.emit(SettingsChanged);
+        cx.notify();
+    }
+
+    pub(super) fn music_action(&self, cx: &mut Context<Self>) -> Option<Button> {
+        let (label, tooltip) = match self.music.phase.as_ref()? {
+            MusicPhase::Paused => (
+                "Allow Grid",
+                "Allow interactive preparation and keep background analysis paused".to_owned(),
+            ),
+            MusicPhase::Failed(reason) => ("Retry", reason.clone()),
+            MusicPhase::Canceled => ("Retry", "Prepare the current Track".to_owned()),
+            _ => return None,
+        };
+        Some(
+            Button::new("grid-retry")
+                .ghost()
+                .xsmall()
+                .label(label)
+                .accessibility_label(label)
+                .tooltip(tooltip)
+                .on_click(cx.listener(|p, _, _, cx| p.retry_music(cx))),
+        )
+    }
+
+    fn retry_music(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.music.phase, Some(MusicPhase::Paused)) {
+            let task = observation::workload(observation::WorkloadAction::PauseBackground, cx);
+            cx.spawn(async move |panel, cx| {
+                if let Err(e) = task.await {
+                    let _ = panel.update(cx, |p, cx| {
+                        if matches!(p.music.phase, Some(MusicPhase::Paused)) {
+                            p.music.status = e.to_string();
+                            cx.notify();
+                        }
+                    });
+                }
+            })
+            .detach();
+        } else if self.music.demand.is_some()
+            || self.music.canceled.is_some()
+                && matches!(self.music.phase, Some(MusicPhase::Canceled))
+        {
+            self.music.prepare(true, cx);
+        } else {
+            self.music.reset();
+            self.observe_music(cx);
+        }
         cx.notify();
     }
 
@@ -335,7 +542,8 @@ impl Waveform {
             .xsmall()
             .label("Grid")
             .selected(self.settings.grid)
-            .tooltip("Show beats and key · Right-click the waveform to prepare or correct")
+            .accessibility_label("Grid")
+            .tooltip("Show beats and key")
             .on_click(cx.listener(|p, _, _, cx| p.toggle_grid(cx)))
     }
 
@@ -548,12 +756,7 @@ impl Waveform {
             let mut reader = store.music_reader(h.coordinator()?);
             for i in search_order(tail, forward) {
                 anyhow::ensure!(alive(), "Musical navigation interrupted");
-                let Some(b) = snapshot
-                    .segments
-                    .get(i)
-                    .and_then(Option::as_ref)
-                    .filter(|b| b.track_id.is_some())
-                else {
+                let Some(b) = snapshot.segments.get(i).and_then(Option::as_ref) else {
                     continue;
                 };
                 let data = reader.chapter(&program.segments[i], b, &alive)?;
@@ -678,7 +881,12 @@ impl Waveform {
         let target = Preparation::catalog(
             binding.catalog(),
             Scope::Track(id.get()),
-            "this Track".into(),
+            p.program
+                .as_ref()
+                .and_then(|program| program.segments.get(index))
+                .map(|s| s.track.title.clone())
+                .filter(|title| !title.is_empty())
+                .unwrap_or_else(|| "Track".to_owned()),
             "Track",
         );
         let weak = panel.downgrade();
@@ -688,12 +896,27 @@ impl Waveform {
                 if !at.current() {
                     return;
                 }
-                let _ = weak.update(cx, |p, cx| {
-                    if !p.settings.grid {
-                        p.toggle_grid(cx);
-                    }
-                });
-                target.prepare(Some(Output::Music), false, w, cx);
+                if matches!(
+                    weak.update(cx, |p, cx| {
+                        if p.player.read(cx).musical_segment() == Some(index) {
+                            if !p.settings.grid {
+                                p.toggle_grid(cx);
+                            }
+                            if matches!(
+                                p.music.phase,
+                                Some(MusicPhase::Failed(_) | MusicPhase::Canceled)
+                            ) {
+                                p.retry_music(cx);
+                            }
+                            true
+                        } else {
+                            false
+                        }
+                    }),
+                    Ok(false)
+                ) {
+                    target.prepare(Some(Output::Music), false, w, cx);
+                }
             }),
         );
         let Some(data) = prepared

@@ -113,7 +113,7 @@ fn older_work_remains_visible_and_pause_survives_pressure_and_restart() -> Resul
     );
     let profile = dir.path().join("profile");
     let c = Coordinator::open(&profile, Default::default())?;
-    c.set_paused(true)?;
+    c.pause_background()?;
     let old = submit(&c, "earlier", 7, &target, Output::SpectralSummary)?;
     let lease = c.playback_overview(
         TrackKey {

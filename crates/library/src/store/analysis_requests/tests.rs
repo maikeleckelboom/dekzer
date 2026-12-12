@@ -495,6 +495,11 @@ fn recovery_withdraws_retired_cue_interval_but_keeps_current_owner_of_same_recip
 
 #[test]
 fn revoked_playback_lease_cannot_run_a_globally_paused_durable_owner() -> Result<()> {
+    revoke_during_pause(true)?;
+    revoke_during_pause(false)
+}
+
+fn revoke_during_pause(all: bool) -> Result<()> {
     let mut f = fixture(1)?;
     let alias = f.temp.path().join("Second collection");
     fs::create_dir(&alias)?;
@@ -525,7 +530,11 @@ fn revoked_playback_lease_cannot_run_a_globally_paused_durable_owner() -> Result
         key,
         &analysis_core::Target::bind(&copy, None, Default::default())?,
     )?;
-    c.set_paused(true)?;
+    if all {
+        c.set_paused(true)?;
+    } else {
+        c.pause_background()?;
+    }
     f.store.unregister_folder(second, None)?;
     c.set_pressure(false);
     let deadline = std::time::Instant::now() + Duration::from_secs(8);

@@ -337,6 +337,8 @@ pub(crate) fn admit(
 
 pub enum WorkloadAction {
     Pause(bool),
+    PauseBackground,
+    CancelGrid(analysis_core::MusicWork),
     Performance(analysis_core::Performance),
     WorkerLimit(usize),
     /// Persist and apply the payload budget for analysis results.
@@ -345,6 +347,12 @@ pub enum WorkloadAction {
 
 pub fn workload(action: WorkloadAction, cx: &mut App) -> Task<Result<()>> {
     match action {
+        WorkloadAction::CancelGrid(work) => command(cx, move |_, c, _| c.cancel_music(&work)),
+        WorkloadAction::PauseBackground => command(cx, |host, c, _| {
+            c.pause_background()?;
+            host.wake_resolver();
+            Ok(())
+        }),
         WorkloadAction::Pause(value) => command(cx, move |host, coordinator, _| {
             coordinator.set_paused(value)?;
             host.wake_resolver();
@@ -509,4 +517,61 @@ fn command<T: Send + 'static>(
             .await
             .context("The analysis command stopped")?
     })
+}
+
+/// The receiver is a panel's ownership token. Keep the prior token through
+/// admission so consecutive CUE chapters can hand off a running source pass.
+/// Both acquisition and final release touch SQLite and stay off the UI thread.
+pub(crate) fn inspect_music(
+    host: AnalysisHost,
+    track: analysis_core::TrackKey,
+    target: analysis_core::Target,
+    retry: bool,
+    previous: Option<async_channel::Receiver<analysis_core::MusicPhase>>,
+    cx: &App,
+) -> async_channel::Receiver<analysis_core::MusicPhase> {
+    use analysis_core::MusicPhase;
+    let (publish, phases) = async_channel::bounded(1);
+    let executor = cx.background_executor().clone();
+    cx.background_spawn(async move {
+        if publish.is_closed() {
+            return;
+        }
+        let admitted = (|| {
+            let lease = host.coordinator()?.playback_music(track, &target)?;
+            if retry {
+                lease.retry_music()?;
+            }
+            anyhow::Ok(lease)
+        })();
+        drop(previous);
+        let lease = match admitted {
+            Ok(lease) => lease,
+            Err(error) => {
+                let _ = publish.try_send(MusicPhase::Failed(error.to_string()));
+                return;
+            }
+        };
+        let mut last = None;
+        while !publish.is_closed() && host.0.active.load(Ordering::Acquire) {
+            let phase = lease
+                .music_phase()
+                .unwrap_or_else(|e| MusicPhase::Failed(e.to_string()));
+            if last.as_ref() != Some(&phase) && publish.send(phase.clone()).await.is_err() {
+                break;
+            }
+            if phase == MusicPhase::Canceled {
+                break;
+            }
+            if phase == MusicPhase::Ready {
+                // Keep completed evidence pinned for the visible chapter.
+                publish.closed().await;
+                break;
+            }
+            last = Some(phase);
+            executor.timer(Duration::from_millis(180)).await;
+        }
+    })
+    .detach();
+    phases
 }

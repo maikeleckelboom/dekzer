@@ -12,6 +12,16 @@ pub(crate) struct Chapter {
 }
 
 impl Chapter {
+    fn observations(&self) -> &[analysis_core::musical::Detection] {
+        if self.data.corrections.grid.is_some() {
+            return &[];
+        }
+        self.data
+            .automatic
+            .as_ref()
+            .map_or(&[], |a| a.detections.as_slice())
+    }
+
     pub fn new(data: Interpretation) -> Self {
         let (tempo, alternate) = if data.corrections.grid.is_some() {
             (data.corrections.tempo(), None)
@@ -33,12 +43,11 @@ pub(crate) struct Grid {
     pub run: Range<usize>,
     pub tracks: BTreeMap<usize, Chapter>,
     support: Vec<Range<Frame>>,
-    source_end: Frame,
     pub(super) digits: u32,
 }
 
 impl Grid {
-    pub fn new(run: Range<usize>, mut tracks: BTreeMap<usize, Chapter>, frames: usize) -> Self {
+    pub fn new(run: Range<usize>, mut tracks: BTreeMap<usize, Chapter>) -> Self {
         // Only a pair of shared interpolation knots and the same musical
         // coordinates certify continuity across two clipped chapters.
         let mut last = None;
@@ -77,7 +86,6 @@ impl Grid {
             run,
             tracks,
             support,
-            source_end: Frame(frames as u64),
             // Include a carry and room for the visible continuation at the
             // widest detail span. A relative count never spans two groups.
             digits: (largest.max(1).ilog10() + 2).max(4),
@@ -169,6 +177,8 @@ fn number(delta: i64) -> i64 {
 #[derive(Clone)]
 pub(crate) struct GridStyle {
     pub grid: std::sync::Arc<Grid>,
+    /// Full-program scope can span multiple physical waveform surfaces.
+    pub program: Option<Range<usize>>,
     pub ink: gpui_kit::Rgba,
     pub background: gpui_kit::Rgba,
     pub reference: Option<Frame>,
@@ -177,6 +187,7 @@ pub(crate) struct GridStyle {
 impl GridStyle {
     pub fn same(&self, other: &Self) -> bool {
         std::sync::Arc::ptr_eq(&self.grid, &other.grid)
+            && self.program == other.program
             && self.reference == other.reference
             && self.ink == other.ink
             && self.background == other.background

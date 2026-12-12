@@ -620,6 +620,7 @@ fn analyze(
                 })?;
                 if preview
                     && page.is_none()
+                    && !coordinator.all_paused()
                     && held.len() > 1
                     && preparing.len()
                         < coordinator
@@ -641,7 +642,12 @@ fn analyze(
                     }
                     continue;
                 }
-                Ok(None) if preview || !durable => {}
+                Ok(None)
+                    if preview
+                        || !durable
+                        || session
+                            .coordinator
+                            .is_some_and(analysis_core::Coordinator::all_paused) => {}
                 Ok(None) => {
                     // A registered spectral pass returned without a page.
                     // Release both verified sources and speculative demand.
@@ -733,7 +739,7 @@ fn shared_overview(
     if page.is_none()
         && let Some(key) = owner
     {
-        if coordinator.worker_budget() == 0 {
+        if coordinator.all_paused() || coordinator.worker_budget() == 0 {
             return Ok(None);
         }
         let acquired;
@@ -761,7 +767,7 @@ fn await_overview(
     let mut observed = None;
     loop {
         anyhow::ensure!(current(), "Waveform superseded");
-        if coordinator.worker_budget() == 0 {
+        if coordinator.all_paused() || coordinator.worker_budget() == 0 {
             return Ok(None);
         }
         service_detail();
@@ -1112,7 +1118,7 @@ mod evidence_tests {
         assert!(next(&updates, Duration::from_millis(100)).is_none());
         drop(pressure);
         assert!(prepared(&updates).last().is_some_and(|p| !p.is_preview()));
-        // User pause affects bulk work only. A second pressure episode must
+        // A transient waveform remains available. A second pressure episode must
         // still allow shutdown even while a view owns a wake sender.
         let _pressure = host.pressure().hold();
         request();

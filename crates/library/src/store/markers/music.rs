@@ -25,13 +25,29 @@ pub struct Interpretation {
     pub embedded_key: Option<String>,
     pub corrections: Corrections,
     pub suspended: bool,
-    owner: Owner,
+    registered: bool,
+    identity: [u8; 32],
+    owner: Option<Owner>,
 }
 
 impl Interpretation {
     /// Stable source and chapter identity across playback occurrences and producer revisions.
     pub fn binding(&self) -> [u8; 32] {
-        self.owner.identity
+        self.identity
+    }
+
+    pub fn preparation(&self) -> Option<analysis_core::TrackKey> {
+        if !self.registered
+            || self.automatic.is_some()
+            || (self.corrections.grid.is_some() && self.corrections.key.is_some())
+        {
+            return None;
+        }
+        let owner = self.owner.as_ref()?;
+        Some(analysis_core::TrackKey {
+            catalog: owner.binding.catalog,
+            track: owner.track.get(),
+        })
     }
 
     pub fn timeline(&self) -> Option<&analysis_core::musical::Timeline> {
@@ -176,10 +192,23 @@ impl MusicReader<'_> {
             binding.frames.as_ref().is_none_or(|old| *old == f),
             "Musical source changed"
         );
-        let track = self
-            .store
-            .check_owner(binding, segment, source.audio_revision())?;
+        let track = if binding.track_id.is_some() {
+            Some(
+                self.store
+                    .check_owner(binding, segment, source.audio_revision())?,
+            )
+        } else {
+            ensure!(
+                self.store.catalog_instance()? == binding.catalog
+                    && segment.track.library_id.is_none(),
+                "Musical catalog changed"
+            );
+            None
+        };
         if self.current.is_none() {
+            self.store
+                .db
+                .execute_batch(crate::store::analysis_requests::REGISTERED_TRACKS)?;
             let stream = match self.coordinator.retained_stream(source)? {
                 Some(stream) => stream,
                 None => analysis_core::BoundSource::from_verified(source, None, alive)?,
@@ -200,12 +229,29 @@ impl MusicReader<'_> {
         check_interval(segment, &target)?;
         let identity = target.music_identity()?;
         let automatic = self.coordinator.music(&target)?;
-        let corrections = read(&self.store.db, track, identity, &f)?;
-        let suspended = self
-            .store
-            .db
-            .prepare_cached("SELECT 1 FROM musical_corrections WHERE track_id=? AND binding<>?")?
-            .exists(params![track, identity])?;
+        let (corrections, suspended) = if let Some(track) = track {
+            let corrections = read(&self.store.db, track, identity, &f)?;
+            let suspended = self
+                .store
+                .db
+                .prepare_cached(
+                    "SELECT 1 FROM musical_corrections WHERE track_id=? AND binding<>?",
+                )?
+                .exists(params![track, identity])?;
+            (corrections, suspended)
+        } else {
+            (Corrections::default(), false)
+        };
+        // Files playback and personal cues can own a Track row without
+        // collection membership. Only registered audio may acquire a job.
+        let registered = match track {
+            Some(id) => self
+                .store
+                .db
+                .prepare_cached("SELECT 1 FROM registered_tracks WHERE id=? AND available")?
+                .exists([id])?,
+            None => false,
+        };
         source.revalidate_while(alive)?;
         let mut binding = binding.clone();
         binding.frames = Some(f.clone());
@@ -215,12 +261,14 @@ impl MusicReader<'_> {
             embedded_key: embedded_key.clone(),
             corrections,
             suspended,
-            owner: Owner {
+            registered,
+            identity,
+            owner: track.map(|track| Owner {
                 segment: segment.clone(),
                 binding,
                 track,
                 identity,
-            },
+            }),
         })
     }
 }
@@ -276,7 +324,10 @@ impl Store {
             "The edit is too large to undo"
         );
         let change = MusicChange {
-            owner: expected.owner.clone(),
+            owner: expected
+                .owner
+                .clone()
+                .context("Add this Track to the Library before editing")?,
             before,
             after,
             bytes,

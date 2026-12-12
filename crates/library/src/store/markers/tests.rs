@@ -227,6 +227,36 @@ fn marks_survive_disconnection_relocation_and_tags_but_never_attach_to_replaceme
 }
 
 #[test]
+fn files_personal_track_identity_does_not_authorize_grid_preparation() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("unregistered.wav");
+    fixture(&path, 48000, 64000);
+    let p = program(Track::file(path))?;
+    let profile = dir.path().join("trial");
+    let mut store = Store::open(&profile.join(crate::schema::FILE_NAME))?;
+    let coordinator = analysis_core::Coordinator::open(&profile, Default::default())?;
+    for personal in [false, true] {
+        let snapshot = store.program_markers(&p, &|| true)?;
+        let binding = snapshot.segments[0].as_ref().unwrap();
+        assert_eq!(binding.track_id.is_some(), personal);
+        let data = store.interpretation(&coordinator, &p.segments[0], binding, &|| true)?;
+        assert!(data.preparation().is_none());
+        if !personal {
+            store.edit_marker(
+                &p.segments[0],
+                binding,
+                MarkerEdit::Create {
+                    frame: 100,
+                    label: None,
+                },
+                &|| true,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn first_marker_rechecks_the_file_captured_before_the_action() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("unregistered.wav");
@@ -458,6 +488,15 @@ fn musical_edits_replay_across_reopen_but_refuse_a_different_chapter_or_source()
             Edit::Tempo(190000),
         )?),
     };
+    let key = initial.preparation().unwrap();
+    let mut interpreted = initial.clone();
+    interpreted.corrections.key = edits.key;
+    assert_eq!(interpreted.preparation(), Some(key));
+    interpreted.corrections.grid.clone_from(&edits.grid);
+    assert_eq!(interpreted.preparation(), None);
+    interpreted.corrections.key = None;
+    assert_eq!(interpreted.preparation(), Some(key));
+    assert_eq!(interpreted.timeline(), edits.grid.as_ref());
     let change = store.edit_music(&initial, edits.clone())?;
     assert!(store.edit_music(&initial, edits.clone()).is_err());
     drop(store);

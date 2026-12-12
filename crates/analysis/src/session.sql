@@ -12,7 +12,8 @@ CREATE TEMP VIEW runnable AS SELECT n.* FROM needed n
 -- A full-library background submission cannot enlarge this traversal.
 CREATE TEMP VIEW visible_runnable(job,product) AS
     WITH RECURSIVE visible(job,product) AS (
-        SELECT l.job,l.product FROM leases l WHERE l.interactive OR NOT (SELECT paused FROM execution_policy)
+        SELECT l.job,l.product FROM leases l CROSS JOIN execution_policy p
+        WHERE p.paused=0 OR (l.interactive AND p.paused=2)
         UNION
         SELECT d.prerequisite,d.product FROM visible v JOIN job_dependencies d ON d.job=v.job
         WHERE EXISTS(SELECT 1 FROM eligible_consumers j WHERE j.id=v.job)

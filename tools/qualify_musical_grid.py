@@ -64,9 +64,13 @@ def inspect(exe, output, source):
     assert not saved(output)
     os.environ["DEKZER_PLAYBACK_TRACE"] = str(output / "trace.csv")
     os.environ["DEKZER_PRESENTATION_STAGES"] = str(output / "stages.csv")
-    app = launch(exe, output, workspace(source), source=source)
+    ws = workspace(source)
+    ws["layout"]["center"]["children"][1]["children"][0]["info"]["panel"]["state"]["grid"] = False
+    app = launch(exe, output, ws, source=source)
     try:
-        hwnd, _ = wait_for(app, "Beatgrid tempo", timeout=40)
+        wait_for(app, "Pause", role="Button", timeout=40)
+        click(app, "Grid", role="Button")
+        hwnd, _ = wait_for(app, "Beatgrid tempo", timeout=120)
         wait_for(app, "BPM")
         wait_for(app, "Key")
         click(app, "Pause", role="Button")
@@ -148,8 +152,11 @@ def main():
     try:
         exe = args.exe.resolve(strict=True)
         source = args.source.resolve(strict=True)
-        prepare(exe, exe.with_name("dekzer-cli.exe"), output, source)
+        register_fixture(exe, output, source.parent)
         inspect(exe, output, source)
+        database = output / "dekzer-analysis.sqlite3"
+        with sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True) as db:
+            assert db.execute("SELECT state, attempt FROM jobs WHERE engine='music'").fetchall() == [("ready", 1)]
     except Exception:
         (output / "failure.log").write_text(traceback.format_exc(), encoding="utf-8")
         raise
