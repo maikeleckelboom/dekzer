@@ -24,11 +24,19 @@ pub(super) struct State {
     current: Option<Arc<Interpretation>>,
     grid: Option<Arc<Grid>>,
     reference: Option<Frame>,
-    pub(super) status: String,
+    status: String,
     tempo: Option<f64>,
     preview: Option<f64>,
     worker: Option<Task<()>>,
     saving: bool,
+}
+impl State {
+    pub(super) fn summary(&self, tempo_control: bool) -> String {
+        if !tempo_control && let Some(bpm) = self.tempo {
+            return format!("{bpm:.2} BPM · {}", self.status);
+        }
+        self.status.clone()
+    }
 }
 impl Drop for State {
     fn drop(&mut self) {

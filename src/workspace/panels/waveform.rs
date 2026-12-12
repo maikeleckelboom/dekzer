@@ -808,12 +808,18 @@ impl Waveform {
             Some(status @ (LOADING_DETAIL | REFINING)) => (None, Some(status)),
             status => (status, None),
         };
+        // Activity shares this row. Preserve a readable tempo in the summary
+        // when there isn't space for a separate editing control.
+        let tempo_control = self.settings.grid
+            && context
+                .available
+                .is_none_or(|w| w >= if inspecting { 460. } else { 350. });
         Some(
             crate::ui::header::controls()
                 .child(match notice {
                     Some(status) => context.detail(status, &material),
                     None if self.settings.grid => {
-                        context.detail(self.music.status.clone(), &material)
+                        context.detail(self.music.summary(tempo_control), &material)
                     }
                     None => context.space(),
                 })
@@ -839,10 +845,9 @@ impl Waveform {
                         .flex_shrink_0()
                         .into_any_element(),
                 })
-                .when(
-                    self.settings.grid && context.available.is_none_or(|w| w >= 430.),
-                    |header| header.children(self.tempo_control(cx)),
-                )
+                .when(tempo_control, |header| {
+                    header.children(self.tempo_control(cx))
+                })
                 .when(context.available.is_none_or(|w| w >= 290.), |header| {
                     header.child(self.grid_button(cx))
                 })
