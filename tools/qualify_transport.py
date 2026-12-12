@@ -28,6 +28,7 @@ from ui_automation import window_query
 
 user32 = C.windll.user32
 SLIDER = "Playback position"
+OVERVIEW = "Overview waveform position"
 TOGGLE = "Show Overview Waveform"
 
 
@@ -49,10 +50,10 @@ def seconds(text):
     return result
 
 
-def position(hwnd):
-    """The slider's position and length in seconds. Within a program the
+def position(hwnd, name=SLIDER):
+    """The timeline's position and length in seconds. Within a program the
     value also names the current chapter."""
-    text = value(hwnd, SLIDER)
+    text = value(hwnd, name)
     match = re.fullmatch(r"(\d+(?::\d\d){1,2}) of (\d+(?::\d\d){1,2})(?:, .+)?", text or "")
     return (seconds(match[1]), seconds(match[2])) if match else None
 
@@ -213,8 +214,18 @@ def journey(exe, test_exe, output):
         bar = control(hwnd, SLIDER)
         click_control(hwnd, screen(bar["x"] + bar["width"] * .1, bar["y"] + bar["height"] / 2))
         assert wait(lambda: (p := position(hwnd)) and p[1] == disc[1] and abs(p[0] - .1 * p[1]) <= 3)
+        assert focus(hwnd, SLIDER)
         choose(process, hwnd, screen(bar["x"] + bar["width"] * 0.3, bar["y"] + bar["height"] / 2), TOGGLE)
-        checks["The timeline menu shows the overview waveform"] = bool(wait(lambda: control(hwnd, SLIDER) is None))
+        overview = wait(lambda: not control(hwnd, SLIDER) and position(hwnd, OVERVIEW))
+        checks["The timeline menu shows the overview waveform"] = bool(overview and overview[1] == disc[1])
+        # No refocus between changing the view, seeking and replaying the edit.
+        press(hwnd, 0x25)
+        checks["Left Arrow still seeks after switching to the overview"] = bool(
+            overview and wait(lambda: (p := position(hwnd, OVERVIEW)) and p[0] <= overview[0] - 3))
+        modified_key(hwnd, 0x11, ord("Z"))
+        checks["Ctrl+Z restores the slider"] = bool(wait(lambda: position(hwnd)))
+        modified_key(hwnd, 0x11, ord("Y"))
+        checks["Ctrl+Y restores the overview"] = bool(wait(lambda: position(hwnd, OVERVIEW)))
         checks["Playback continues while the waveform is shown"] = playing(hwnd)
         time.sleep(1.5)
         capture(hwnd, output / "waveform-disc.png")

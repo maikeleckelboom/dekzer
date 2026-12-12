@@ -843,8 +843,11 @@ impl Player {
         menu.item(
             PopupMenuItem::new("Show Overview Waveform")
                 .checked(waveform)
-                .on_click(move |_, _, cx| {
+                .on_click(move |_, window, cx| {
                     let _ = toggle.update(cx, |p, cx| {
+                        if p.status.track.is_some() {
+                            p.timeline_focus.focus(window, cx);
+                        }
                         p.set_timeline(
                             if waveform {
                                 Timeline::Slider

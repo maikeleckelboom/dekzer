@@ -273,6 +273,8 @@ pub struct Player {
     camera: camera::Camera,
     scrub: Option<wave::StripSeek>,
     pending_seek: Option<wave::PendingSeek>,
+    /// The slider and overview are two views of the same keyboard target.
+    timeline_focus: FocusHandle,
     seek_bounds: Rc<Cell<Bounds<Pixels>>>,
     /// The pointer's place on the seek slider, as a fraction of it.
     seek_hover: Option<f32>,
@@ -382,6 +384,7 @@ impl Player {
             camera: Default::default(),
             scrub: None,
             pending_seek: None,
+            timeline_focus: cx.focus_handle().tab_stop(true),
             seek_bounds: Default::default(),
             seek_hover: None,
             catalog: catalog.downgrade(),
@@ -599,6 +602,49 @@ impl Player {
             Timeline::Slider => controls_and_divider,
             Timeline::Waveform => controls_and_divider + overview.max(OVERVIEW_MIN_HEIGHT),
         }
+    }
+
+    fn timeline_control(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let (position, duration) = self.wave_time();
+        let mut value = format!("{} of {}", clock(position), clock(duration));
+        if self.disc_view()
+            && let Some((program, i)) = self.program.as_ref().zip(self.segment)
+        {
+            value.push_str(", ");
+            value.push_str(&program.segments[i].track.title);
+        }
+        let control = div()
+            .id(id)
+            .role(Role::Slider)
+            .aria_label(label)
+            .aria_value(value);
+        if self.status.track.is_none() {
+            return control.a11y_synthetic_children(|tree| tree.parent_node().set_disabled());
+        }
+        let focus = materials(cx).focus_line();
+        control
+            .track_focus(&self.timeline_focus)
+            .focus_visible(move |d| d.border_1().border_color(focus))
+            .on_key_down(cx.listener(|p, e: &KeyDownEvent, _, cx| {
+                if e.keystroke.modifiers.modified() {
+                    return;
+                }
+                let seconds = match e.keystroke.key.as_str() {
+                    "left" => -5.,
+                    "right" => 5.,
+                    _ => return,
+                };
+                let (position, duration) = p.wave_time();
+                if duration > 0. {
+                    p.seek_fraction((position + seconds) / duration, cx);
+                }
+                cx.stop_propagation();
+            }))
     }
 
     /// Shows the slider or the overview waveform. Playback, scope and any
@@ -1203,8 +1249,8 @@ impl Render for Player {
             });
         // The waveform runs the full client width and takes the height the
         // player is given, anchoring the window's lower edge.
-        let lane = div()
-            .id("timeline-lane")
+        let lane = self
+            .timeline_control("timeline-lane", "Overview waveform position", cx)
             .w_full()
             .flex_1()
             .min_h(px(OVERVIEW_MIN_HEIGHT))

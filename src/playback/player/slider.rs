@@ -224,9 +224,6 @@ fn readout_width(segment: Option<&Segment>, time: f64, window: &Window) -> f32 {
     content + 2. * READOUT_PAD + 2.
 }
 
-/// How far an arrow key moves playback.
-const STEP_SECONDS: f64 = 5.;
-
 impl Player {
     /// The slider, filled to `shown` of the timeline in the current scope.
     pub(super) fn seek_slider(
@@ -239,7 +236,7 @@ impl Player {
         let m = *materials(cx);
         let active = self.status.track.is_some();
         let grabbed = self.scrub.is_some();
-        let (position, duration) = self.wave_time();
+        let (_, duration) = self.wave_time();
         let bounds = self.seek_bounds.clone();
         let listener = cx.weak_entity();
         let menu_player = cx.weak_entity();
@@ -335,25 +332,12 @@ impl Player {
             )
             .with_priority(1)
         });
-        let aria_value = match program.zip(self.segment) {
-            Some((p, i)) => format!(
-                "{} of {}, {}",
-                clock(position),
-                clock(duration),
-                p.segments[i].track.title
-            ),
-            None => format!("{} of {}", clock(position), clock(duration)),
-        };
-        div()
-            .id("seek-slider")
+        self.timeline_control("seek-slider", "Playback position", cx)
             .group("seek-slider")
             .relative()
             .flex_1()
             .min_w_0()
             .h(px(HIT))
-            .role(Role::Slider)
-            .aria_label("Playback position")
-            .aria_value(aria_value)
             .child(
                 canvas(
                     move |b, _, _| bounds.set(b),
@@ -368,15 +352,9 @@ impl Player {
                 .size_full(),
             )
             .children(readout)
-            .when(!active, |d| {
-                d.a11y_synthetic_children(|tree| tree.parent_node().set_disabled())
-            })
             .when(active, |d| {
                 d.cursor_pointer()
                     .child(thumb(shown, grabbed, &m))
-                    .focusable()
-                    .tab_stop(true)
-                    .focus_visible(|d| d.border_1().border_color(m.focus_line()))
                     .on_mouse_move(cx.listener(|p, e: &MouseMoveEvent, _, cx| {
                         let bounds = p.seek_bounds.get();
                         let width = f32::from(bounds.size.width).max(1.);
@@ -393,22 +371,6 @@ impl Player {
                         if !inside && p.seek_hover.take().is_some() {
                             cx.notify();
                         }
-                    }))
-                    .on_key_down(cx.listener(|p, e: &KeyDownEvent, _, cx| {
-                        if e.keystroke.modifiers.modified() {
-                            return;
-                        }
-                        let direction = match e.keystroke.key.as_str() {
-                            "left" => -1.,
-                            "right" => 1.,
-                            _ => return,
-                        };
-                        let (position, duration) = p.wave_time();
-                        if duration > 0. {
-                            let target = (position + direction * STEP_SECONDS) / duration;
-                            p.seek_fraction(target, cx);
-                        }
-                        cx.stop_propagation();
                     }))
                     .on_mouse_down(
                         MouseButton::Left,
