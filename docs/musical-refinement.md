@@ -84,9 +84,13 @@ After scoring, run [S-KEY, Kong et al., ICASSP 2025](https://github.com/deezer/s
 
 ## Ruler and native checks
 
-The detail panel projects the effective musical interpretation through Waveform Native’s exact fractional time origin and oriented transform. The same two edge hairlines run across the viewport even where there is no evidence. A narrow, fading contrast treatment at each edge keeps numerals readable over saturated audio. Cue flags and the playhead paint above the ruler.
+The detail panel projects the effective musical interpretation through Waveform Native’s exact fractional time origin and oriented transform. The same two edge hairlines run across the viewport even where there is no evidence. The canvas stays flat. A canvas-colored keyline extends 0.8 logical pixels around individual strokes and glyphs to preserve contrast on bright audio. Cue flags and the playhead paint above the ruler.
 
-Use powers of two counted from bar one or the chosen reference. These are display intervals only. For each boundary, measure its group spacing in the local beat neighborhood. Cap it at the supported section extent except at the chosen reference. The paired 14-pixel downbeat marks begin at 20 logical pixels of group spacing. Labels begin at 39 or their measured length plus 12, whichever is larger. The center stroke begins at 72. Each reaches full contrast at 1.55 times its threshold. Beats, halves and quarters use paired 9, 6 and 3 pixel marks at respective spacing thresholds of 15, 15 and 17. Only crossing strokes need a separate contrasting rim. Short panels reduce mark depth. Thus close inspection shows full bars, intermediate zoom combines edge marks with larger boundaries, and wide views leave most of the audio clear.
+Use powers of two counted from bar one or the chosen reference. These are display intervals only. Estimate one local bar from up to a bar on either side. Multiply its width by the boundary’s group size and cap the result at the supported section extent except at the chosen reference. Omit crowded marks and numbers entirely. All distances below use logical pixels.
+
+- At 40 pixels of group spacing, draw paired 9-pixel edge marks. At 112, lengthen them to 14 and admit a number if its measured length plus 12 fits. Hide the lower priority number if the gap falls below 4.
+- Only a major mark with at least 64 pixels per individual bar crosses the waveform. At close zoom every bar qualifies.
+- Beats, halves and quarters require at least 20 pixels per respective interval. Their paired marks are 9, 6 and 3 pixels deep. Short panels reduce mark depth.
 
 The Windows target measures and keeps ten 11-pixel semibold digit layouts and a minus sign. Use tabular digit advances, a separate minus advance and a 1.5 logical pixel gap on the forward side. Project a measured label reach for clipped text and one more for collisions. Higher musical rank wins, then the earlier boundary. Draw at the original position without text snapping. Only the surface clips partial glyphs. No label clocks or persistent visibility state are involved.
 

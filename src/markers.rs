@@ -149,11 +149,11 @@ impl Overlay {
                     weight: FontWeight::SEMIBOLD,
                     ..font(crate::ui::theme::interface_font())
                 };
-                let shape = |w: &Window, text: SharedString, alpha| {
+                let shape = |w: &Window, text: SharedString, color: Rgba, alpha| {
                     let run = TextRun {
                         len: text.len(),
                         font: font.clone(),
-                        color: Hsla::from(grid.ink).opacity(alpha),
+                        color: Hsla::from(color).opacity(alpha),
                         background_color: None,
                         underline: None,
                         strikethrough: None,
@@ -161,7 +161,7 @@ impl Overlay {
                     w.text_system()
                         .shape_line(text, px(grid::NUMERAL), &[run], None)
                 };
-                let metrics = shape(w, "0123456789−".into(), 1.);
+                let metrics = shape(w, "0123456789−".into(), grid.ink, 1.);
                 let digit = metrics
                     .text
                     .char_indices()
@@ -196,13 +196,6 @@ impl Overlay {
                     }
                 };
                 let length = px(view.view.width as f32 / scale);
-                for (span, alpha) in grid::edges(f32::from(cross) * scale, scale) {
-                    let span = span.start / scale..span.end / scale;
-                    w.paint_quad(fill(
-                        strip(span, along(0.) + length / 2., length),
-                        Hsla::from(grid.background).opacity(alpha),
-                    ));
-                }
                 for end in [0., f32::from(cross) - 1. / scale] {
                     w.paint_quad(fill(
                         strip(end..end + 1. / scale, along(0.) + length / 2., length),
@@ -211,6 +204,12 @@ impl Overlay {
                 }
                 for d in &lines {
                     for (span, alpha) in d.strokes(f32::from(cross), 1.) {
+                        let rim = strip(
+                            span.clone(),
+                            along(d.stem),
+                            px(d.width(1.) + 2. * grid::RIM),
+                        );
+                        w.paint_quad(fill(rim, Hsla::from(grid.background).opacity(0.65 * alpha)));
                         let rect = strip(span, along(d.stem), px(d.width(1.)));
                         w.paint_quad(fill(rect, Hsla::from(grid.ink).opacity(alpha)));
                     }
@@ -224,7 +223,19 @@ impl Overlay {
                             px(l.rect.size.height / scale),
                         ),
                     );
-                    let text = shape(w, l.text().into(), l.alpha);
+                    let value: SharedString = l.text().into();
+                    let rim = shape(w, value.clone(), grid.background, l.alpha);
+                    for [dx, dy] in grid::TEXT_RIM {
+                        let _ = rim.paint(
+                            rect.origin + point(px(dx), px(dy)),
+                            rect.size.height,
+                            TextAlign::Center,
+                            Some(rect.size.width),
+                            w,
+                            cx,
+                        );
+                    }
+                    let text = shape(w, value, grid.ink, l.alpha);
                     let _ = text.paint(
                         rect.origin,
                         rect.size.height,

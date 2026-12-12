@@ -108,6 +108,7 @@ pub(super) struct Division {
     pub stem: f32,
     alpha: f32,
     mark: Mark,
+    full: bool,
     space: f32,
     label: Option<i64>,
 }
@@ -125,46 +126,27 @@ impl Division {
 
     pub fn strokes(&self, cross: f32, scale: f32) -> impl Iterator<Item = (Range<f32>, f32)> {
         let length = match self.mark {
-            Mark::Bar(_) => 14.,
-            Mark::Beat => 9.,
+            Mark::Bar(_) if self.space >= MAJOR_SPACING => 14.,
+            Mark::Bar(_) | Mark::Beat => 9.,
             Mark::Half => 6.,
             Mark::Quarter => 3.,
         };
         let depth = length * scale.min(cross / 62.);
-        // Keep the edge rhythm at wide spans. The center of a bar opens
-        // continuously, in order of its musically anchored display group.
-        let middle = if matches!(self.mark, Mark::Bar(_)) {
-            0.58 * fade(self.space, 72.)
-        } else {
-            0.
-        };
         [
             (0.0..depth, self.alpha),
             (cross - depth..cross, self.alpha),
-            (depth..cross - depth, middle * self.alpha),
+            (depth..cross - depth, 0.58 * self.alpha),
         ]
         .into_iter()
-        .filter(|(_, a)| *a > 0.)
+        .take(if self.full { 3 } else { 2 })
     }
 }
 
-/// A continuous contrast ramp along the amplitude edges. No per-label fills.
-pub(super) fn edges(cross: f32, unit: f32) -> impl Iterator<Item = (Range<f32>, f32)> {
-    // Align the contrast bands to device rows so they meet without seams
-    // at fractional Windows scales.
-    let depth = unit.min(cross / 62.);
-    (0..=9).flat_map(move |i| {
-        let start = if i == 0 {
-            0.
-        } else {
-            ((i + 7) as f32 * depth).round()
-        };
-        let end = ((i + 8) as f32 * depth).round();
-        let t = i as f32 / 10.;
-        let alpha = 0.81 * (1. - t * t * (3. - 2. * t));
-        [(start..end, alpha), (cross - end..cross - start, alpha)]
-    })
-}
+// Logical distances in the time direction. Group spacing controls the
+// paired marks and numbers. Only a readable individual bar can cross the audio.
+const BAR_SPACING: f32 = 40.;
+const MAJOR_SPACING: f32 = 112.;
+const FULL_BAR_SPACING: f32 = 64.;
 
 fn place(lines: &mut Vec<Division>, line: Division, scale: f32) {
     // Events arrive in musical order even when projection is reversed.
@@ -202,6 +184,11 @@ impl GridStyle {
 }
 
 pub(super) const NUMERAL: f32 = 11.;
+
+// A small canvas-colored keyline follows the ink. It has no footprint
+// between markings, even on an empty part of the track.
+pub(super) const RIM: f32 = 0.8;
+pub(super) const TEXT_RIM: [[f32; 2]; 4] = [[-RIM, 0.], [RIM, 0.], [0., -RIM], [0., RIM]];
 
 /// Measured in device pixels. Digits occupy tabular cells. The minus has
 /// its own advance and does not change the gap to the bar.
@@ -264,8 +251,7 @@ pub(super) fn labels<'a>(
         let number = d.label?;
         let (w, h) = (metrics.width(number), metrics.height);
         let (length, depth) = if vertical { (h, w) } else { (w, h) };
-        let alpha = fade(d.space, (length / unit + 12.).max(39.)) * d.alpha;
-        if alpha <= 0. || cross < depth + 6. * unit {
+        if d.space < (length / unit + 12.).max(MAJOR_SPACING) || cross < depth + 6. * unit {
             return None;
         }
         let start = direction * d.stem + 1.5 * unit;
@@ -285,14 +271,14 @@ pub(super) fn labels<'a>(
             Label {
                 rect,
                 number,
-                alpha,
+                alpha: d.alpha,
             },
             near,
             far,
         ))
     };
     lines.iter().enumerate().filter_map(move |(i, d)| {
-        let (mut label, near, far) = measure(d)?;
+        let (label, near, far) = measure(d)?;
         // Test intersection only. Never clamp the text origin or change
         // collision priority when a neighbor crosses the clip.
         if far <= 0. || near >= along {
@@ -318,17 +304,13 @@ pub(super) fn labels<'a>(
         {
             if (n.mark, -direction * n.stem) > (d.mark, -direction * d.stem)
                 && let Some((_, a, b)) = measure(n)
+                && (a - far).max(near - b) < 4. * unit
             {
-                label.alpha *= fade((a - far).max(near - b) / unit, 3.);
+                return None;
             }
         }
-        (label.alpha > 0.).then_some(label)
+        Some(label)
     })
-}
-
-fn fade(spacing: f32, start: f32) -> f32 {
-    let t = ((spacing - start) / (0.55 * start)).clamp(0., 1.);
-    t * t * (3. - 2. * t)
 }
 
 #[cfg(test)]
@@ -340,6 +322,7 @@ mod tests {
         Division {
             stem,
             mark,
+            full: matches!(mark, Mark::Bar(_)),
             space: 120.,
             alpha: 1.,
             label: None,
@@ -401,7 +384,7 @@ mod tests {
                 let stem = 120. * unit;
                 let mut line = division(stem, Mark::Bar(0));
                 line.label = Some(-103);
-                line.space = 90.;
+                line.space = MAJOR_SPACING;
                 let lines = [line];
                 let r = labels(
                     &lines,
@@ -536,15 +519,24 @@ mod tests {
     }
 
     #[test]
-    fn subdivisions_enter_continuously_with_zoom() {
-        for threshold in [15., 17., 20., 39., 72.] {
-            let mut last = 0.;
-            for i in 0..=1000 {
-                let a = fade(threshold * (0.5 + i as f32 / 800.), threshold);
-                assert!(a >= last && a - last < 0.004);
-                last = a;
-            }
-            assert_eq!(last, 1.);
+    fn a_tight_gap_culls_the_lower_rank_instead_of_dimming_it() {
+        let metrics = Metrics {
+            digit: 7.,
+            minus: 8.,
+            height: 14.,
+        };
+        for gap in [2., 3.5, 4., 7.] {
+            let mut first = division(24., Mark::Bar(0));
+            first.label = Some(-100);
+            let mut second = division(24. + metrics.width(-100) + gap, Mark::Bar(3));
+            second.label = Some(9);
+            let pair = [first, second];
+            let out: Vec<_> = labels(&pair, &[], Right, [200., 80.], 1., metrics)
+                .map(|l| (l.number, l.alpha))
+                .collect();
+            assert_eq!(out.contains(&(-100, 1.)), gap >= 4.);
+            assert_eq!(out.len(), if gap >= 4. { 2 } else { 1 });
+            assert!(out.contains(&(9, 1.)));
         }
     }
 }

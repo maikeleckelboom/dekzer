@@ -6,7 +6,7 @@ Dekzer offers a **preparation and correction aid**. A grid is a hypothesis about
 
 Register the recording, request **Analyze Beats and Key** on the dedicated Waveform panel or choose the music product in preparation. Watch Activity for progress and failures. The CLI equivalent for a registered library in a selected profile is `dekzer-cli analysis submit inspection music library`, then `dekzer-cli analysis run <request-id>`. Showing the grid, columns or inspector never requests durable inference. Existing default preparation stays unchanged.
 
-Choose **Grid** for the musical ruler and enable BPM and Key in the table. The header shows the selected Track's key, uncertainty or partial coverage. Paired edge marks identify bar starts. Zoom in to see full bar lines, individual beats, halves and quarters. Wider views emphasize groups of bars. These groups describe display spacing only. Bar numbers travel on the forward side of their boundaries. Cue flags take priority.
+Choose **Grid** for the musical ruler and enable BPM and Key in the table. The header shows the selected Track's key, uncertainty or partial coverage. Paired edge marks identify bar starts. Zoom in to see full bar lines, individual beats, halves and quarters. Wider views omit crowded marks and numbers, leaving groups of bars at the edges. These groups describe display spacing only. Bar numbers travel on the forward side of their boundaries. Cue flags take priority.
 
 Softer markings can continue before or after a recording when a metered section reaches that end with stable timing. They are visual guides only. They add no audio, analysis, editable beats or navigation destinations. A gap, an internal chapter boundary or an uncertain ending cannot start a continuation.
 

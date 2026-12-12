@@ -1,14 +1,14 @@
 //! Only supported positions use Frame. Continuations are signed distances
 //! from an observed or authored knot in the waveform's time coordinates.
-use super::{Division, GridStyle, Mark, fade, number, place};
+use super::{
+    BAR_SPACING, Division, FULL_BAR_SPACING, GridStyle, MAJOR_SPACING, Mark, number, place,
+};
 use analysis_core::musical::{Frame, Position, Section, Shape, Timeline};
 use std::ops::Range;
 use waveform::{OrientedView, inspection::frame_x};
 
-// Give a two-digit bar number and its gap room before the first tick.
-// Subdivisions use the same test on their own projected interval.
-const TICK_SPACING: f32 = 15.;
-const QUARTER_SPACING: f32 = 17.;
+// Reserve numeral room and whitespace before admitting another tick.
+const TICK_SPACING: f32 = 20.;
 
 struct Projection {
     view: OrientedView,
@@ -105,8 +105,15 @@ struct Numbering {
     limit: f32,
 }
 
-fn rank(delta: i64) -> u32 {
-    delta.trailing_zeros().min(24)
+// Both measured and continued positions walk the same visible fractions.
+fn subdivision_step(spacing: f32) -> usize {
+    if spacing >= 4. * TICK_SPACING {
+        1
+    } else if spacing >= 2. * TICK_SPACING {
+        2
+    } else {
+        4
+    }
 }
 
 impl Projection {
@@ -128,18 +135,21 @@ impl Projection {
                 let time = self.time(b[beat]);
                 if let Some(bar) = s.bar(beat).filter(|b| b.pulse == 1) {
                     let delta = bar.number as i64 - numbering.origin;
-                    let stride = (s.meter().unwrap().pulses as usize) << rank(delta);
-                    let lo = beat.saturating_sub(stride);
-                    let hi = (beat + stride).min(b.len() - 1);
-                    let space =
-                        ((b[hi].0 - b[lo].0) as f64 * dp * stride as f64 / (hi - lo) as f64) as f32;
-                    self.bar(time, delta, space, numbering, 1.);
+                    // Use the same one-bar neighborhood at every rank. A
+                    // distant tempo change cannot select this bar's detail.
+                    let pulses = s.meter().unwrap().pulses as usize;
+                    let lo = beat.saturating_sub(pulses);
+                    let hi = (beat + pulses).min(b.len() - 1);
+                    let width =
+                        ((b[hi].0 - b[lo].0) as f64 * dp * pulses as f64 / (hi - lo) as f64) as f32;
+                    self.bar(time, delta, width, numbering, 1.);
                 } else {
                     self.tick(time, 0, spacing, 1.);
                 }
             }
-            if spacing > 2. * TICK_SPACING && beat + 1 < b.len() {
-                for numerator in 1..4 {
+            if beat + 1 < b.len() {
+                let step = subdivision_step(spacing);
+                for numerator in (step as u64..4).step_by(step) {
                     if let Some(f) = grid.frame(Position {
                         section,
                         beat,
@@ -158,8 +168,16 @@ impl Projection {
         frame_x(&self.view.view, self.first, frame.0)
     }
 
-    fn add(&mut self, time: f64, mark: Mark, space: f32, alpha: f32, label: Option<i64>) {
-        if alpha <= 0. || time < -self.pad || time > self.view.view.width as f64 + self.pad {
+    fn add(
+        &mut self,
+        time: f64,
+        mark: Mark,
+        space: f32,
+        full: bool,
+        alpha: f32,
+        label: Option<i64>,
+    ) {
+        if time < -self.pad || time > self.view.view.width as f64 + self.pad {
             return;
         }
         let size = self.view.surface_size().map(|n| n as f64);
@@ -170,6 +188,7 @@ impl Projection {
             Division {
                 stem,
                 mark,
+                full,
                 space,
                 alpha,
                 label,
@@ -178,28 +197,36 @@ impl Projection {
         );
     }
 
-    fn bar(&mut self, time: f64, delta: i64, space: f32, n: Numbering, contrast: f32) {
-        let space = if n.relative && delta == 0 {
-            space
-        } else {
-            space.min(n.limit)
-        };
+    fn bar(&mut self, time: f64, delta: i64, width: f32, n: Numbering, contrast: f32) {
+        let rank = delta.trailing_zeros().min(24);
+        let mut space = width * (1u32 << rank) as f32;
+        if !n.relative || delta != 0 {
+            space = space.min(n.limit);
+        }
+        if space < BAR_SPACING {
+            return;
+        }
+        let full = width >= FULL_BAR_SPACING && space >= MAJOR_SPACING;
         self.add(
             time,
-            Mark::Bar(rank(delta)),
+            Mark::Bar(rank),
             space,
-            contrast * fade(space, 20.),
+            full,
+            contrast,
             n.enabled.then(|| number(delta)),
         );
     }
 
     fn tick(&mut self, time: f64, quarter: u64, spacing: f32, contrast: f32) {
+        if spacing < TICK_SPACING {
+            return;
+        }
         let (mark, alpha) = match quarter {
-            0 => (Mark::Beat, 0.81 * fade(spacing, TICK_SPACING)),
-            2 => (Mark::Half, 0.68 * fade(spacing * 0.5, TICK_SPACING)),
-            _ => (Mark::Quarter, 0.54 * fade(spacing * 0.25, QUARTER_SPACING)),
+            0 => (Mark::Beat, 0.81),
+            2 => (Mark::Half, 0.68),
+            _ => (Mark::Quarter, 0.54),
         };
-        self.add(time, mark, 0., alpha * contrast, None);
+        self.add(time, mark, 0., false, alpha * contrast, None);
     }
 
     fn extend(&mut self, s: &Section, edge: Frame, after: bool, n: Numbering) {
@@ -234,14 +261,7 @@ impl Projection {
         } else {
             lo.max(-limit)..=hi.min(-1)
         };
-        // Skip invisible subdivision classes at wide spans.
-        let stride = if spacing > 4. * QUARTER_SPACING {
-            1
-        } else if spacing > 2. * TICK_SPACING {
-            2
-        } else {
-            4
-        };
+        let stride = subdivision_step(spacing) as i64;
         let start = range
             .start()
             .saturating_add(range.start().saturating_neg().rem_euclid(stride));
@@ -251,8 +271,7 @@ impl Projection {
             let quarter = q.rem_euclid(4) as u64;
             if quarter == 0 && pulse.rem_euclid(pulses) == 0 {
                 let delta = bar.number as i64 - n.origin + pulse.div_euclid(pulses);
-                let space = spacing * (pulses << rank(delta)) as f32;
-                self.bar(t, delta, space, n, 0.67);
+                self.bar(t, delta, spacing * pulses as f32, n, 0.67);
             } else {
                 self.tick(t, quarter, spacing, 0.67);
             }
@@ -393,6 +412,93 @@ mod tests {
         p.tick(24., 0, 1240. / 45., 1.);
         assert_eq!(p.lines.len(), 1);
         assert_eq!(p.lines[0].mark, Mark::Beat);
+    }
+
+    #[test]
+    fn wide_views_keep_only_anchored_edge_groups_and_sparse_numbers() {
+        use super::super::{Metrics, labels};
+        let metrics = Metrics {
+            digit: 6.,
+            minus: 7.,
+            height: 14.,
+        };
+        // 1,240 logical pixels, four beats per bar. Include the origin and
+        // negative counts, whose high ranks must not force a crossing.
+        for (bpm, span, bars, numbers) in [
+            (150., 120., 4, 8),
+            (180., 120., 4, 16),
+            (210., 120., 4, 16),
+            (180., 60., 2, 8),
+            (180., 34.04, 1, 4),
+            (180., 30., 1, 4),
+        ] {
+            let width = 1240. * 240. / (bpm * span);
+            for offset in [0., 0.375, 4.] {
+                let mut p = projection(TimeAxis::Right, 0., 48000.);
+                let window = (480. / width) as i64;
+                for delta in -window - 4..=window + 4 {
+                    let x = 512. + offset + delta as f32 * width;
+                    p.bar(
+                        f64::from(x),
+                        delta,
+                        width,
+                        ABSOLUTE,
+                        if delta < 0 { 0.67 } else { 1. },
+                    );
+                }
+                let mut expected = Vec::new();
+                for delta in -window..=window {
+                    let n = number(delta);
+                    let bar = p.lines.iter().find(|line| line.label == Some(n));
+                    assert_eq!(bar.is_some(), delta % bars == 0);
+                    if let Some(line) = bar {
+                        assert_eq!(line.strokes(160., 1.).count(), 2);
+                        assert_eq!(line.alpha, if delta < 0 { 0.67 } else { 1. });
+                    }
+                    if delta % numbers == 0 {
+                        expected.push(n);
+                    }
+                }
+                let shown: Vec<_> =
+                    labels(&p.lines, &[], TimeAxis::Right, [1024., 160.], 1., metrics)
+                        .filter(|l| (-window..=window + 1).contains(&l.number))
+                        .map(|l| {
+                            assert_eq!(l.alpha, if l.number < 0 { 0.67 } else { 1. });
+                            l.number
+                        })
+                        .collect();
+                assert_eq!(shown, expected);
+            }
+        }
+    }
+
+    #[test]
+    fn medium_crossings_are_grouped_and_close_bars_retain_all_subdivisions() {
+        let mut p = projection(TimeAxis::Right, 0., 48000.);
+        for (index, (delta, width, strokes)) in [
+            (0, 60., 2),
+            (1, 80., 2),
+            (2, 80., 3),
+            (1, 110., 2),
+            (1, 112., 3),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            p.bar(index as f64 * 150., delta, width, ABSOLUTE, 1.);
+            assert_eq!(p.lines[index].strokes(160., 1.).count(), strokes);
+        }
+        assert_eq!([39.99, 40., 79.99, 80.].map(subdivision_step), [4, 2, 2, 1]);
+        let s = section(Shape::Steady, 0, (0..=8).map(|i| i * 24000).collect());
+        let mut p = projection(TimeAxis::Left, -96000., 192000.);
+        p.extend(&s, Frame(0), false, ABSOLUTE);
+        let counts = [Mark::Beat, Mark::Half, Mark::Quarter].map(|mark| {
+            p.lines
+                .iter()
+                .filter(|d| d.mark == mark && d.stem <= 1024.)
+                .count()
+        });
+        assert_eq!(counts, [3, 4, 8]);
     }
 
     #[test]

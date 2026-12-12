@@ -175,12 +175,13 @@ mod native {
         fn draw(
             &self,
             label: &grid::Label,
+            [dx, dy]: [f32; 2],
             render: &ID2D1RenderTarget,
             brush: &ID2D1SolidColorBrush,
         ) {
             let mut p = D2D1_TRIANGLE::default().point1;
-            p.X = label.rect.left();
-            p.Y = label.rect.top();
+            p.X = label.rect.left() + dx;
+            p.Y = label.rect.top() + dy;
             let mut cell = |i: usize| {
                 // SAFETY: layouts and render target share this window thread.
                 unsafe {
@@ -466,10 +467,6 @@ mod native {
                                     }
                                     rect
                                 };
-                                for (span, alpha) in grid::edges(cross, unit) {
-                                    self.brush.SetColor(&ink(g.background, alpha));
-                                    self.render.FillRectangle(&strip(span), &self.brush);
-                                }
                                 self.brush.SetColor(&ink(g.ink, 0.13));
                                 for span in [0.0..1., cross - 1. ..cross] {
                                     self.render.FillRectangle(&strip(span), &self.brush);
@@ -491,15 +488,11 @@ mod native {
                                             }
                                             rect
                                         };
-                                        // Edge ticks already have the continuous contrast
-                                        // ramp. Only a crossing stroke needs its own rim.
-                                        if span.start > 0. && span.end < cross {
-                                            self.brush.SetColor(&ink(g.background, 0.44 * alpha));
-                                            self.render.FillRectangle(
-                                                &stroke(hair + 1.6 * unit),
-                                                &self.brush,
-                                            );
-                                        }
+                                        self.brush.SetColor(&ink(g.background, 0.65 * alpha));
+                                        self.render.FillRectangle(
+                                            &stroke(hair + 2. * grid::RIM * unit),
+                                            &self.brush,
+                                        );
                                         self.brush.SetColor(&ink(g.ink, alpha));
                                         self.render.FillRectangle(&stroke(hair), &self.brush);
                                     }
@@ -513,8 +506,17 @@ mod native {
                                         unit,
                                         font.metrics,
                                     ) {
+                                        self.brush.SetColor(&ink(g.background, label.alpha));
+                                        for [dx, dy] in grid::TEXT_RIM {
+                                            font.draw(
+                                                &label,
+                                                [dx * unit, dy * unit],
+                                                &self.render,
+                                                &self.brush,
+                                            );
+                                        }
                                         self.brush.SetColor(&ink(g.ink, label.alpha));
-                                        font.draw(&label, &self.render, &self.brush);
+                                        font.draw(&label, [0., 0.], &self.render, &self.brush);
                                     }
                                 }
                             }
