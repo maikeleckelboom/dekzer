@@ -69,7 +69,7 @@ struct VerifiedFile {
     file: File,
     #[cfg(windows)]
     stream: Option<std::sync::Arc<verification_cache::StreamKey>>,
-    revision: ContainerRevision,
+    revision: Option<ContainerRevision>,
     audio: AudioRevision,
 }
 
@@ -77,6 +77,13 @@ struct VerifiedFile {
 /// writes/deletion. Elsewhere readers consume a private snapshot. Drop the
 /// lease after committing the artifact and retain only its revision.
 pub struct VerifiedSource {
+    lease: VerifiedAudio,
+    revision: ContainerRevision,
+}
+
+/// Read-only audio binding for transient waveform work. This lease cannot
+/// identify a container or commit a durable source binding.
+pub struct VerifiedAudio {
     path: PathBuf,
     object: Option<NativeFile>,
     #[cfg(windows)]
@@ -99,6 +106,52 @@ impl VerifiedSource {
     pub fn open_bounded_while(
         path: &Path,
         max_bytes: u64,
+        alive: &dyn Fn() -> bool,
+    ) -> io::Result<Self> {
+        let lease = VerifiedAudio::acquire(path, max_bytes, false, alive)?;
+        let revision = lease
+            .pin
+            .revision
+            .ok_or_else(|| invalid("Missing container digest"))?;
+        Ok(Self { lease, revision })
+    }
+    /// Absolute locator checked against the pinned object at publication.
+    pub fn path(&self) -> &Path {
+        &self.lease.path
+    }
+    pub fn revision(&self) -> ContainerRevision {
+        self.revision
+    }
+    pub fn audio_revision(&self) -> AudioRevision {
+        self.lease.audio_revision()
+    }
+    pub fn object(&self) -> Option<NativeFile> {
+        self.lease.object()
+    }
+    pub fn reader(&self) -> io::Result<File> {
+        self.lease.reader()
+    }
+    pub fn media_source(&self) -> io::Result<MediaSource> {
+        MediaSource::from_file(self.reader()?)
+    }
+    /// Check the locator immediately before committing a binding. The commit
+    /// also needs its owning catalog/request generation and active attempt.
+    pub fn revalidate(&self) -> io::Result<()> {
+        self.revalidate_while(&|| true)
+    }
+    pub fn revalidate_while(&self, alive: &dyn Fn() -> bool) -> io::Result<()> {
+        self.lease.revalidate_while(alive)
+    }
+}
+
+impl VerifiedAudio {
+    pub fn open_while(path: &Path, alive: &dyn Fn() -> bool) -> io::Result<Self> {
+        Self::acquire(path, u64::MAX, true, alive)
+    }
+    fn acquire(
+        path: &Path,
+        max_bytes: u64,
+        audio_only: bool,
         alive: &dyn Fn() -> bool,
     ) -> io::Result<Self> {
         check_active(alive)?;
@@ -130,7 +183,9 @@ impl VerifiedSource {
                 remaining -= count as u64;
             }
             snapshot.as_file_mut().rewind()?;
-            let (revision, audio) = digest::revisions(snapshot.as_file(), alive)?;
+            // Reopening without a Windows stream key needs the full digest.
+            let _ = audio_only;
+            let (revision, audio) = digest::revisions(snapshot.as_file(), false, alive)?;
             (
                 snapshot,
                 VerifiedFile {
@@ -141,7 +196,7 @@ impl VerifiedSource {
             )
         };
         #[cfg(windows)]
-        let pin = verification_cache::verify(file, object.is_some(), alive)?;
+        let pin = verification_cache::verify(file, object.is_some(), audio_only, alive)?;
         let source = Self {
             path,
             object,
@@ -151,13 +206,6 @@ impl VerifiedSource {
         };
         source.revalidate_while(alive)?;
         Ok(source)
-    }
-    /// Absolute locator checked against the pinned object at publication.
-    pub fn path(&self) -> &Path {
-        &self.path
-    }
-    pub fn revision(&self) -> ContainerRevision {
-        self.pin.revision
     }
     pub fn audio_revision(&self) -> AudioRevision {
         self.pin.audio
@@ -184,7 +232,9 @@ impl VerifiedSource {
         }
         // Without positive stream identity, verify the reopened bytes.
         // NTFS named streams can share their base file ID.
-        if digest::revisions(&current, alive)?.0 != self.pin.revision {
+        if self.pin.revision.is_none()
+            || digest::revisions(&current, false, alive)?.0 != self.pin.revision
+        {
             return Err(invalid("Source bytes changed during verification"));
         }
         Ok(current)
@@ -207,14 +257,6 @@ impl VerifiedSource {
             }
             Ok(file)
         }
-    }
-    pub fn media_source(&self) -> io::Result<MediaSource> {
-        MediaSource::from_file(self.reader()?)
-    }
-    /// Check the locator immediately before committing a binding. The commit
-    /// also needs its owning catalog/request generation and active attempt.
-    pub fn revalidate(&self) -> io::Result<()> {
-        self.revalidate_while(&|| true)
     }
     pub fn revalidate_while(&self, alive: &dyn Fn() -> bool) -> io::Result<()> {
         check_active(alive)?;
