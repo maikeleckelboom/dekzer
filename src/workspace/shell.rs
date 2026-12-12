@@ -5,9 +5,8 @@
 //! [`PanelKind`]. The workspace creates, places, closes, reopens, saves and
 //! restores instances through their kind's specification, and coordinates the
 //! one thing that spans them, the active Music Browser.
-//! The player belongs to the window, so no arrangement of panels can close
-//! it or interrupt playback. The window's foot presents it, unless a shown
-//! Player panel does.
+//! The window keeps one player bar below the workspace. Rearranging
+//! panels leaves the player and its playback session in place.
 mod background;
 mod chrome;
 mod docks;
@@ -389,15 +388,7 @@ impl Shell {
         } else {
             System::new(events_tx, transport.sender())
         };
-        let mut presented = (player.read(cx).timeline(), player.read(cx).docked());
         let subscriptions = vec![
-            cx.observe(&player, move |_: &mut Self, player, cx| {
-                let now = (player.read(cx).timeline(), player.read(cx).docked());
-                if now != presented {
-                    presented = now;
-                    cx.notify();
-                }
-            }),
             cx.subscribe_in(&dock, window, |s: &mut Self, _, e, w, cx| match e {
                 DockEvent::LayoutChanged => s.layout_changed(w, cx),
                 // A sidebar folded away or returned with the window's width.
@@ -539,7 +530,10 @@ impl Shell {
                 PlayerEvent::Notice(text) => {
                     crate::editing::notify(w, text.clone(), cx);
                 }
-                PlayerEvent::TimelineChanged => s.schedule_save(cx),
+                PlayerEvent::TimelineChanged => {
+                    s.schedule_save(cx);
+                    cx.notify();
+                }
                 PlayerEvent::PlaySelection
                 | PlayerEvent::OutputChanged
                 | PlayerEvent::WaveChanged
@@ -2071,14 +2065,9 @@ impl Render for Shell {
             self.sync_panel_display(cx);
         }
         let m = *materials(cx);
-        let docked = self.services.player.read(cx).docked();
-        let resizable =
-            self.services.player.read(cx).timeline() == crate::playback::player::Timeline::Waveform;
-        let player_height = self
-            .services
-            .player
-            .read(cx)
-            .allocated_height(self.overview_height);
+        let player = self.services.player.read(cx);
+        let resizable = player.timeline() == crate::playback::player::Timeline::Waveform;
+        let player_height = player.allocated_height(self.overview_height);
         let minimum = self.dock.read(cx).min_size(cx);
         let dock = AnyView::from(self.dock.clone());
         // Cached drawing omits descendants from subsequent accessibility trees.
@@ -2373,42 +2362,39 @@ impl Render for Shell {
                         area.child(self.search_field(window, cx))
                     }),
             )
-            .when(!docked, |shell| {
-                shell.child(
-                    div()
-                        .id("player-slot")
-                        .role(Role::Group)
-                        .aria_label("Player bar")
-                        .h(px(player_height))
-                        .flex_shrink_0()
-                        .relative()
-                        .border_t_1()
-                        .border_color(m.line)
-                        .child(self.services.player.clone())
-                        .when(resizable, |player| {
-                            // The top edge of the overview waveform's player
-                            // resizes it.
-                            player.child(
-                                div()
-                                    .id("player-edge")
-                                    .absolute()
-                                    .top(px(-3.))
-                                    .left_0()
-                                    .right_0()
-                                    .h(px(6.))
-                                    .cursor_row_resize()
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(|s, e: &MouseDownEvent, _, _| {
-                                            s.player_resize =
-                                                Some((e.position.y, s.overview_height));
-                                        }),
-                                    )
-                                    .on_drag(PlayerResize, |_, _, _, cx| cx.new(|_| PlayerResize)),
-                            )
-                        }),
-                )
-            })
+            .child(
+                div()
+                    .id("player-slot")
+                    .role(Role::Group)
+                    .aria_label("Player bar")
+                    .h(px(player_height))
+                    .flex_shrink_0()
+                    .relative()
+                    .border_t_1()
+                    .border_color(m.line)
+                    .child(self.services.player.clone())
+                    .when(resizable, |player| {
+                        // The top edge of the overview waveform's player
+                        // resizes it.
+                        player.child(
+                            div()
+                                .id("player-edge")
+                                .absolute()
+                                .top(px(-3.))
+                                .left_0()
+                                .right_0()
+                                .h(px(6.))
+                                .cursor_row_resize()
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|s, e: &MouseDownEvent, _, _| {
+                                        s.player_resize = Some((e.position.y, s.overview_height));
+                                    }),
+                                )
+                                .on_drag(PlayerResize, |_, _, _, cx| cx.new(|_| PlayerResize)),
+                        )
+                    }),
+            )
             .when_some(self.playing_artwork.as_ref(), |shell, (viewer, _)| {
                 shell.child(div().absolute().inset_0().child(viewer.clone()))
             })

@@ -18,7 +18,7 @@ use crate::ui::theme::Materials;
 pub(super) const HIT: f32 = 24.;
 /// The rail at rest, and under the pointer or while it is held: it
 /// thickens to say it can be taken, without moving its center.
-pub(super) const RAIL: f32 = 4.;
+const RAIL: f32 = 4.;
 const RAIL_ACTIVE: f32 = 6.;
 /// The chapter under the pointer stands this much proud of the rail.
 const CHAPTER_RAISE: f32 = 4.;
@@ -294,7 +294,7 @@ impl Player {
                 m.text_muted
             },
             current_tint: m.text.opacity(0.14),
-            seam: self.surface(&m),
+            seam: m.transport,
         };
         let readout = pointer.filter(|_| active && duration > 0.).map(|fraction| {
             let time = f64::from(fraction) * duration;

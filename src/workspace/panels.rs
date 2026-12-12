@@ -28,7 +28,6 @@ pub(crate) mod files;
 mod instruments;
 mod library;
 pub(crate) mod listening;
-mod player;
 pub(crate) mod preparation;
 pub(crate) mod queue;
 mod spectrum;
@@ -120,7 +119,6 @@ pub enum PanelKind {
     Preparation,
     ListeningHistory,
     Statistics,
-    Player,
     Waveform,
     CuePoints,
     Artwork,
@@ -130,7 +128,7 @@ pub enum PanelKind {
 }
 impl PanelKind {
     /// Every kind, in the order the panel picker lists them.
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 14] = [
         Self::Browser,
         Self::Library,
         Self::Files,
@@ -139,7 +137,6 @@ impl PanelKind {
         Self::Preparation,
         Self::ListeningHistory,
         Self::Statistics,
-        Self::Player,
         Self::Waveform,
         Self::CuePoints,
         Self::Artwork,
@@ -157,7 +154,6 @@ impl PanelKind {
             Self::Preparation => &preparation::SPEC,
             Self::ListeningHistory => &listening::HISTORY,
             Self::Statistics => &listening::STATISTICS,
-            Self::Player => &player::SPEC,
             Self::Waveform => &waveform::SPEC,
             Self::CuePoints => &cue_points::SPEC,
             Self::Artwork => &artwork::SPEC,
@@ -186,7 +182,6 @@ pub enum Content {
     Preparation(Entity<preparation::AnalysisPanel>),
     ListeningHistory(Entity<listening::History>),
     Statistics(Entity<listening::Stats>),
-    Player(Entity<player::PlayerPanel>),
     Waveform(Entity<waveform::Waveform>),
     CuePoints(Entity<cue_points::CuePoints>),
     Artwork(Entity<artwork::ArtworkPanel>),
@@ -206,7 +201,6 @@ macro_rules! each {
             Content::Preparation($c) => $body,
             Content::ListeningHistory($c) => $body,
             Content::Statistics($c) => $body,
-            Content::Player($c) => $body,
             Content::Waveform($c) => $body,
             Content::CuePoints($c) => $body,
             Content::Artwork($c) => $body,

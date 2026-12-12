@@ -38,7 +38,6 @@
 | Product | Committed, versioned analysis output. Reuse depends on the verified source, interval and producer requirements. |
 | Evidence | Measurements supporting a product or rendering. Waveform preview, overview and sample-level detail have different costs and scopes. |
 | Panel | A stable instance of a browser, queue, instrument or other workspace surface. A tab presents an instance. A split arranges groups. |
-| Player presentation | Where the player appears: the window's foot or a Player panel. Presentations never own playback, the queue or the master output. |
 | Preferred size | A saved listener preference. Operating minima, temporary bounds and folding determine the size currently shown. |
 | Fold | Temporarily withdraw an open sidebar when space is constrained. Showing or hiding a dock explicitly changes persistent intent. |
 | Generation | A compatibility boundary for a store, or a token fencing asynchronous work. The owning domain identifies which meaning applies. |

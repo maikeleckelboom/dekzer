@@ -962,8 +962,7 @@ impl Player {
                     .w(relative(width as f32))
                     .when(full && i == k, |d| d.bg(m.selected.opacity(0.65)))
                     .when(can_seek, |d| d.cursor_pointer());
-                let surface =
-                    strip_surface(s, viewport, self.camera.view.span < 1., self.surface(m), m);
+                let surface = strip_surface(s, viewport, self.camera.view.span < 1., m);
                 let deep = surface.role == WaveRole::Detail;
                 if page.frame_count() > 0 || deep {
                     let image = images.entry(i).or_default();
@@ -1195,13 +1194,12 @@ impl Player {
     }
 }
 
-/// What the overview draws of `segment`, composed on the player's
-/// `surface` so the timeline is part of the player rather than a plate in it.
+/// What the overview draws of `segment`, composed on the transport's
+/// surface so the timeline is part of the bar rather than a plate in it.
 fn strip_surface(
     segment: &library_core::timeline::Segment,
     viewport: waveform::Viewport,
     zoomed: bool,
-    surface: Hsla,
     m: &crate::ui::theme::Materials,
 ) -> Surface {
     let deep = zoomed
@@ -1215,10 +1213,10 @@ fn strip_surface(
         rate: segment.source.rate,
         playable: segment.frames.clone(),
         viewport,
-        background: crate::ui::theme::display_code(surface),
+        background: crate::ui::theme::display_code(m.transport),
         light: m.light,
         intensity: 1.0,
-        translucent: surface.a < 1.,
+        translucent: m.transport.a < 1.,
     }
 }
 
@@ -1300,7 +1298,7 @@ impl WaveStrip {
             return false;
         }
         let frame = StripFrame {
-            surface: strip_surface(segment, new, true, p.surface(materials(cx)), materials(cx)),
+            surface: strip_surface(segment, new, true, materials(cx)),
             page: p.shapes[index].track.clone(),
             source: segment.source.clone(),
             generation: p.generation,

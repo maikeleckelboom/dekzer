@@ -6,7 +6,7 @@ Open a file, folder or CUE sheet from Files, drop it on the player, or pass its 
 
 **Tracks** follows the current list order. **Releases** shows the local release, its discs and artwork. **Tree** follows physical folders in Files and musical relationships in Library. In Files, **Folder & subfolders** remembers the choice for that folder. Each Music Browser keeps its own location, filter, selection and scroll state.
 
-Double-click a Track to play from that position. The context menu can play only that Track, insert it next or append it to the queue. **Play Disc** and **Play Release** follow authored order. Use the player artwork to return to the current Track. The queue survives navigation.
+Double-click a Track to play from that position. The context menu can play only that Track, insert it next or append it to the queue. **Play Disc** and **Play Release** follow authored order. Select the title in the player to return to the current Track. Select its cover to open the Artwork panel. The queue survives navigation.
 
 **Ctrl+K** opens indexed library search. **Ctrl+F** filters one browser. **Alt+Q** reveals the Queue. Playlists preserve individual occurrences, including repeats. Listening History records qualified listens and Listening Statistics summarizes them.
 

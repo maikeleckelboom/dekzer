@@ -32,7 +32,6 @@ use std::{
 };
 
 mod camera;
-mod composition;
 pub(crate) mod cursor;
 mod identity;
 pub(crate) mod markers;
@@ -40,8 +39,6 @@ mod master;
 mod slider;
 mod wave;
 use crate::instruments::level_meter::LevelMeter;
-use composition::Composition;
-use identity::IdentityLayout;
 pub(crate) use wave::WaveTrack;
 
 gpui_kit::actions!(dekzer, [PlayPause, TogglePlaybackScope,]);
@@ -49,6 +46,8 @@ gpui_kit::actions!(dekzer, [PlayPause, TogglePlaybackScope,]);
 /// The player's inset from the window edges, shared by the artwork and the
 /// master section so both line up with the timeline's ends.
 const EDGE: f32 = 16.;
+/// Reserve this much space for mute and gain when the two sides are unequal.
+const MASTER_WIDTH: f32 = 156.;
 pub const OVERVIEW_MIN_HEIGHT: f32 = 36.;
 const IDENTITY_ACTION: f32 = 22.;
 const METADATA_LINE_GAP: f32 = 2.;
@@ -85,11 +84,9 @@ struct PlayerGeometry {
     controls: f32,
     play_clearance: f32,
     bottom_inset: f32,
-    /// Whether the overview waveform presents the timeline.
-    wave: bool,
 }
 impl PlayerGeometry {
-    /// The stacked transport's timeline row. It is as tall as the clocks,
+    /// The timeline row beneath Play. It is as tall as the clocks,
     /// so the rail sits close beneath the transport. Its taller hit target
     /// extends equally above and below the clocks.
     fn rail_row(&self) -> f32 {
@@ -124,11 +121,10 @@ impl PlayerGeometry {
             .ceil()
             .max(IDENTITY_ACTION);
         let metadata = title_row + clock_line + 2. * METADATA_LINE_GAP;
-        // Center the side sections across the whole row. Only the stacked
-        // transport needs different insets above Play and below its clocks.
+        // Center the side sections across the whole row. Only the slider
+        // deck needs different insets above Play and below its clocks.
         let controls = deck_height.max(artwork.max(metadata) + 2. * bottom_inset);
         Self {
-            wave: timeline == Timeline::Waveform,
             play,
             artwork,
             clock_line,
@@ -302,11 +298,6 @@ pub struct Player {
     drawn_position: f64,
     /// Whether the player waveform moves its playhead by itself.
     cursor_retained: Rc<Cell<bool>>,
-    /// The room the player was last given, which its composition follows.
-    room: Rc<Cell<Size<Pixels>>>,
-    /// Whether a Player panel in the workspace presents the player, rather
-    /// than the window's foot.
-    docked: bool,
     /// The reachable frames of the shown chapter, by what they depend on.
     #[expect(
         clippy::type_complexity,
@@ -414,31 +405,9 @@ impl Player {
             visible: true,
             drawn_position: 0.,
             cursor_retained,
-            room: Default::default(),
-            docked: false,
             navigable: Default::default(),
             favorite: false,
             indicator,
-        }
-    }
-    /// Whether a Player panel presents the player. The window's foot shows
-    /// it otherwise.
-    pub(crate) fn docked(&self) -> bool {
-        self.docked
-    }
-
-    /// The material the player sits on: the transport at the window's foot,
-    /// the panel canvas when docked.
-    pub(crate) fn surface(&self, m: &crate::ui::theme::Materials) -> Hsla {
-        if self.docked { m.canvas } else { m.transport }
-    }
-
-    /// Moves the player's presentation between the window's foot and a
-    /// Player panel. Playback, the queue and the output are untouched.
-    pub(crate) fn set_docked(&mut self, docked: bool, cx: &mut Context<Self>) {
-        if self.docked != docked {
-            self.docked = docked;
-            cx.notify();
         }
     }
 
@@ -528,9 +497,6 @@ impl Player {
         })
         .detach();
         Ok(true)
-    }
-    pub(crate) fn panel_minimum() -> Size<f32> {
-        Composition::panel_minimum()
     }
 
     /// The volume to remember: muting is temporary.
@@ -963,143 +929,6 @@ impl Player {
     }
 }
 
-/// What the stacked player arranges in its column.
-struct StackParts<'a> {
-    art: Option<f32>,
-    column: f32,
-    identity: Div,
-    title_lines: usize,
-    shuffle: Option<Button>,
-    repeat: Option<Button>,
-    play: Button,
-    lane: AnyElement,
-    elapsed: Stateful<Div>,
-    duration: Stateful<Div>,
-    surface: Hsla,
-    geometry: &'a PlayerGeometry,
-}
-
-impl Player {
-    /// The player in one column: the artwork, the Track, the timeline with
-    /// the transport it belongs to, and the master output. Every row shares
-    /// the column's edges; the groups are parted more widely than their
-    /// members.
-    fn stack(&self, parts: StackParts, cx: &mut Context<Self>) -> Stateful<Div> {
-        let StackParts {
-            art,
-            column,
-            identity,
-            title_lines,
-            shuffle,
-            repeat,
-            play,
-            lane,
-            elapsed,
-            duration,
-            surface,
-            geometry,
-        } = parts;
-        let s = &self.status;
-        // The rail, then the clocks at its ends.
-        // The rail's target reaches past the drawn rail into the gaps around
-        // it, so the gaps read from what is drawn.
-        let slack = if geometry.wave {
-            0.
-        } else {
-            composition::RAIL_SLACK
-        };
-        let timeline = v_flex()
-            .w_full()
-            .child(
-                h_flex()
-                    .w_full()
-                    .h(px(if geometry.wave {
-                        composition::STACK_WAVE
-                    } else {
-                        slider::HIT
-                    }))
-                    .my(px(-slack))
-                    .items_center()
-                    .child(lane),
-            )
-            .child(
-                h_flex()
-                    .w_full()
-                    .h(px(geometry.clock_line))
-                    .items_center()
-                    .justify_between()
-                    .child(elapsed.text_left())
-                    .child(duration),
-            );
-        // Shuffle and repeat keep to the column's edges; the keys gather
-        // around Play.
-        let transport = h_flex()
-            .w_full()
-            .items_center()
-            .justify_between()
-            .child(shuffle.map_or_else(|| div().into_any_element(), IntoElement::into_any_element))
-            .child(
-                h_flex()
-                    .gap(px(12.))
-                    .items_center()
-                    .child(self.key(
-                        "previous",
-                        crate::ui::assets::SKIP_BACK_FILL,
-                        "Previous",
-                        s.previous,
-                        || Command::Step(-1),
-                        cx,
-                    ))
-                    .child(play)
-                    .child(self.key(
-                        "next",
-                        crate::ui::assets::SKIP_FORWARD_FILL,
-                        "Next",
-                        s.next,
-                        || Command::Step(1),
-                        cx,
-                    )),
-            )
-            .child(repeat.map_or_else(|| div().into_any_element(), IntoElement::into_any_element));
-        let body = v_flex()
-            .w(px(column))
-            .flex_shrink_0()
-            .items_center()
-            .when_some(art, |body, size| {
-                body.child(self.artwork(size, cx))
-                    .child(div().h(px(composition::STACK_ART_GAP)))
-            })
-            .child(
-                div()
-                    .w_full()
-                    .when(art.is_some(), |d| {
-                        d.h(px(Composition::lead_text_height(geometry, title_lines)))
-                    })
-                    .child(identity),
-            )
-            .child(div().h(px(composition::STACK_GROUP_GAP)))
-            .child(timeline)
-            .child(div().h(px(composition::STACK_CLOSE_GAP)))
-            .child(transport)
-            .child(div().h(px(composition::STACK_GROUP_GAP)))
-            .child(
-                div()
-                    .w_full()
-                    .h(px(composition::MASTER_ROW))
-                    .child(self.master.clone()),
-            );
-        v_flex()
-            .id("player")
-            .relative()
-            .size_full()
-            .bg(surface)
-            .p(px(EDGE))
-            .items_center()
-            .justify_center()
-            .child(body)
-    }
-}
-
 impl Render for Player {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _timer = diagnostics::Timer::measure(|d| &d.ui_us);
@@ -1112,51 +941,9 @@ impl Render for Player {
             self.cursor_retained.set(false);
         }
         let geometry = PlayerGeometry::new(self.timeline);
-        // The room measured in the last frame; before that, a bar as wide as
-        // the window.
-        let room = self.room.get();
-        let cover = self.cover.is_some();
-        let composition = if room.width > px(0.) {
-            Composition::for_room(
-                f32::from(room.width),
-                f32::from(room.height),
-                &geometry,
-                cover,
-            )
-        } else {
-            Composition::for_room(
-                f32::from(window.viewport_size().width),
-                geometry.controls,
-                &geometry,
-                cover,
-            )
-        };
-        let compact = composition.compact();
-        let modes = composition.modes();
-        let stack = match composition {
-            Composition::Stack { art, column } => Some((art, column)),
-            Composition::Bar { .. } => None,
-        };
-        let (balanced, bar_art) = match composition {
-            Composition::Bar { balanced, art, .. } => (balanced, art),
-            Composition::Stack { .. } => (true, geometry.artwork),
-        };
-        let surface = self.surface(&m);
-        let measure = {
-            let room = self.room.clone();
-            let player = cx.entity_id();
-            canvas(
-                move |bounds, _, cx| {
-                    if room.get() != bounds.size {
-                        room.set(bounds.size);
-                        cx.defer(move |cx| cx.notify(player));
-                    }
-                },
-                |_, _, _, _| {},
-            )
-            .absolute()
-            .inset_0()
-        };
+        let width = window.viewport_size().width;
+        let compact = width < px(900.);
+        let balanced = width >= px(1200.);
         let s = &self.status;
         let active = s.track.is_some();
         let (position, duration) = self.wave_time();
@@ -1173,23 +960,7 @@ impl Render for Player {
             position
         };
 
-        let title_lines = stack.and_then(|(art, _)| art).map_or(1, |art| {
-            Composition::title_lines(&geometry, self.room.get().height.into(), art)
-        });
-        let identity = self.identity(
-            &geometry,
-            match stack {
-                None => IdentityLayout::Bar {
-                    compact,
-                    tall: bar_art >= 2. * geometry.artwork - 12.,
-                },
-                Some((Some(_), _)) => IdentityLayout::Lead { title_lines },
-                Some((None, _)) => IdentityLayout::Inline,
-            },
-            bar_art,
-            window,
-            cx,
-        );
+        let identity = self.identity(&geometry, compact, window, cx);
         let play_will_pause = s.scrub.map_or(s.playing, |scrub| scrub.was_playing);
         let enabled = active || self.can_start;
         // One light disc with a dark glyph: the transport's only filled
@@ -1199,7 +970,7 @@ impl Render for Player {
             .custom(
                 ButtonCustomVariant::new(cx)
                     .color(m.text)
-                    .foreground(self.surface(&m))
+                    .foreground(m.transport)
                     .hover(m.text.opacity(0.88))
                     .active(m.text.opacity(0.72)),
             )
@@ -1216,7 +987,7 @@ impl Render for Player {
                         crate::ui::assets::PLAY_FILL
                     })
                     .size(px((play_size * 0.42).round()))
-                    .text_color(self.surface(&m))
+                    .text_color(m.transport)
                     .when(!play_will_pause, |icon| icon.ml(px(2.))),
             )
             .accessibility_label(if play_will_pause { "Pause" } else { "Play" })
@@ -1230,10 +1001,13 @@ impl Render for Player {
             .when(!enabled, |b| b.opacity(0.4))
             .on_click(cx.listener(|p, _, _, cx| p.command(Command::Toggle, cx)));
 
-        // Shuffle and repeat stand a little apart at either end. A narrow
-        // bar leaves them to the menus and keys.
-        let shuffle = modes.then(|| {
-            self.mode(
+        // One control group: the inner keys sit close to the play button and
+        // the quieter modes stand a little apart at either end.
+        let transport = h_flex()
+            .flex_shrink_0()
+            .gap(px(2.))
+            .items_center()
+            .child(self.mode(
                 "shuffle",
                 IconName::Shuffle,
                 if s.shuffle {
@@ -1244,10 +1018,27 @@ impl Render for Player {
                 s.shuffle,
                 Command::Shuffle(!s.shuffle),
                 cx,
-            )
-        });
-        let repeat = modes.then(|| {
-            self.mode(
+            ))
+            .child(div().w(px(if compact { 2. } else { 8. })))
+            .child(self.key(
+                "previous",
+                crate::ui::assets::SKIP_BACK_FILL,
+                "Previous",
+                s.previous,
+                || Command::Step(-1),
+                cx,
+            ))
+            .child(div().px(px(if compact { 2. } else { 8. })).child(play))
+            .child(self.key(
+                "next",
+                crate::ui::assets::SKIP_FORWARD_FILL,
+                "Next",
+                s.next,
+                || Command::Step(1),
+                cx,
+            ))
+            .child(div().w(px(if compact { 2. } else { 8. })))
+            .child(self.mode(
                 "repeat",
                 if s.repeat == Repeat::One {
                     IconName::Repeat1
@@ -1262,8 +1053,8 @@ impl Render for Player {
                 s.repeat != Repeat::Off,
                 Command::Repeat(s.repeat.cycle()),
                 cx,
-            )
-        });
+            ));
+
         // Measure the longest clock in this scope with the same tabular face as
         // the labels. Both clocks retain that width as seconds roll over.
         let clock_size = px(crate::ui::theme::size::text_small());
@@ -1295,15 +1086,14 @@ impl Render for Player {
                 .child(time)
         };
 
-        // Balanced, the sides share the room equally and the deck is
-        // centered; otherwise the master output keeps its own width and the
-        // Track takes the rest.
+        // Center the deck between equal sides in wide windows. In narrower
+        // windows give the Track the space left by a fixed master section.
         let master = h_flex()
             .map(|row| {
                 if balanced {
                     row.flex_1().flex_basis(px(0.))
                 } else {
-                    row.flex_none().w(px(composition::MASTER_WIDTH))
+                    row.flex_none().w(px(MASTER_WIDTH))
                 }
             })
             .min_w_0()
@@ -1332,72 +1122,9 @@ impl Render for Player {
                 div()
                     .w_full()
                     .min_w_0()
-                    .max_w(px(if compact {
-                        composition::MASTER_WIDTH
-                    } else {
-                        216.
-                    }))
+                    .max_w(px(if compact { MASTER_WIDTH } else { 216. }))
                     .child(self.master.clone()),
             );
-        if let Some((art, column)) = stack {
-            return self
-                .stack(
-                    StackParts {
-                        art,
-                        column,
-                        identity,
-                        title_lines,
-                        shuffle,
-                        repeat,
-                        play,
-                        lane: if slider {
-                            self.seek_slider(shown, &geometry, window, cx)
-                                .into_any_element()
-                        } else {
-                            div()
-                                .w_full()
-                                .h(px(composition::STACK_WAVE))
-                                .flex()
-                                .child(self.wave_strip.clone())
-                                .into_any_element()
-                        },
-                        elapsed: time(elapsed, "elapsed-time", "Elapsed").text_color(m.text_muted),
-                        duration: time(duration, "total-time", "Duration").text_right(),
-                        surface,
-                        geometry: &geometry,
-                    },
-                    cx,
-                )
-                .child(measure)
-                .into_any_element();
-        }
-        let spacer = px(if compact { 2. } else { 8. });
-        // One control group: the inner keys sit close to the play button.
-        let transport = h_flex()
-            .flex_shrink_0()
-            .gap(px(2.))
-            .items_center()
-            .when_some(shuffle, |t, shuffle| {
-                t.child(shuffle).child(div().w(spacer))
-            })
-            .child(self.key(
-                "previous",
-                crate::ui::assets::SKIP_BACK_FILL,
-                "Previous",
-                s.previous,
-                || Command::Step(-1),
-                cx,
-            ))
-            .child(div().px(spacer).child(play))
-            .child(self.key(
-                "next",
-                crate::ui::assets::SKIP_FORWARD_FILL,
-                "Next",
-                s.next,
-                || Command::Step(1),
-                cx,
-            ))
-            .when_some(repeat, |t, repeat| t.child(div().w(spacer)).child(repeat));
 
         // The deck: the transport, with the timeline beneath it as a slider
         // or, when the overview waveform runs beneath the whole player,
@@ -1409,7 +1136,7 @@ impl Render for Player {
                 .flex_shrink_0()
                 // Unbalanced, the deck yields width to the Track's title.
                 .w(relative(if balanced { 0.4 } else { 0.32 }))
-                .min_w(px(composition.deck_floor()))
+                .min_w(px(300.))
                 .max_w(px(600.))
                 .gap(px(TRANSPORT_ROW_GAP))
                 .items_center()
@@ -1445,9 +1172,7 @@ impl Render for Player {
         };
         let controls = h_flex()
             .w_full()
-            .h(px(geometry
-                .controls
-                .max(bar_art + 2. * geometry.bottom_inset)))
+            .h(px(geometry.controls))
             .flex_shrink_0()
             .px(px(EDGE))
             .gap(px(if compact { 6. } else { 16. }))
@@ -1458,13 +1183,10 @@ impl Render for Player {
         if slider {
             return v_flex()
                 .id("player")
-                .relative()
                 .size_full()
-                .bg(surface)
+                .bg(m.transport)
                 .justify_center()
-                .child(controls)
-                .child(measure)
-                .into_any_element();
+                .child(controls);
         }
         let strip = self.wave_strip.clone();
         let seek = div()
@@ -1487,16 +1209,13 @@ impl Render for Player {
             .flex_1()
             .min_h(px(OVERVIEW_MIN_HEIGHT))
             .flex()
-            .bg(surface)
+            .bg(m.transport)
             .child(seek);
         v_flex()
             .id("player")
-            .relative()
             .size_full()
-            .bg(surface)
+            .bg(m.transport)
             .child(controls)
             .child(lane)
-            .child(measure)
-            .into_any_element()
     }
 }

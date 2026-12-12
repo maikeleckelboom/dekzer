@@ -62,14 +62,25 @@ def journey(exe, out):
         wait_for(app, "Back to Workspace")
 
         def geometry(label):
-            rows = {r["name"]: r for r in native.named_controls(hwnd)}
+            controls = native.named_controls(hwnd)
+            assert sum(r["name"] == "Player bar" for r in controls) == 1
+            rows = {r["name"]: r for r in controls}
             slot, play = rows["Player bar"], rows["Pause"]
             (out / (label + "-controls.json")).write_text(json.dumps(list(rows.values()), indent=2))
             native.capture(hwnd, out / (label + ".png"))
             clocks = [next(r for r in rows.values() if r["name"] == name or r["name"].startswith(name + " "))
                       for name in ("Elapsed", "Duration")]
-            assert all(slot["y"] < r["y"] and r["y"] + r["height"] <= slot["y"] + slot["height"]
-                       for r in [play, *clocks])
+            # A long title and hour clocks must leave every control in the bar,
+            # including both playback modes and the entire master fader.
+            buttons = [rows[name] for name in (
+                "Show playing artwork in panel", "Go to Playing Track", "Add to Favorites",
+                "Now Playing actions", "Shuffle off", "Previous", "Pause", "Next",
+                "Repeat all", "Mute", "Volume")]
+            for r in [*buttons, *clocks]:
+                assert slot["x"] <= r["x"] < r["x"] + r["width"] <= slot["x"] + slot["width"], (label, r)
+                assert slot["y"] < r["y"] < r["y"] + r["height"] <= slot["y"] + slot["height"], (label, r)
+            for left, right in zip(buttons, buttons[1:]):
+                assert left["x"] + left["width"] <= right["x"], (label, left, right)
             # At minimum width the title takes the space left by the fixed
             # master. Play stays centered on the deck between the clocks.
             center = 2 * play["x"] + play["width"]
