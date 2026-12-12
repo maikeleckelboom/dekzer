@@ -53,7 +53,7 @@ impl CueLayer {
         marks.paint(style, view, first, bounds, window, cx);
         self.0.borrow_mut().fallback_visible = marks.grid.is_some()
             || !marks
-                .placed(style, view, first, window.scale_factor())
+                .placed(style, view, first, window.scale_factor(), 0.)
                 .is_empty();
     }
 
@@ -78,7 +78,7 @@ impl CueLayer {
             && marks.is_none_or(|marks| {
                 marks.grid.is_none()
                     && marks
-                        .placed(style, view, first, window.scale_factor())
+                        .placed(style, view, first, window.scale_factor(), 0.)
                         .is_empty()
             })
     }
@@ -120,9 +120,8 @@ mod native {
     // Shape the ten digits and minus sign once per target and scale. The
     // conservative maximum advance keeps groups stable even in proportional fonts.
     struct RulerType {
-        format: IDWriteTextFormat,
-        digit: f32,
-        height: f32,
+        cells: Vec<IDWriteTextLayout>,
+        metrics: grid::Metrics,
     }
 
     impl RulerType {
@@ -142,21 +141,65 @@ mod native {
                 format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
                 format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
                 format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
-                let mut digit = 0f32;
-                let mut height = 0f32;
+                let mut metrics = grid::Metrics {
+                    digit: 0.,
+                    minus: 0.,
+                    height: 0.,
+                };
+                let mut cells = Vec::with_capacity(11);
                 for glyph in "0123456789−".encode_utf16() {
                     let layout =
                         write.CreateTextLayout(&[glyph], &format, 128. * scale, 64. * scale)?;
                     let mut m = DWRITE_TEXT_METRICS::default();
                     layout.GetMetrics(&mut m)?;
-                    digit = digit.max(m.width);
-                    height = height.max(m.height);
+                    if glyph == 0x2212 {
+                        metrics.minus = m.width;
+                    } else {
+                        metrics.digit = metrics.digit.max(m.width);
+                    }
+                    metrics.height = metrics.height.max(m.height);
+                    cells.push(layout);
                 }
-                Ok(Self {
-                    format,
-                    digit,
-                    height,
-                })
+                for (i, c) in cells.iter().enumerate() {
+                    c.SetMaxWidth(if i == 10 {
+                        metrics.minus
+                    } else {
+                        metrics.digit
+                    })?;
+                    c.SetMaxHeight(metrics.height)?;
+                }
+                Ok(Self { cells, metrics })
+            }
+        }
+
+        fn draw(
+            &self,
+            label: &grid::Label,
+            render: &ID2D1RenderTarget,
+            brush: &ID2D1SolidColorBrush,
+        ) {
+            let mut p = D2D1_TRIANGLE::default().point1;
+            p.X = label.rect.left();
+            p.Y = label.rect.top();
+            let mut cell = |i: usize| {
+                // SAFETY: layouts and render target share this window thread.
+                unsafe {
+                    render.DrawTextLayout(p, &self.cells[i], brush, D2D1_DRAW_TEXT_OPTIONS_NO_SNAP);
+                }
+                p.X += if i == 10 {
+                    self.metrics.minus
+                } else {
+                    self.metrics.digit
+                };
+            };
+            if label.number < 0 {
+                cell(10);
+            }
+            let n = label.number.unsigned_abs();
+            let mut divisor = 10u64.pow(n.ilog10());
+            while divisor > 0 {
+                cell(((n / divisor) % 10) as usize);
+                divisor /= 10;
             }
         }
     }
@@ -334,13 +377,21 @@ mod native {
             {
                 return Ok(());
             }
-            let placed = marks.map(|m| m.placed(style, view, first, self.scale));
-            let rows = placed.as_deref().unwrap_or_default();
             let grid = marks.and_then(|m| m.grid.as_ref());
+            let reach = self.ruler.as_ref().zip(grid).map_or(0., |(f, g)| {
+                f.metrics
+                    .reach(view.axis.vertical(), self.scale, g.grid.digits)
+            });
+            let placed = marks.map(|m| m.placed(style, view, first, self.scale, reach));
+            let rows = placed.as_deref().unwrap_or_default();
+            let projection = diagnostics::begin_stage();
             let lines = grid
-                .map(|g| g.divisions(view, first, self.scale))
+                .map(|g| g.divisions(view, first, self.scale, reach))
                 .unwrap_or_default();
-            if rows.is_empty() && lines.is_empty() && self.empty {
+            if grid.is_some() {
+                diagnostics::stage(projection, "wave_ruler_projection", lines.len() as u64, 0);
+            }
+            if rows.is_empty() && grid.is_none() && self.empty {
                 self.last = marks.map(|m| (m.clone(), view, first));
                 return Ok(());
             }
@@ -401,9 +452,36 @@ mod native {
                             self.render.SetTransform(&identity);
                             if let Some(g) = grid {
                                 let unit = self.scale;
+                                let strip = |span: std::ops::Range<f32>| {
+                                    let mut rect = D2D_RECT_F {
+                                        left: 0.,
+                                        top: 0.,
+                                        right: width,
+                                        bottom: height,
+                                    };
+                                    if vertical {
+                                        (rect.left, rect.right) = (span.start, span.end);
+                                    } else {
+                                        (rect.top, rect.bottom) = (span.start, span.end);
+                                    }
+                                    rect
+                                };
+                                for (span, alpha) in grid::edges(cross, unit) {
+                                    self.brush.SetColor(&ink(g.background, alpha));
+                                    self.render.FillRectangle(&strip(span), &self.brush);
+                                }
+                                self.brush.SetColor(&ink(g.ink, 0.13));
+                                for span in [0.0..1., cross - 1. ..cross] {
+                                    self.render.FillRectangle(&strip(span), &self.brush);
+                                }
                                 for d in &lines {
+                                    if d.stem < -2. * unit
+                                        || d.stem > view.view.width as f32 + 2. * unit
+                                    {
+                                        continue;
+                                    }
                                     let hair = d.width(unit);
-                                    for span in d.strokes(cross, unit) {
+                                    for (span, alpha) in d.strokes(cross, unit) {
                                         let stroke = |w| {
                                             let mut rect = line(d.stem, w);
                                             if vertical {
@@ -413,10 +491,10 @@ mod native {
                                             }
                                             rect
                                         };
-                                        self.brush.SetColor(&ink(g.background, 0.44 * d.alpha));
+                                        self.brush.SetColor(&ink(g.background, 0.44 * alpha));
                                         self.render
                                             .FillRectangle(&stroke(hair + 1.6 * unit), &self.brush);
-                                        self.brush.SetColor(&ink(g.ink, d.alpha));
+                                        self.brush.SetColor(&ink(g.ink, alpha));
                                         self.render.FillRectangle(&stroke(hair), &self.brush);
                                     }
                                 }
@@ -427,29 +505,10 @@ mod native {
                                         view.axis,
                                         [width, height],
                                         unit,
-                                        font.digit,
-                                        font.height,
+                                        font.metrics,
                                     ) {
-                                        let alpha = label.alpha;
-                                        let r = label.rect;
-                                        let rect = D2D_RECT_F {
-                                            left: r.left(),
-                                            top: r.top(),
-                                            right: r.right(),
-                                            bottom: r.bottom(),
-                                        };
-                                        let text: Vec<u16> = label.text.encode_utf16().collect();
-                                        self.brush.SetColor(&ink(g.background, alpha * 0.83));
-                                        self.render.FillRectangle(&rect, &self.brush);
-                                        self.brush.SetColor(&ink(g.ink, alpha));
-                                        self.render.DrawText(
-                                            &text,
-                                            &font.format,
-                                            &rect,
-                                            &self.brush,
-                                            D2D1_DRAW_TEXT_OPTIONS_NONE,
-                                            DWRITE_MEASURING_MODE_NATURAL,
-                                        );
+                                        self.brush.SetColor(&ink(g.ink, label.alpha));
+                                        font.draw(&label, &self.render, &self.brush);
                                     }
                                 }
                             }
@@ -509,7 +568,7 @@ mod native {
                 }
                 Ok(())
             })?;
-            self.empty = rows.is_empty() && lines.is_empty();
+            self.empty = rows.is_empty() && grid.is_none();
             self.last = marks.map(|m| (m.clone(), view, first));
             diagnostics::stage(start, "wave_cue_layer", rows.len() as u64, 0);
             Ok(())

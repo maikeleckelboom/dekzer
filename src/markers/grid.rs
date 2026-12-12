@@ -1,6 +1,6 @@
-//! Musical ink for the existing oriented waveform layer. Positions always
-//! come from source frames, including when a viewport spans CUE chapters.
-use analysis_core::musical::{Frame, Position};
+//! Ruler geometry shared by retained and fallback waveform drawing.
+mod projection;
+use analysis_core::musical::Frame;
 use library_core::store::markers::music::Interpretation;
 use std::{collections::BTreeMap, ops::Range, sync::Arc};
 
@@ -33,14 +33,17 @@ pub(crate) struct Grid {
     pub run: Range<usize>,
     pub tracks: BTreeMap<usize, Chapter>,
     support: Vec<Range<Frame>>,
+    source_end: Frame,
+    pub(super) digits: u32,
 }
 
 impl Grid {
-    pub fn new(run: Range<usize>, mut tracks: BTreeMap<usize, Chapter>) -> Self {
+    pub fn new(run: Range<usize>, mut tracks: BTreeMap<usize, Chapter>, frames: usize) -> Self {
         // Only a pair of shared interpolation knots and the same musical
         // coordinates certify continuity across two clipped chapters.
         let mut last = None;
         let mut support = Vec::new();
+        let mut largest = 0;
         for chapter in tracks.values_mut() {
             let bounds = chapter.data.extent();
             let Some(t) = chapter.data.timeline() else {
@@ -49,6 +52,9 @@ impl Grid {
             };
             for (section, s) in t.sections().iter().enumerate() {
                 let b = s.beats();
+                if let Some(bar) = s.bar(b.len() - 1) {
+                    largest = largest.max(bar.number);
+                }
                 let pair = |i| {
                     (
                         b[i],
@@ -71,6 +77,10 @@ impl Grid {
             run,
             tracks,
             support,
+            source_end: Frame(frames as u64),
+            // Include a carry and room for the visible continuation at the
+            // widest detail span. A relative count never spans two groups.
+            digits: (largest.max(1).ilog10() + 2).max(4),
         }
     }
 
@@ -96,9 +106,10 @@ pub(super) enum Mark {
 
 pub(super) struct Division {
     pub stem: f32,
-    pub alpha: f32,
+    alpha: f32,
     mark: Mark,
-    pub label: Option<(i64, f32)>,
+    space: f32,
+    label: Option<i64>,
 }
 
 impl Division {
@@ -112,16 +123,47 @@ impl Division {
             }
     }
 
-    pub fn strokes(&self, cross: f32, scale: f32) -> impl Iterator<Item = Range<f32>> {
+    pub fn strokes(&self, cross: f32, scale: f32) -> impl Iterator<Item = (Range<f32>, f32)> {
         let length = match self.mark {
-            Mark::Bar(_) => None,
-            Mark::Beat => Some(13.),
-            Mark::Half => Some(8.),
-            Mark::Quarter => Some(4.),
+            Mark::Bar(_) => 14.,
+            Mark::Beat => 9.,
+            Mark::Half => 6.,
+            Mark::Quarter => 3.,
         };
-        let depth = length.map(|d: f32| d * scale.min(cross / 62.));
-        std::iter::once(0.0..depth.unwrap_or(cross)).chain(depth.map(|d| cross - d..cross))
+        let depth = length * scale.min(cross / 62.);
+        // Keep the edge rhythm at wide spans. The center of a bar opens
+        // continuously, in order of its musically anchored display group.
+        let middle = if matches!(self.mark, Mark::Bar(_)) {
+            0.58 * fade(self.space, 72.)
+        } else {
+            0.
+        };
+        [
+            (0.0..depth, self.alpha),
+            (cross - depth..cross, self.alpha),
+            (depth..cross - depth, middle * self.alpha),
+        ]
+        .into_iter()
+        .filter(|(_, a)| *a > 0.)
     }
+}
+
+/// A continuous contrast ramp along the amplitude edges. No per-label fills.
+pub(super) fn edges(cross: f32, unit: f32) -> impl Iterator<Item = (Range<f32>, f32)> {
+    // Align the contrast bands to device rows so they meet without seams
+    // at fractional Windows scales.
+    let depth = unit.min(cross / 62.);
+    (0..=9).flat_map(move |i| {
+        let start = if i == 0 {
+            0.
+        } else {
+            ((i + 7) as f32 * depth).round()
+        };
+        let end = ((i + 8) as f32 * depth).round();
+        let t = i as f32 / 10.;
+        let alpha = 0.81 * (1. - t * t * (3. - 2. * t));
+        [(start..end, alpha), (cross - end..cross - start, alpha)]
+    })
 }
 
 fn place(lines: &mut Vec<Division>, line: Division, scale: f32) {
@@ -157,110 +199,47 @@ impl GridStyle {
             && self.ink == other.ink
             && self.background == other.background
     }
-    pub(super) fn divisions(
-        &self,
-        view: waveform::OrientedView,
-        first: f64,
-        scale: f32,
-    ) -> Vec<Division> {
-        let visible = waveform::inspection::visible_frames(&view.view, first);
-        let mut lines = Vec::new();
-        let origin = self.reference.and_then(|f| self.grid.origin(f));
-        for chapter in self.grid.tracks.values() {
-            let Some(grid) = chapter.data.timeline() else {
-                continue;
-            };
-            let bounds = chapter.data.extent();
-            let left = Frame(visible.start.max(bounds.start.0));
-            let right = Frame(visible.end.min(bounds.end.0));
-            if left >= right {
-                continue;
-            }
-            let dp = view.view.pixels_per_second / grid.sample_rate() as f64 / scale as f64;
-            let mut add = |frame: Frame, mark: Mark, alpha: f32, label: Option<(i64, f32)>| {
-                if alpha <= 0. || frame < left || frame >= right {
-                    return;
-                }
-                let [x, y] = view.marker_point(first, frame.0, 0.);
-                let stem = if view.axis.vertical() { y } else { x } as f32;
-                place(
-                    &mut lines,
-                    Division {
-                        stem,
-                        mark,
-                        alpha,
-                        label,
-                    },
-                    scale,
-                );
-            };
-            // Include the predecessor for subdivisions at close zoom.
-            let from = grid.neighbor(left, false, false).unwrap_or(left);
-            for (section, s, r) in grid.visible(from..right) {
-                let b = s.beats();
-                let group = chapter.groups[section];
-                let reference = origin.filter(|&(id, _)| id == group);
-                let support = &self.grid.support[group];
-                let projected = ((support.end.0 - support.start.0) as f64 * dp) as f32;
-                for beat in r {
-                    let i = beat.min(b.len() - 2);
-                    let spacing = ((b[i + 1].0 - b[i].0) as f64 * dp) as f32;
-                    if let Some(bar) = s.bar(beat).filter(|b| b.pulse == 1) {
-                        let delta = bar.number as i64 - reference.map_or(1, |(_, n)| n);
-                        let rank = delta.trailing_zeros().min(24);
-                        let pulses = s.meter().unwrap().pulses as usize;
-                        // Dyadic display grouping, anchored to musical coordinates.
-                        // A division fades in where its own neighborhood opens up.
-                        let stride = pulses << rank;
-                        let lo = beat.saturating_sub(stride);
-                        let hi = (beat + stride).min(b.len() - 1);
-                        let space = ((b[hi].0 - b[lo].0) as f64 * dp * stride as f64
-                            / (hi - lo) as f64) as f32;
-                        // Bar one has no coarser parent. Don't let a succession
-                        // of disconnected fragments become full-height stripes.
-                        let space = if reference.is_some() && delta == 0 {
-                            space
-                        } else {
-                            space.min(projected)
-                        };
-                        let label = (self.reference.is_none() || reference.is_some())
-                            .then(|| (number(delta), space));
-                        add(b[beat], Mark::Bar(rank), 0.72 * fade(space, 32.), label);
-                    } else {
-                        add(b[beat], Mark::Beat, 0.86 * fade(spacing, 14.), None);
-                    }
-                    if spacing > 32. && beat + 1 < b.len() {
-                        for numerator in 1..4 {
-                            let (mark, alpha) = if numerator == 2 {
-                                (Mark::Half, 0.74 * fade(spacing * 0.5, 16.))
-                            } else {
-                                (Mark::Quarter, 0.6 * fade(spacing * 0.25, 18.))
-                            };
-                            if alpha > 0.
-                                && let Some(f) = grid.frame(Position {
-                                    section,
-                                    beat,
-                                    numerator,
-                                    denominator: 4,
-                                })
-                            {
-                                add(f, mark, alpha, None);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        lines
+}
+
+pub(super) const NUMERAL: f32 = 11.;
+
+/// Measured in device pixels. Digits occupy tabular cells. The minus has
+/// its own advance and does not change the gap to the bar.
+#[derive(Clone, Copy)]
+pub(super) struct Metrics {
+    pub digit: f32,
+    pub minus: f32,
+    pub height: f32,
+}
+
+impl Metrics {
+    fn width(self, n: i64) -> f32 {
+        (n.unsigned_abs().ilog10() + 1) as f32 * self.digit + if n < 0 { self.minus } else { 0. }
+    }
+
+    pub fn reach(self, vertical: bool, unit: f32, digits: u32) -> f32 {
+        (if vertical {
+            self.height
+        } else {
+            self.digit * digits as f32 + self.minus
+        }) + 6. * unit
     }
 }
 
-pub(super) const NUMERAL: f32 = 12.;
-
 pub(super) struct Label {
     pub rect: gpui_kit::Bounds<f32>,
-    pub text: String,
+    pub number: i64,
     pub alpha: f32,
+}
+
+impl Label {
+    pub fn text(&self) -> String {
+        if self.number < 0 {
+            format!("−{}", self.number.unsigned_abs())
+        } else {
+            self.number.to_string()
+        }
+    }
 }
 
 pub(super) fn labels<'a>(
@@ -269,8 +248,7 @@ pub(super) fn labels<'a>(
     axis: waveform::TimeAxis,
     [width, height]: [f32; 2],
     unit: f32,
-    digit: f32,
-    line_height: f32,
+    metrics: Metrics,
 ) -> impl Iterator<Item = Label> + 'a {
     use gpui_kit::{Bounds, point, size};
     let lane = Bounds::new(point(0., 0.), size(width, height));
@@ -281,33 +259,46 @@ pub(super) fn labels<'a>(
         (width, height)
     };
     let direction = if axis.reversed() { -1. } else { 1. };
-    let mut occupied = f32::NEG_INFINITY;
-    lines.iter().filter_map(move |d| {
-        let (number, space) = d.label?;
-        let digits = number.unsigned_abs().ilog10() + 1 + u32::from(number < 0);
-        let w = digits as f32 * digit + 5. * unit;
-        let h = line_height + unit;
+    let reach = metrics.reach(vertical, unit, 11);
+    let measure = move |d: &Division| {
+        let number = d.label?;
+        let (w, h) = (metrics.width(number), metrics.height);
         let (length, depth) = if vertical { (h, w) } else { (w, h) };
-        let alpha = fade(space, (length / unit + 10.).max(32.));
-        if alpha <= 0. || cross < depth + 12. * unit {
+        let alpha = fade(d.space, (length / unit + 12.).max(39.)) * d.alpha;
+        if alpha <= 0. || cross < depth + 6. * unit {
             return None;
         }
-        let start = direction * d.stem + 2. * unit;
+        let start = direction * d.stem + 1.5 * unit;
         let end = start + length;
         let (near, far) = if direction < 0. {
             (-end, -start)
         } else {
             (start, end)
         };
-        if near < 0. || far > along || start < occupied {
-            return None;
-        }
         let pos = if vertical {
             point(unit, near)
         } else {
-            point(near, unit)
+            point(near, 0.)
         };
         let rect = Bounds::new(pos, size(w, h));
+        Some((
+            Label {
+                rect,
+                number,
+                alpha,
+            },
+            near,
+            far,
+        ))
+    };
+    lines.iter().enumerate().filter_map(move |(i, d)| {
+        let (mut label, near, far) = measure(d)?;
+        // Test intersection only. Never clamp the text origin or change
+        // collision priority when a neighbor crosses the clip.
+        if far <= 0. || near >= along {
+            return None;
+        }
+        let rect = label.rect;
         if cues.iter().any(|cue| {
             let f = super::flag_bounds(lane, cue.stem, axis, cue.number, cue.lane, unit);
             (near - unit..far + unit).contains(&cue.stem)
@@ -318,12 +309,20 @@ pub(super) fn labels<'a>(
         }) {
             return None;
         }
-        occupied = end + 3. * unit;
-        Some(Label {
-            rect,
-            text: number.to_string().replace('-', "−"),
-            alpha,
-        })
+        let close = |n: &&Division| (n.stem - d.stem).abs() <= reach;
+        for n in lines[..i]
+            .iter()
+            .rev()
+            .take_while(close)
+            .chain(lines[i + 1..].iter().take_while(close))
+        {
+            if (n.mark, -direction * n.stem) > (d.mark, -direction * d.stem)
+                && let Some((_, a, b)) = measure(n)
+            {
+                label.alpha *= fade((a - far).max(near - b) / unit, 3.);
+            }
+        }
+        (label.alpha > 0.).then_some(label)
     })
 }
 
@@ -341,6 +340,7 @@ mod tests {
         Division {
             stem,
             mark,
+            space: 120.,
             alpha: 1.,
             label: None,
         }
@@ -380,16 +380,16 @@ mod tests {
         for cross in [32., 72., 240.] {
             let mut last = 0.;
             for mark in [Mark::Quarter, Mark::Half, Mark::Beat] {
-                let spans: Vec<_> = division(0., mark).strokes(cross, 1.5).collect();
+                let spans: Vec<_> = division(0., mark)
+                    .strokes(cross, 1.5)
+                    .map(|p| p.0)
+                    .collect();
                 assert_eq!(spans.len(), 2);
                 assert!(spans[0].end > last && spans[0].end < cross / 4.);
                 assert_eq!(spans[1], cross - spans[0].end..cross);
                 last = spans[0].end;
             }
-            assert_eq!(
-                division(0., Mark::Bar(2)).strokes(cross, 1.).next(),
-                Some(0.0..cross)
-            );
+            assert_eq!(division(0., Mark::Bar(2)).strokes(cross, 1.).count(), 3);
         }
     }
 
@@ -400,12 +400,24 @@ mod tests {
                 let dims = [240. * unit, 240. * unit];
                 let stem = 120. * unit;
                 let mut line = division(stem, Mark::Bar(0));
-                line.label = Some((-103, 90.));
+                line.label = Some(-103);
+                line.space = 90.;
                 let lines = [line];
-                let r = labels(&lines, &[], axis, dims, unit, 7. * unit, 16. * unit)
-                    .next()
-                    .unwrap()
-                    .rect;
+                let r = labels(
+                    &lines,
+                    &[],
+                    axis,
+                    dims,
+                    unit,
+                    Metrics {
+                        digit: 7. * unit,
+                        minus: 8. * unit,
+                        height: 16. * unit,
+                    },
+                )
+                .next()
+                .unwrap()
+                .rect;
                 let (lo, hi) = if axis.vertical() {
                     (r.top(), r.bottom())
                 } else {
@@ -423,20 +435,103 @@ mod tests {
                     lane: 0,
                 };
                 assert!(
-                    labels(&lines, &[cue], axis, dims, unit, 7. * unit, 16. * unit)
-                        .next()
-                        .is_none()
+                    labels(
+                        &lines,
+                        &[cue],
+                        axis,
+                        dims,
+                        unit,
+                        Metrics {
+                            digit: 7. * unit,
+                            minus: 8. * unit,
+                            height: 16. * unit
+                        }
+                    )
+                    .next()
+                    .is_none()
                 );
                 let mut lines = lines;
-                lines[0].label = Some((-103, 35.));
+                lines[0].space = 35.;
                 if !axis.vertical() {
                     assert!(
-                        labels(&lines, &[], axis, dims, unit, 7. * unit, 16. * unit)
-                            .next()
-                            .is_none()
+                        labels(
+                            &lines,
+                            &[],
+                            axis,
+                            dims,
+                            unit,
+                            Metrics {
+                                digit: 7. * unit,
+                                minus: 8. * unit,
+                                height: 16. * unit
+                            }
+                        )
+                        .next()
+                        .is_none()
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn label_origin_is_rigid_through_both_edges() {
+        for axis in [Right, Left, Down, Up] {
+            for unit in [1., 1.25, 1.5, 2.] {
+                let metrics = Metrics {
+                    digit: 6. * unit,
+                    minus: 7. * unit,
+                    height: 14. * unit,
+                };
+                let length = if axis.vertical() {
+                    metrics.height
+                } else {
+                    metrics.width(-103)
+                };
+                let extent = 240. * unit;
+                for sample in -140..=1000 {
+                    let t = sample as f32 * unit / 4.;
+                    let stem = if axis.reversed() { extent - t } else { t };
+                    let mut line = division(stem, Mark::Bar(1));
+                    line.label = Some(-103);
+                    let lines = [line];
+                    let label = labels(&lines, &[], axis, [extent; 2], unit, metrics).next();
+                    let expected = t + 1.5 * unit;
+                    assert_eq!(label.is_some(), expected < extent && expected + length > 0.);
+                    if let Some(l) = label {
+                        let offset = match axis {
+                            Right => l.rect.left(),
+                            Left => extent - l.rect.right(),
+                            Down => l.rect.top(),
+                            Up => extent - l.rect.bottom(),
+                        };
+                        assert!((offset - expected).abs() < 0.001);
+                        assert_eq!(l.number, -103);
+                        assert_eq!(l.alpha, 1.);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn higher_rank_wins_even_when_its_own_text_is_offscreen() {
+        let metrics = Metrics {
+            digit: 7.,
+            minus: 8.,
+            height: 14.,
+        };
+        for offset in [-21., 0., 75., 186., 197.] {
+            let mut first = division(offset, Mark::Bar(0));
+            first.label = Some(-100);
+            let mut second = division(offset + 15., Mark::Bar(3));
+            second.label = Some(9);
+            let pair = [first, second];
+            let out: Vec<_> = labels(&pair, &[], Right, [200., 80.], 1., metrics)
+                .map(|l| l.number)
+                .collect();
+            assert!(!out.contains(&-100));
+            assert_eq!(out.contains(&9), offset < 183.5);
         }
     }
 

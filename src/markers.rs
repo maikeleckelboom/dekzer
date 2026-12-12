@@ -68,6 +68,7 @@ impl Overlay {
         view: waveform::OrientedView,
         first: f64,
         scale: f32,
+        reach: f32,
     ) -> Vec<Placed> {
         let rows = self.rows();
         if rows.is_empty() || !first.is_finite() {
@@ -107,7 +108,7 @@ impl Overlay {
                     .zip(stack)
                     .filter(|((m, n), _)| {
                         let extent = (flag_extent(*n, vertical)[0] + 2.) * scale;
-                        (-extent..=length + 2. * scale).contains(&time(m))
+                        (-extent - reach..=length + 2. * scale + reach).contains(&time(m))
                     })
                     .map(|((m, number), lane)| Placed {
                         stem: stem(m),
@@ -132,7 +133,7 @@ impl Overlay {
     ) {
         let scale = window.scale_factor();
         let axis = view.axis;
-        let placed = self.placed(style, view, first, scale);
+
         let along = |stem: f32| {
             px(stem / scale)
                 + if axis.vertical() {
@@ -142,32 +143,8 @@ impl Overlay {
                 }
         };
         window.with_content_mask(Some(ContentMask { bounds }), |w| {
+            let placed;
             if let Some(grid) = &self.grid {
-                let lines = grid.divisions(view, first, scale);
-                for d in &lines {
-                    let at = along(d.stem);
-                    let hair = px(d.width(1.));
-                    let cross = if axis.vertical() {
-                        bounds.size.width
-                    } else {
-                        bounds.size.height
-                    };
-                    for span in d.strokes(f32::from(cross), 1.) {
-                        let len = px(span.end - span.start);
-                        let rect = if axis.vertical() {
-                            Bounds::new(
-                                point(bounds.left() + px(span.start), at - hair / 2.),
-                                size(len, hair),
-                            )
-                        } else {
-                            Bounds::new(
-                                point(at - hair / 2., bounds.top() + px(span.start)),
-                                size(hair, len),
-                            )
-                        };
-                        w.paint_quad(fill(rect, Hsla::from(grid.ink).opacity(d.alpha)));
-                    }
-                }
                 let font = Font {
                     weight: FontWeight::SEMIBOLD,
                     ..font(crate::ui::theme::interface_font())
@@ -188,18 +165,58 @@ impl Overlay {
                 let digit = metrics
                     .text
                     .char_indices()
+                    .take(10)
                     .map(|(i, c)| metrics.x_for_index(i + c.len_utf8()) - metrics.x_for_index(i))
                     .fold(px(0.), Pixels::max);
                 let dimensions = view.surface_size().map(|n| n as f32);
-                for l in grid::labels(
-                    &lines,
-                    &placed,
-                    axis,
-                    dimensions,
-                    scale,
-                    f32::from(digit) * scale,
-                    f32::from(metrics.ascent + metrics.descent.abs()) * scale,
-                ) {
+                let m = grid::Metrics {
+                    digit: f32::from(digit) * scale,
+                    minus: f32::from(metrics.width - metrics.x_for_index(10)) * scale,
+                    height: f32::from(metrics.ascent + metrics.descent.abs()) * scale,
+                };
+                let reach = m.reach(axis.vertical(), scale, grid.grid.digits);
+                let lines = grid.divisions(view, first, scale, reach);
+                let cross = if axis.vertical() {
+                    bounds.size.width
+                } else {
+                    bounds.size.height
+                };
+                let strip = |span: std::ops::Range<f32>, at, hair: Pixels| {
+                    let len = px(span.end - span.start);
+                    if axis.vertical() {
+                        Bounds::new(
+                            point(bounds.left() + px(span.start), at - hair / 2.),
+                            size(len, hair),
+                        )
+                    } else {
+                        Bounds::new(
+                            point(at - hair / 2., bounds.top() + px(span.start)),
+                            size(hair, len),
+                        )
+                    }
+                };
+                let length = px(view.view.width as f32 / scale);
+                for (span, alpha) in grid::edges(f32::from(cross) * scale, scale) {
+                    let span = span.start / scale..span.end / scale;
+                    w.paint_quad(fill(
+                        strip(span, along(0.) + length / 2., length),
+                        Hsla::from(grid.background).opacity(alpha),
+                    ));
+                }
+                for end in [0., f32::from(cross) - 1. / scale] {
+                    w.paint_quad(fill(
+                        strip(end..end + 1. / scale, along(0.) + length / 2., length),
+                        Hsla::from(grid.ink).opacity(0.13),
+                    ));
+                }
+                for d in &lines {
+                    for (span, alpha) in d.strokes(f32::from(cross), 1.) {
+                        let rect = strip(span, along(d.stem), px(d.width(1.)));
+                        w.paint_quad(fill(rect, Hsla::from(grid.ink).opacity(alpha)));
+                    }
+                }
+                placed = self.placed(style, view, first, scale, reach);
+                for l in grid::labels(&lines, &placed, axis, dimensions, scale, m) {
                     let rect = Bounds::new(
                         bounds.origin + point(px(l.rect.left() / scale), px(l.rect.top() / scale)),
                         size(
@@ -207,11 +224,7 @@ impl Overlay {
                             px(l.rect.size.height / scale),
                         ),
                     );
-                    w.paint_quad(fill(
-                        rect,
-                        Hsla::from(grid.background).opacity(l.alpha * 0.83),
-                    ));
-                    let text = shape(w, l.text.into(), l.alpha);
+                    let text = shape(w, l.text().into(), l.alpha);
                     let _ = text.paint(
                         rect.origin,
                         rect.size.height,
@@ -221,6 +234,8 @@ impl Overlay {
                         cx,
                     );
                 }
+            } else {
+                placed = self.placed(style, view, first, scale, 0.);
             }
             for cue in &placed {
                 paint_cue(bounds, along(cue.stem), axis, style, cue.color, w);

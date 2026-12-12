@@ -235,7 +235,8 @@ impl Waveform {
                                         Err(e) => failures.push((i, e.to_string())),
                                     }
                                 }
-                                Ok((Arc::new(Grid::new(run, tracks)), watch, failures))
+                                let frames = program.segments[run.start].source.frames;
+                                Ok((Arc::new(Grid::new(run, tracks, frames)), watch, failures))
                             })
                         })
                         .await;
