@@ -2,12 +2,15 @@
 //! Only output activation and the analysis worker access the consumer mutex.
 use media_core::StereoFrame;
 use rtrb::{Consumer, Producer, RingBuffer};
-use std::sync::{
-    Arc, Mutex,
-    atomic::{
-        AtomicU64, AtomicUsize,
-        Ordering::{AcqRel, Acquire, Relaxed, Release},
+use std::{
+    sync::{
+        Arc, Mutex,
+        atomic::{
+            AtomicU64, AtomicUsize,
+            Ordering::{AcqRel, Acquire, Relaxed, Release},
+        },
     },
+    time::{Duration, Instant},
 };
 
 pub const BLOCK: usize = 128;
@@ -17,6 +20,10 @@ pub struct Block {
     pub epoch: u64,
     pub start: u64,
     pub rate: u32,
+    /// When the block's first frame is heard, on the clock the playhead
+    /// uses: the render callback's start plus the frame's offset in its
+    /// buffer. Later frames follow at the sample rate.
+    pub heard: Instant,
     pub frames: [StereoFrame; BLOCK],
 }
 
@@ -54,6 +61,7 @@ impl Capture {
             next: 0,
             partial: [StereoFrame::ZERO; BLOCK],
             filled: 0,
+            heard: None,
         }
     }
     pub fn subscribe(self: &Arc<Self>) -> Demand {
@@ -96,10 +104,18 @@ pub struct Writer {
     next: u64,
     partial: [StereoFrame; BLOCK],
     filled: usize,
+    heard: Option<Instant>,
 }
 
 impl Writer {
-    pub fn observe(&mut self, capture: &Capture, rate: u32, mut frames: &[StereoFrame]) {
+    /// `heard` is when the first of `frames` is heard.
+    pub fn observe(
+        &mut self,
+        capture: &Capture,
+        rate: u32,
+        heard: Instant,
+        mut frames: &[StereoFrame],
+    ) {
         if !capture.has_demand() {
             return;
         }
@@ -108,10 +124,17 @@ impl Writer {
             self.filled = 0;
             self.epoch = epoch;
         }
+        let mut offset = 0;
         while !frames.is_empty() {
             let n = frames.len().min(BLOCK - self.filled);
+            if self.filled == 0 {
+                // Integer nanoseconds: no float formatting or allocation here.
+                let nanos = offset as u64 * 1_000_000_000 / u64::from(rate.max(1));
+                self.heard = Some(heard + Duration::from_nanos(nanos));
+            }
             self.partial[self.filled..self.filled + n].copy_from_slice(&frames[..n]);
             frames = &frames[n..];
+            offset += n;
             self.filled += n;
             if self.filled == BLOCK {
                 let accepted = self
@@ -120,6 +143,7 @@ impl Writer {
                         epoch,
                         start: self.next,
                         rate,
+                        heard: self.heard.unwrap_or(heard),
                         frames: self.partial,
                     })
                     .is_ok();
@@ -147,11 +171,11 @@ mod tests {
         let capture = Arc::new(Capture::default());
         let mut writer = capture.writer();
         let chunk = [StereoFrame::new(0.25, -0.75); BLOCK];
-        writer.observe(&capture, 48000, &chunk);
+        writer.observe(&capture, 48000, Instant::now(), &chunk);
         assert_eq!(capture.drain(|_| panic!()), 0);
         let first = capture.subscribe();
         for _ in 0..SLOTS + 3 {
-            writer.observe(&capture, 48000, &chunk);
+            writer.observe(&capture, 48000, Instant::now(), &chunk);
         }
         let mut count = 0;
         let end = capture.drain(|b| {
@@ -164,10 +188,10 @@ mod tests {
         let epoch = capture.epoch();
         let second = capture.subscribe();
         drop(first);
-        writer.observe(&capture, 48000, &chunk[..9]);
+        writer.observe(&capture, 48000, Instant::now(), &chunk[..9]);
         assert_eq!(capture.epoch(), epoch);
         capture.reset();
-        writer.observe(&capture, 96000, &[StereoFrame::ZERO; BLOCK]);
+        writer.observe(&capture, 96000, Instant::now(), &[StereoFrame::ZERO; BLOCK]);
         let mut seen = false;
         capture.drain(|b| {
             seen = true;
@@ -185,7 +209,12 @@ mod tests {
         let capture = Arc::new(Capture::default());
         let demand = capture.subscribe();
         let mut old = capture.writer();
-        old.observe(&capture, 48000, &[StereoFrame::ZERO; BLOCK * 2]);
+        old.observe(
+            &capture,
+            48000,
+            Instant::now(),
+            &[StereoFrame::ZERO; BLOCK * 2],
+        );
         assert_eq!(capture.position(), (BLOCK * 2) as u64);
         drop(old);
         std::thread::scope(|scope| {
@@ -207,10 +236,40 @@ mod tests {
             let mut new = capture.writer();
             capture.reset();
             assert_eq!(capture.position(), 0);
-            new.observe(&capture, 96000, &[StereoFrame::ZERO; BLOCK]);
+            new.observe(&capture, 96000, Instant::now(), &[StereoFrame::ZERO; BLOCK]);
             release.send(()).unwrap();
         });
         capture.drain(|b| assert_eq!((b.start, b.rate, b.epoch), (0, 96000, capture.epoch())));
         drop(demand);
+    }
+    #[test]
+    fn blocks_carry_when_their_first_frame_is_heard_across_callbacks() {
+        let capture = Arc::new(Capture::default());
+        let _demand = capture.subscribe();
+        let mut writer = capture.writer();
+        let callback = Instant::now();
+        // 200 frames: one full block, then 72 frames of the next.
+        writer.observe(
+            &capture,
+            48000,
+            callback,
+            &[StereoFrame::new(0.5, 0.5); 200],
+        );
+        let later = callback + Duration::from_millis(10);
+        writer.observe(&capture, 48000, later, &[StereoFrame::new(0.5, 0.5); 200]);
+        let mut heard = vec![];
+        capture.drain(|b| heard.push((b.start, b.heard)));
+        assert_eq!(heard.len(), 3);
+        assert_eq!(heard[0], (0, callback));
+        // The second block began 128 frames into the first callback.
+        assert_eq!(
+            heard[1].1 - callback,
+            Duration::from_nanos(128 * 1_000_000_000 / 48000)
+        );
+        // The third began 56 frames into the second callback.
+        assert_eq!(
+            heard[2].1 - later,
+            Duration::from_nanos(56 * 1_000_000_000 / 48000)
+        );
     }
 }

@@ -57,31 +57,11 @@ fn spectral_rows_are_frequency_and_sine_peak_calibrated_in_both_scales() {
 fn every_hop_survives_a_slow_consumer_and_frozen_tiles_stay_immutable() {
     let rate = 48000;
     let mut streams = Streams::default();
-    let request = Request::Spectral(Default::default());
+    let request = Request::default();
     let (send, a) = async_channel::bounded(1);
     let (other, b) = async_channel::bounded(1);
-    streams.add(
-        1,
-        request,
-        Delivery {
-            refresh_rate: RefreshRate::Slow,
-
-            field_side: 0,
-        },
-        send,
-        0,
-    );
-    streams.add(
-        2,
-        request,
-        Delivery {
-            refresh_rate: RefreshRate::Fast,
-
-            field_side: 0,
-        },
-        other,
-        0,
-    );
+    streams.add(1, request, RefreshRate::Slow, send, 0);
+    streams.add(2, request, RefreshRate::Fast, other, 0);
     let mut history = History::new();
     let mut plans = HashMap::new();
     let n = spectral::WindowLength::Balanced.len(rate);
@@ -103,6 +83,7 @@ fn every_hop_survives_a_slow_consumer_and_frozen_tiles_stay_immutable() {
                 epoch,
                 rate,
                 start: i as u64,
+                heard: std::time::Instant::now(),
                 frames: pcm,
             });
             if h.continuity != continuity {
@@ -115,9 +96,7 @@ fn every_hop_survives_a_slow_consumer_and_frozen_tiles_stay_immutable() {
     streams.publish(&history, true, 0);
     let frozen = a.try_recv().unwrap().unwrap();
     assert!(Arc::ptr_eq(&frozen, &b.try_recv().unwrap().unwrap()));
-    let Payload::Spectral(ring) = &frozen.data else {
-        panic!()
-    };
+    let ring = &frozen.data;
     assert_eq!(ring.tiles[0].center, n as u64 / 2);
     assert_eq!(ring.hop, hop as u64);
     assert_eq!(
@@ -134,7 +113,7 @@ fn every_hop_survives_a_slow_consumer_and_frozen_tiles_stay_immutable() {
     streams.publish(&history, true, 4);
     assert_eq!(ring.end, frozen_end);
     let live = b.try_recv().unwrap().unwrap();
-    assert!(matches!(&live.data,Payload::Spectral(r) if r.end>frozen_end));
+    assert!(live.data.end > frozen_end);
     // An overflow, a replacement device starting at zero and a rate-only
     // change in a contiguous sequence each need a complete fresh window.
     for (start, epoch, rate) in [(32 * n, 1, 48000), (0, 2, 96000), (2 * n, 2, 44100)] {
@@ -153,8 +132,11 @@ fn every_hop_survives_a_slow_consumer_and_frozen_tiles_stay_immutable() {
         streams.publish(&history, true, 12);
         let fresh = b.try_recv().unwrap().unwrap();
         assert_eq!(fresh.rate, rate);
+        let r = &fresh.data;
         assert!(
-            matches!(&fresh.data,Payload::Spectral(r) if r.tiles.len()==1 && r.tiles[0].columns.len()==1 && r.tiles[0].center==(start+n/2) as u64)
+            r.tiles.len() == 1
+                && r.tiles[0].columns.len() == 1
+                && r.tiles[0].center == (start + n / 2) as u64
         );
     }
     streams.remove(2);
@@ -177,92 +159,6 @@ fn history_evicts_at_sixty_audio_seconds_and_keeps_frozen_tail() {
 }
 
 #[test]
-fn paired_geometry_and_density_match_phase_balance_and_silence() {
-    for (l, r, x, y) in [
-        (1., 1., 0., 1.),
-        (1., -1., 1., 0.),
-        (1., 0., 0.5, 0.5),
-        (0., 1., -0.5, 0.5),
-    ] {
-        let f = StereoFrame::new(l, r);
-        assert_eq!(field::Axes::XY.coordinates(f), (l, r));
-        assert_eq!(field::Axes::MidSide.coordinates(f), (x, y));
-        let mut g = field::Field::new(Default::default(), 48000, 1441);
-        let block = [f; BLOCK];
-        g.push(&block);
-        let reading = g.reading(1441);
-        let k = (reading.side - 2) as f32 * 0.5;
-        let raster = &reading.bands[0];
-        let [left, top, right, _] = raster.bounds;
-        let width = right - left;
-        for (i, _) in raster.intensity.iter().enumerate().filter(|(_, v)| **v > 0) {
-            let column = (left + i % width) as f32;
-            let row = (top + i / width) as f32;
-            assert!(
-                (column - ((1. + x) * k + 0.5)).abs() <= 1.
-                    && (row - ((1. - y) * k + 0.5)).abs() <= 1.
-            );
-        }
-        assert!(raster.intensity.iter().any(|v| *v > 0));
-        for _ in 0..2000 {
-            g.push(&[StereoFrame::ZERO; BLOCK]);
-        }
-        let silent = g.reading(1441);
-        assert!(g.settled && silent.bands.is_empty());
-    }
-    let mut g = field::Field::new(Default::default(), 48000, 1441);
-    let mut fixtures = Vec::new();
-    for i in 0..8192 {
-        fixtures.push(StereoFrame::new(
-            (i as f32 * 0.037).sin(),
-            (i as f32 * 0.113).cos(),
-        ));
-    }
-    for block in fixtures.chunks(BLOCK) {
-        g.push(block);
-    }
-    let reading = g.reading(1441);
-    assert!(
-        reading
-            .bands
-            .iter()
-            .flat_map(|b| &b.intensity)
-            .filter(|&&v| v > 0)
-            .count()
-            > 5000
-    );
-}
-
-#[test]
-fn stereo_field_resolves_sub_cell_detail_when_the_plot_grows() {
-    let first = StereoFrame::new(0.5, 0.5);
-    let second = StereoFrame::new(0.505, 0.505);
-    let mut field = field::Field::new(Default::default(), 48000, 1441);
-    field.push(&[first; BLOCK]);
-    field.push(&[second; BLOCK]);
-    let occupied_rows = |side| {
-        field
-            .reading(side)
-            .bands
-            .into_iter()
-            .flat_map(|raster| {
-                let [left, top, right, _] = raster.bounds;
-                raster
-                    .intensity
-                    .chunks_exact(right - left)
-                    .enumerate()
-                    .filter_map(|(row, values)| values.iter().any(|&v| v > 0).then_some(row + top))
-                    .collect::<Vec<_>>()
-            })
-            .collect::<Vec<_>>()
-    };
-    let compact = occupied_rows(256);
-    assert!(compact.windows(2).all(|rows| rows[1] - rows[0] == 1));
-    let full = occupied_rows(1440);
-    assert!(full.windows(2).any(|rows| rows[1] - rows[0] > 1));
-}
-
-#[test]
 fn independent_dock_settings_round_trip_with_partial_records() {
     let mut a = spectral::Settings::default();
     let b = a;
@@ -274,8 +170,16 @@ fn independent_dock_settings_round_trip_with_partial_records() {
         a
     );
     assert_ne!(a, b);
-    let f: field::Settings = serde_json::from_str(r#"{"axes":"XY","statistics":false}"#).unwrap();
-    assert_eq!(f.analysis.axes, field::Axes::XY);
-    assert!(serde_json::to_value(f).unwrap().get("statistics").is_none());
-    assert_eq!(f.refresh_rate, RefreshRate::Normal);
+    // Fields from earlier releases and malformed values read as defaults
+    // without resetting their neighbors.
+    let f: field::Settings = serde_json::from_str(
+        r#"{"axes":"XY","statistics":false,"refresh_rate":"Fast","persistence":7,"gain":"Quad"}"#,
+    )
+    .unwrap();
+    assert_eq!(f.axes, field::Axes::XY);
+    assert_eq!(f.gain, field::Gain::Quad);
+    assert_eq!(f.persistence, field::Persistence::default());
+    let saved = serde_json::to_value(f).unwrap();
+    assert!(saved.get("statistics").is_none() && saved.get("refresh_rate").is_none());
+    assert_eq!(serde_json::from_value::<field::Settings>(saved).unwrap(), f);
 }

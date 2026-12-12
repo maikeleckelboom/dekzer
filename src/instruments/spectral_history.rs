@@ -7,13 +7,13 @@ use std::{collections::VecDeque, sync::Arc};
 pub const ROWS: usize = 256;
 pub const TILE: usize = 32;
 
-choices!(View { Heatmap => "Spectrogram", Waterfall => "Waterfall" });
-choices!(Mapping { Log => "Logarithmic", Linear => "Linear" });
-choices!(WindowLength { Balanced => "Balanced · 43 ms", Short => "Transient · 21 ms", Long => "Tonal · 85 ms" });
-choices!(Span { Normal => "30 seconds", Short => "15 seconds", Long => "60 seconds" });
-choices!(Palette { Ember => "Ember", Marine => "Marine" });
-choices!(Floor { Normal => "−84 dBFS", Deep => "−108 dBFS", Focus => "−60 dBFS" });
-choices!(Ceiling { Full => "0 dBFS", Soft => "−12 dBFS", Quiet => "−24 dBFS" });
+choices!(View { #[default] Heatmap => "Spectrogram", Waterfall => "Waterfall" });
+choices!(Mapping { #[default] Log => "Logarithmic", Linear => "Linear" });
+choices!(WindowLength { Short => "Transient · 21 ms", #[default] Balanced => "Balanced · 43 ms", Long => "Tonal · 85 ms" });
+choices!(Span { Short => "15 seconds", #[default] Normal => "30 seconds", Long => "60 seconds" });
+choices!(Palette { #[default] Ember => "Ember", Marine => "Marine" });
+choices!(Floor { Focus => "−60 dBFS", #[default] Normal => "−84 dBFS", Deep => "−108 dBFS" });
+choices!(Ceiling { #[default] Full => "0 dBFS", Soft => "−12 dBFS", Quiet => "−24 dBFS" });
 impl Span {
     pub fn seconds(self) -> u32 {
         match self {

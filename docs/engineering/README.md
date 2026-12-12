@@ -7,6 +7,7 @@
 | Schema changes, admission, recovery | [Persistence](persistence.md) |
 | Native layout, keyboard interaction, presentation | [Design foundations](../design-foundations.md) and [dock patch](../../vendor/README.md) |
 | Waveform surfaces and Windows frame delivery | [Waveform Native](../waveform-native.md) |
+| Stereo Field representations, light, persistence and measures | [Stereo Field](stereo-field.md) |
 | Local gates, trusted CI, installation | [Windows development](../development-builds.md) and [working agreements](../../AGENTS.md) |
 
 ## Mission storage

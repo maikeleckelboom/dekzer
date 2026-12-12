@@ -33,6 +33,11 @@ pub struct WorkspaceState {
     /// The height of the player's overview waveform, apart from its
     /// controls, so the interface's density never changes it.
     pub overview_height: Option<f32>,
+    /// What the listener last chose in each type's settings, by type key.
+    /// New instances of the type start from it; each instance then keeps
+    /// its own settings in the layout.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub preferences: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
 /// A closed panel: its saved state, and the panels it was grouped with, so
@@ -230,6 +235,11 @@ mod tests {
                 active: Some(InstanceId(2)),
                 closed: vec![closed.clone()],
                 overview_height: Some(120.),
+                preferences: [(
+                    "dekzer.stereo-field".to_owned(),
+                    serde_json::json!({"axes": "Polar"}),
+                )]
+                .into(),
             },
             expanded: vec!["c:/music".into()],
             ..Default::default()
@@ -239,6 +249,7 @@ mod tests {
         assert_eq!(back.workspace.active, Some(InstanceId(2)));
         assert_eq!(back.workspace.closed, vec![closed]);
         assert_eq!(back.workspace.overview_height, Some(120.));
+        assert_eq!(back.workspace.preferences, p.workspace.preferences);
         assert_eq!(back.expanded, p.expanded);
         assert_eq!(back.output, p.output);
     }

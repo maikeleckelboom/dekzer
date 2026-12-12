@@ -56,7 +56,7 @@ use gpui_kit::{
 };
 use library_core::store::Scope;
 use skin::{Skin, SkinState, panel_of};
-use std::{collections::HashMap, path::PathBuf, rc::Rc, sync::Arc, time::Duration};
+use std::{cell::RefCell, collections::HashMap, path::PathBuf, rc::Rc, sync::Arc, time::Duration};
 
 gpui_kit::actions!(
     dekzer,
@@ -215,6 +215,18 @@ enum Place {
     Region(DockPlacement),
 }
 
+type Preferences = std::collections::BTreeMap<String, serde_json::Value>;
+
+/// A new instance without settings of its own starts from what the listener
+/// last chose for its type. Restored and reopened instances keep their own.
+fn seed(record: &mut PanelRecord, preference: Option<&serde_json::Value>) {
+    if record.state.is_null()
+        && let Some(preference) = preference
+    {
+        record.state = preference.clone();
+    }
+}
+
 /// A saved layout this build lays out, or `None` for one written with another
 /// version, which the default layout replaces.
 fn current_layout(layout: Option<DockAreaState>) -> Option<DockAreaState> {
@@ -245,6 +257,9 @@ pub struct Shell {
     drag_checkpoint: Option<(PanelId, NodeId, usize, recovery::Checkpoint)>,
     /// Recent closed instances, with their former group companions.
     closed: Arc<Vec<ClosedPanel>>,
+    /// What new instances of each type start with, by type key. Shared with
+    /// the layout's panel builders.
+    preferences: Rc<RefCell<Preferences>>,
     search: Entity<search::LibrarySearch>,
     /// Work the application does on its own, for the corner indicator.
     background: Entity<background::Background>,
@@ -362,11 +377,16 @@ impl Shell {
             files: files.clone(),
             router: router.clone(),
         };
+        let preferences = Rc::new(RefCell::new(std::mem::take(
+            &mut saved.workspace.preferences,
+        )));
         // Every kind can be rebuilt from a saved layout by its key.
         for kind in PanelKind::ALL {
             let services = services.clone();
+            let preferences = preferences.clone();
             register_panel(cx, kind.key(), move |context, window, cx| {
-                let record = PanelRecord::read(context.info());
+                let mut record = PanelRecord::read(context.info());
+                seed(&mut record, preferences.borrow().get(kind.key()));
                 let id = record.id.unwrap_or_else(|| InstanceId::fresh(|_| false));
                 let panel = cx.new(|cx| Panel::new(kind, id, &record, &services, window, cx));
                 Arc::new(panel)
@@ -583,6 +603,7 @@ impl Shell {
             settings: None,
             settings_return: None,
             closed: Arc::new(workspace.closed),
+            preferences,
             playing_artwork: None,
             overview_height: workspace
                 .overview_height
@@ -970,6 +991,12 @@ impl Shell {
                 if let Some(browser) = browser_of(&panel, cx) {
                     self.remember_browser(&browser, cx);
                 }
+                let p = panel.read(cx);
+                if let Some(preference) = p.content.preference(cx) {
+                    self.preferences
+                        .borrow_mut()
+                        .insert(p.kind.key().to_owned(), preference);
+                }
                 self.schedule_save(cx);
                 cx.notify();
             }
@@ -1010,6 +1037,7 @@ impl Shell {
             .filter(|id| !taken.contains(id))
             .unwrap_or_else(|| InstanceId::fresh(|id| taken.contains(&id)));
         record.id = Some(id);
+        seed(&mut record, self.preferences.borrow().get(kind.key()));
         let services = self.services.clone();
         cx.new(|cx| Panel::new(kind, id, &record, &services, window, cx))
     }
@@ -1501,6 +1529,7 @@ impl Shell {
                 active,
                 closed: self.closed.as_ref().clone(),
                 overview_height: Some(self.overview_height),
+                preferences: self.preferences.borrow().clone(),
             },
             table_layouts: Some(router.template.layouts.clone()),
             places: Some(files.places.state()),
@@ -2442,7 +2471,25 @@ impl Render for Shell {
 
 #[cfg(test)]
 mod tests {
-    use super::{LAYOUT_VERSION, current_layout};
+    use super::{LAYOUT_VERSION, PanelRecord, current_layout, seed};
+
+    #[test]
+    fn new_instances_start_from_the_last_chosen_settings() {
+        let preference = serde_json::json!({"axes": "Polar"});
+        let mut fresh = PanelRecord::default();
+        seed(&mut fresh, Some(&preference));
+        assert_eq!(fresh.state, preference);
+        let own = serde_json::json!({"axes": "XY"});
+        let mut restored = PanelRecord {
+            state: own.clone(),
+            ..Default::default()
+        };
+        seed(&mut restored, Some(&preference));
+        assert_eq!(restored.state, own);
+        let mut untouched = PanelRecord::default();
+        seed(&mut untouched, None);
+        assert!(untouched.state.is_null());
+    }
     use gpui_kit::component::dock::DockAreaState;
 
     #[test]

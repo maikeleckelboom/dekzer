@@ -592,7 +592,7 @@ fn master_levels_and_capture_follow_final_gain_clamp_and_endpoint_mapping() {
             let renderer = output.backend_mut().0.as_mut().unwrap();
             renderer.on_start_processing();
             renderer.process(&mut samples, channels);
-            tap.finish_buffer(&mut samples, channels, false);
+            tap.finish_buffer(&mut samples, channels, false, Instant::now());
         }
         let expected = if channels == 1 {
             [0.625; 2]
@@ -684,7 +684,7 @@ fn check_chapter_render(silent: bool) {
             break;
         }
         render(&mut output, &mut block);
-        tap.finish_buffer(&mut block, 2, silent);
+        tap.finish_buffer(&mut block, 2, silent, Instant::now());
         frames.extend_from_slice(block.as_chunks::<2>().0);
     }
     assert_eq!(voice.state(), PlaybackState::Stopped);

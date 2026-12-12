@@ -18,27 +18,48 @@ pub const BANDS: [(f32, f32, &str); 6] = [
 ];
 
 macro_rules! choices {
-    ($name:ident { $first:ident => $default:literal $(, $variant:ident => $label:literal)* }) => {
-        #[derive(Debug,Clone,Copy,Default,Eq,PartialEq,Hash,Serialize,Deserialize)]
-        pub enum $name { #[default] $first, $($variant),* }
+    ($name:ident { $($(#[$default:ident])? $variant:ident => $label:literal),+ $(,)? }) => {
+        #[derive(Debug, Clone, Copy, Default, Eq, PartialEq, Hash, serde::Serialize)]
+        pub enum $name { $($(#[$default])? $variant),+ }
         impl $name {
-            pub const ALL: &[Self] = &[Self::$first, $(Self::$variant),*];
+            /// Every choice, in the order menus list them.
+            pub const ALL: &[Self] = &[$(Self::$variant),+];
             pub fn label(self) -> &'static str {
-                match self { Self::$first => $default, $(Self::$variant => $label),* }
+                match self { $(Self::$variant => $label),+ }
+            }
+        }
+        impl<'de> serde::Deserialize<'de> for $name {
+            /// An unknown or malformed value reads as the default, so one
+            /// stale field never resets the rest of a panel's settings.
+            fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                let value = <serde_json::Value as serde::Deserialize>::deserialize(d)?;
+                Ok(match value.as_str() {
+                    $(Some(stringify!($variant)) => Self::$variant,)+
+                    _ => Self::default(),
+                })
             }
         }
     };
 }
+/// Reads a settings field, or its default when the stored value is malformed.
+pub(crate) fn lenient<'de, D, T>(d: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned + Default,
+{
+    let value = <serde_json::Value as serde::Deserialize>::deserialize(d)?;
+    Ok(serde_json::from_value(value).unwrap_or_default())
+}
 pub(crate) use choices;
-choices!(Mode { Stereo => "Stereo power", Left => "Left", Right => "Right", Mid => "Mid", Side => "Side" });
-choices!(Style { Trace => "Spectrum trace", Bands => "Band power" });
-choices!(Resolution { Standard => "Standard · 170 ms", Fast => "Fast · 85 ms", Fine => "Fine · 340 ms" });
-choices!(Smoothing { Raw => "None", Twelfth => "1/12 octave", Third => "1/3 octave" });
-choices!(Tilt { Flat => "Flat", Three => "+3 dB/oct", Six => "+6 dB/oct" });
-choices!(Hold { Short => "1 second", Off => "Off", Long => "2 seconds" });
-choices!(Release { Normal => "36 dB/s", Slow => "18 dB/s", Fast => "72 dB/s" });
-choices!(Range { Full => "20 Hz – 20 kHz", Bass => "20 Hz – 500 Hz" });
-choices!(RefreshRate { Normal => "30 Hz", Slow => "15 Hz", Fast => "60 Hz" });
+choices!(Mode { #[default] Stereo => "Stereo power", Left => "Left", Right => "Right", Mid => "Mid", Side => "Side" });
+choices!(Style { #[default] Trace => "Spectrum trace", Bands => "Band power" });
+choices!(Resolution { Fast => "Fast · 85 ms", #[default] Standard => "Standard · 170 ms", Fine => "Fine · 340 ms" });
+choices!(Smoothing { #[default] Raw => "None", Twelfth => "1/12 octave", Third => "1/3 octave" });
+choices!(Tilt { #[default] Flat => "Flat", Three => "+3 dB/oct", Six => "+6 dB/oct" });
+choices!(Hold { Off => "Off", #[default] Short => "1 second", Long => "2 seconds" });
+choices!(Release { Slow => "18 dB/s", #[default] Normal => "36 dB/s", Fast => "72 dB/s" });
+choices!(Range { #[default] Full => "20 Hz – 20 kHz", Bass => "20 Hz – 500 Hz" });
+choices!(RefreshRate { Slow => "15 Hz", #[default] Normal => "30 Hz", Fast => "60 Hz" });
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]

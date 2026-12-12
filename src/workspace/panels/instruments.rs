@@ -2,7 +2,7 @@ use super::{Content, Instances, Panel, PanelContent, PanelRequest, PanelSpec, Se
 use crate::{
     instruments::spectral_history as spec,
     instruments::spectrum::{Mode, Range, RefreshRate},
-    instruments::spectrum_worker::{Delivery, Request, Subscription as Feed},
+    instruments::spectrum_worker::Subscription as Feed,
     instruments::stereo_field as field,
     playback::player::{Player, PlayerEvent},
     ui::theme::materials,
@@ -45,23 +45,24 @@ enum Config {
     Spectral(spec::Settings),
     Field(field::Settings),
 }
+/// What the worker computes for a configuration. Panels whose analyses
+/// are equal share one stream; everything else is presentation.
+#[derive(Clone, Copy, PartialEq)]
+enum Analysis {
+    Spectral(spec::AnalysisConfig),
+    Field(field::Signal),
+}
 impl Config {
-    fn request(self) -> Request {
+    fn analysis(self) -> Analysis {
         match self {
-            Self::Spectral(s) => Request::Spectral(s.analysis),
-            Self::Field(s) => Request::Field(s.analysis),
+            Self::Spectral(s) => Analysis::Spectral(s.analysis),
+            Self::Field(s) => Analysis::Field(s.signal()),
         }
     }
-    fn delivery(self, field_side: usize) -> Delivery {
+    fn defaults(self) -> Self {
         match self {
-            Self::Spectral(s) => Delivery {
-                refresh_rate: s.refresh_rate,
-                field_side,
-            },
-            Self::Field(s) => Delivery {
-                refresh_rate: s.refresh_rate,
-                field_side,
-            },
+            Self::Spectral(_) => Self::Spectral(Default::default()),
+            Self::Field(_) => Self::Field(Default::default()),
         }
     }
     fn title(self) -> &'static str {
@@ -80,7 +81,7 @@ pub(crate) struct Instrument {
     presented: bool,
     visible: bool,
     frozen: bool,
-    stream: Option<(Feed, Task<()>)>,
+    stream: Option<(Feed, Option<Task<()>>)>,
 }
 impl EventEmitter<Changed> for Instrument {}
 impl Instrument {
@@ -96,13 +97,8 @@ impl Instrument {
             }
         })
         .detach();
-        let plot = cx.new(|cx| Plot::new(config, cx));
-        cx.subscribe(&plot, |s: &mut Self, _, &plot::FieldSize(side), _| {
-            if let Some((sub, _)) = &s.stream {
-                sub.set_delivery(s.config.delivery(side));
-            }
-        })
-        .detach();
+        let motion = s.wave_motion.clone();
+        let plot = cx.new(|cx| Plot::new(config, motion, cx));
         Self {
             player: s.player.clone(),
             plot,
@@ -116,22 +112,47 @@ impl Instrument {
     }
     fn sync(&mut self, cx: &mut Context<Self>) {
         let p = self.player.read(cx);
-        let active = self.presented && self.visible && p.status.output_advancing && !self.frozen;
+        let shown = self.presented && self.visible;
+        let active = shown && p.status.output_advancing && !self.frozen;
         if active == self.stream.is_some() {
             return;
         }
         if !active {
             self.stream = None;
-            if !self.frozen {
-                self.plot.update(cx, |plot, cx| plot.clear(cx));
-            }
+            self.plot.update(cx, |plot, cx| {
+                if !shown {
+                    // Off screen nothing is drawn, so nothing is held.
+                    plot.clear(cx);
+                } else if !self.frozen {
+                    match plot.config {
+                        // Deposited light fades at its own persistence.
+                        Config::Field(_) => plot.feed(None, cx),
+                        Config::Spectral(_) => plot.clear(cx),
+                    }
+                }
+            });
             return;
         }
+        if let Config::Field(settings) = self.config {
+            let Ok((sub, feed)) = p.spectra.field(settings.signal()) else {
+                self.plot.update(cx, |plot, cx| {
+                    plot.failed = true;
+                    cx.notify();
+                });
+                return;
+            };
+            self.plot.update(cx, |plot, cx| plot.feed(Some(feed), cx));
+            self.stream = Some((sub, None));
+            return;
+        }
+        let Config::Spectral(settings) = self.config else {
+            return;
+        };
         let capture = p.spectra.capture.clone();
-        let Ok((sub, rx)) = p.spectra.visualize(
-            self.config.request(),
-            self.config.delivery(self.plot.read(cx).field_side.get()),
-        ) else {
+        let Ok((sub, rx)) = p
+            .spectra
+            .visualize(settings.analysis, settings.refresh_rate)
+        else {
             self.plot.update(cx, |plot, cx| {
                 plot.failed = true;
                 cx.notify();
@@ -157,7 +178,7 @@ impl Instrument {
                 }
             }
         });
-        self.stream = Some((sub, task));
+        self.stream = Some((sub, Some(task)));
     }
     fn configure(&mut self, config: Config, cx: &mut Context<Self>) {
         let before = self.config;
@@ -176,7 +197,7 @@ impl Instrument {
         if self.config == config {
             return;
         }
-        let changed = self.config.request() != config.request();
+        let changed = self.config.analysis() != config.analysis();
         let old = changed.then(|| self.stream.take());
         self.config = config;
         if changed {
@@ -189,8 +210,8 @@ impl Instrument {
             }
             cx.notify();
         });
-        if let Some((sub, _)) = &self.stream {
-            sub.set_delivery(config.delivery(self.plot.read(cx).field_side.get()));
+        if let (Some((sub, _)), Config::Spectral(s)) = (&self.stream, config) {
+            sub.set_delivery(s.refresh_rate);
         }
         self.sync(cx);
         drop(old);
@@ -246,19 +267,45 @@ impl Instrument {
                 setting!(Spectral, s, RefreshRate, "Refresh rate", refresh_rate);
             }
             Config::Field(s) => {
-                setting!(Field, s, field::Axes, "Axes", analysis.axes);
-                setting!(Field, s, field::Ink, "Drawing", analysis.ink);
-                setting!(Field, s, field::Gain, "Display gain", analysis.gain);
-                setting!(
-                    Field,
-                    s,
-                    field::Persistence,
-                    "Persistence half-life",
-                    analysis.persistence
-                );
-                setting!(Field, s, RefreshRate, "Refresh rate", refresh_rate);
+                setting!(Field, s, field::Axes, "Representation", axes);
+                if s.axes != field::Axes::Polar {
+                    setting!(Field, s, field::Ink, "Drawing", ink);
+                }
+                setting!(Field, s, field::Color, "Color", color);
+                if s.color == field::Color::Bands {
+                    setting!(Field, s, field::Levels, "Band levels", levels);
+                }
+                setting!(Field, s, field::Persistence, "Persistence", persistence);
+                if s.axes == field::Axes::Polar {
+                    setting!(Field, s, field::Range, "Level range", range);
+                } else {
+                    setting!(Field, s, field::Gain, "Display gain", gain);
+                }
+                setting!(Field, s, field::Glow, "Glow", glow);
+                setting!(Field, s, field::FrameRate, "Frame rate", frame_rate);
+                let entity = this.clone();
+                menu = menu.item(PopupMenuItem::new("Measures").checked(s.measures).on_click(
+                    move |_, _, cx| {
+                        let _ = entity.update(cx, |panel, cx| {
+                            if let Config::Field(mut s) = panel.config {
+                                s.measures = !s.measures;
+                                panel.configure(Config::Field(s), cx);
+                            }
+                        });
+                    },
+                ));
             }
         }
+        let entity = this.clone();
+        menu = menu.separator().item(
+            PopupMenuItem::new("Restore Defaults")
+                .disabled(config == config.defaults())
+                .on_click(move |_, _, cx| {
+                    let _ = entity.update(cx, |panel, cx| {
+                        panel.configure(panel.config.defaults(), cx);
+                    });
+                }),
+        );
         menu
     }
 }
@@ -275,6 +322,7 @@ impl PanelContent for Entity<Instrument> {
     fn set_presented(&self, v: bool, cx: &mut App) {
         self.update(cx, |s, cx| {
             s.presented = v;
+            s.plot.update(cx, |plot, _| plot.presented = v);
             s.sync(cx);
         });
     }
@@ -284,6 +332,9 @@ impl PanelContent for Entity<Instrument> {
             Config::Field(s) => serde_json::to_value(s),
         }
         .unwrap_or_default()
+    }
+    fn preference(&self, cx: &App) -> Option<serde_json::Value> {
+        Some(self.save(cx))
     }
     fn tab_actions(&self, cx: &App) -> usize {
         if matches!(self.read(cx).config, Config::Spectral(_)) {

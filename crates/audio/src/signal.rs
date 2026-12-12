@@ -126,14 +126,22 @@ pub(crate) struct OutputTap {
 impl OutputTap {
     /// Kira supplied the final f32 program in endpoint channel order. The private
     /// qualification sink observes exactly that program, then submits digital silence.
-    pub(crate) fn finish_buffer(&mut self, rendered: &mut [f32], channels: u16, silent: bool) {
-        self.observe(rendered, usize::from(channels));
+    /// `heard` is when the buffer's first frame is heard: the callback's start,
+    /// the origin the playback clock schedules the same frames from.
+    pub(crate) fn finish_buffer(
+        &mut self,
+        rendered: &mut [f32],
+        channels: u16,
+        silent: bool,
+        heard: std::time::Instant,
+    ) {
+        self.observe(rendered, usize::from(channels), heard);
         if silent {
             rendered.fill(0.);
         }
     }
 
-    fn observe(&mut self, rendered: &[f32], channels: usize) {
+    fn observe(&mut self, rendered: &[f32], channels: usize, heard: std::time::Instant) {
         let levels = self.shared.readers.load(Relaxed) != 0;
         let capture = self.shared.pcm.has_demand();
         if !levels && !capture {
@@ -145,6 +153,7 @@ impl OutputTap {
             self.epoch = epoch;
         }
         let mut frames = [StereoFrame::ZERO; crate::capture::BLOCK];
+        let mut first = 0u64;
         for chunk in rendered.chunks(frames.len() * channels) {
             let count = chunk.len() / channels;
             let block = &mut frames[..count];
@@ -153,8 +162,11 @@ impl OutputTap {
                 *frame = StereoFrame::new(pair[0], *pair.get(1).unwrap_or(&pair[0]));
             }
             if capture {
-                self.writer.observe(&self.shared.pcm, self.rate, block);
+                let offset = first * 1_000_000_000 / u64::from(self.rate.max(1));
+                let at = heard + std::time::Duration::from_nanos(offset);
+                self.writer.observe(&self.shared.pcm, self.rate, at, block);
             }
+            first += count as u64;
             if levels {
                 self.meter
                     .observe(block, |value| self.shared.latest.write(epoch, value));

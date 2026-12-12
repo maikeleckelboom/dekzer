@@ -19,14 +19,18 @@ pub struct Reading {
     pub peaks: [f32; POINTS],
     pub published: Instant,
 }
+mod field_streams;
 mod visual_streams;
+use crate::instruments::stereo_field as field;
+use field_streams::Fields;
 use visual_streams::Streams;
-pub use visual_streams::{Delivery, Payload, Request, VisualFrame};
+pub use visual_streams::{Request, VisualFrame};
 
 type Update = Option<Arc<Reading>>;
 enum Listener {
     Spectrum(Settings, Sender<Update>),
-    Visual(Request, Delivery, Sender<Option<Arc<VisualFrame>>>, u64),
+    Visual(Request, RefreshRate, Sender<Option<Arc<VisualFrame>>>, u64),
+    Field(field::Signal, Arc<field::Feed>),
 }
 type Listeners = Arc<Mutex<HashMap<usize, Listener>>>;
 
@@ -56,7 +60,7 @@ pub struct Subscription {
     control: Control,
 }
 impl Subscription {
-    pub fn set_delivery(&self, delivery: Delivery) {
+    pub fn set_delivery(&self, delivery: RefreshRate) {
         if let Some(Listener::Visual(_, old, _, _)) =
             self.control.listeners.lock().unwrap().get_mut(&self.id)
             && *old != delivery
@@ -90,7 +94,7 @@ impl Hub {
     pub fn visualize(
         &self,
         request: Request,
-        delivery: Delivery,
+        delivery: RefreshRate,
     ) -> anyhow::Result<(Subscription, Receiver<Option<Arc<VisualFrame>>>)> {
         let (send, recv) = async_channel::bounded(1);
         Ok((
@@ -102,6 +106,12 @@ impl Hub {
             ))?,
             recv,
         ))
+    }
+    /// Feeds one Stereo Field. The worker writes heard-time-stamped points
+    /// into the returned queue as capture blocks arrive.
+    pub fn field(&self, signal: field::Signal) -> anyhow::Result<(Subscription, Arc<field::Feed>)> {
+        let feed = Arc::new(field::Feed::default());
+        Ok((self.attach(Listener::Field(signal, feed.clone()))?, feed))
     }
     fn attach(&self, listener: Listener) -> anyhow::Result<Subscription> {
         let mut worker = self.control.borrow_mut();
@@ -251,6 +261,12 @@ impl Client {
     }
 }
 
+/// Worker ticks per second while a field is live. Every refresh rate
+/// divides it, so slower readings publish on a whole number of ticks.
+const TICKS: u32 = 240;
+fn ticks_per(hz: u32) -> u64 {
+    u64::from(TICKS / hz)
+}
 type Transforms = HashMap<usize, (u64, Transform)>;
 fn measured<'a>(h: &History, n: usize, transforms: &'a mut Transforms) -> &'a mut Transform {
     let (end, transform) = transforms
@@ -271,6 +287,7 @@ fn run(capture: Arc<Capture>, registry: Listeners, rx: mpsc::Receiver<()>) {
     let mut subscribed = HashSet::new();
     let mut clients = HashMap::<usize, Client>::new();
     let mut streams = Streams::default();
+    let mut fields = Fields::default();
     let mut transforms = HashMap::new();
     let mut h = History::new();
     let mut tick = 0u64;
@@ -278,10 +295,20 @@ fn run(capture: Arc<Capture>, registry: Listeners, rx: mpsc::Receiver<()>) {
     let mut last_input = due;
     loop {
         let now = Instant::now();
-        let message = if clients.is_empty() && streams.is_empty() {
+        let message = if clients.is_empty() && streams.is_empty() && fields.is_empty() {
             match rx.recv() {
                 Ok(c) => Some(c),
                 Err(_) => break,
+            }
+        } else if !fields.is_empty() {
+            // Channel timeouts follow the coarse system tick on Windows; std's
+            // sleep uses a high-resolution timer, so a field sees each block
+            // within one tick of its capture.
+            std::thread::sleep(due.saturating_duration_since(now));
+            match rx.try_recv() {
+                Ok(c) => Some(c),
+                Err(mpsc::TryRecvError::Empty) => None,
+                Err(mpsc::TryRecvError::Disconnected) => break,
             }
         } else {
             // A zero timeout still handles pending control messages under load.
@@ -298,6 +325,7 @@ fn run(capture: Arc<Capture>, registry: Listeners, rx: mpsc::Receiver<()>) {
                     return true;
                 }
                 streams.remove(*id);
+                fields.remove(*id);
                 clients.remove(id);
                 false
             });
@@ -311,6 +339,7 @@ fn run(capture: Arc<Capture>, registry: Listeners, rx: mpsc::Receiver<()>) {
                         streams.add(id, *request, *delivery, tx.clone(), *start)
                     }
                     Listener::Visual(_, delivery, _, _) => streams.set_delivery(id, *delivery),
+                    Listener::Field(signal, feed) if new => fields.add(id, *signal, feed.clone()),
                     _ => {}
                 }
             }
@@ -327,6 +356,7 @@ fn run(capture: Arc<Capture>, registry: Listeners, rx: mpsc::Receiver<()>) {
         let head = capture.drain(|b| {
             if b.epoch == epoch {
                 let continuity = h.continuity;
+                let heard = b.heard;
                 h.push(b);
                 if continuity != h.continuity {
                     for (end, _) in transforms.values_mut() {
@@ -335,17 +365,22 @@ fn run(capture: Arc<Capture>, registry: Listeners, rx: mpsc::Receiver<()>) {
                     streams.reset();
                 }
                 streams.observe(&h, &mut transforms);
+                fields.observe(h.tail(BLOCK), heard, h.rate, h.epoch, h.continuity);
             }
         });
         if h.end != before {
             last_input = now;
         }
-        let hz = clients
-            .values()
-            .map(|c| c.settings.refresh_rate.hz())
-            .max()
-            .unwrap_or(15)
-            .max(streams.hz());
+        let hz = if fields.is_empty() {
+            clients
+                .values()
+                .map(|c| c.settings.refresh_rate.hz())
+                .max()
+                .unwrap_or(15)
+                .max(streams.hz())
+        } else {
+            TICKS
+        };
         let current = h.epoch == capture.epoch()
             && head.saturating_sub(h.end) < (h.rate / 20) as u64
             && now - last_input < Duration::from_millis(150);
@@ -355,11 +390,11 @@ fn run(capture: Arc<Capture>, registry: Listeners, rx: mpsc::Receiver<()>) {
                 if client.projection.is_some() {
                     client.clear();
                 }
-            } else if tick.is_multiple_of(60 / u64::from(client.settings.refresh_rate.hz())) {
+            } else if tick.is_multiple_of(ticks_per(client.settings.refresh_rate.hz())) {
                 client.update(&h, &mut transforms);
             }
         }
-        tick = tick.wrapping_add(60 / u64::from(hz));
+        tick = tick.wrapping_add(ticks_per(hz));
         let period = Duration::from_secs_f64(1. / f64::from(hz));
         due += period;
         let finished = Instant::now();
@@ -378,6 +413,7 @@ mod tests {
                 epoch,
                 start: start + offset as u64,
                 rate,
+                heard: Instant::now(),
                 frames: [value; BLOCK],
             });
         }
