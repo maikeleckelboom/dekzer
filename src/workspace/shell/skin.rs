@@ -287,10 +287,7 @@ impl SkinState {
     }
     /// The width a row of controls below a pane's header may take.
     fn row_width(&self, node: NodeId) -> Option<f32> {
-        self.extents
-            .borrow()
-            .get(&node)
-            .map(|(_, w)| f32::from(*w) - crate::ui::theme::size::INSET)
+        self.extents.borrow().get(&node).map(|(_, w)| f32::from(*w))
     }
     /// An item dragged over `panel`'s tab: open the tab once it rests there.
     /// Hovering alone never changes anything but which tab is shown.
@@ -1213,20 +1210,17 @@ fn controls_row(
     cx: &mut App,
 ) -> Option<AnyElement> {
     let m = *materials(cx);
-    let context = HeaderContext::plain(width);
-    let inset = if pane.read(cx).content.names_itself() {
+    let inset = if name.is_some() || pane.read(cx).content.names_itself() {
         0.
     } else {
         crate::ui::theme::size::INSET
     };
-    let controls = panel_controls(pane, context, window, cx);
-    if name.is_none() && controls.is_none() {
-        return None;
-    }
+    let mut leading = inset;
     let name = name.map(|(group, state)| {
         let ix = group.active_ix();
         let natural = tabs::label_width(group, ix, window, cx);
         let width = width.map_or(natural, |w| natural.min(px(w) / 2.));
+        leading = f32::from(width);
         let compact = (width < natural).then_some(width);
         tab(
             group,
@@ -1240,12 +1234,19 @@ fn controls_row(
             cx,
         )
     });
+    // A name moved out from under the caption shares this row with the
+    // controls. Report only the space remaining beside that tab.
+    let context = HeaderContext::plain(width.map(|w| (w - leading).max(0.)));
+    let controls = panel_controls(pane, context, window, cx);
+    if name.is_none() && controls.is_none() {
+        return None;
+    }
     Some(
         h_flex()
             .w_full()
             .h(px(crate::ui::theme::metrics().header))
             .flex_shrink_0()
-            .when(name.is_none(), |d| d.pl(px(inset)))
+            .pl(px(inset))
             .items_center()
             .bg(m.canvas)
             .children(name)
