@@ -9,7 +9,7 @@ use library_core::library::Track;
 use library_core::playback_reader::PlaybackReader;
 use library_core::timeline::Source;
 use media_core::StereoFrame;
-use media_core::{AudioRevision, VerifiedSource};
+use media_core::{AudioRevision, VerifiedAudio};
 
 use std::{ops::Range, path::PathBuf};
 use waveform_core::EvidencePage as Page;
@@ -21,7 +21,7 @@ pub const CHANNEL_POWER: waveform_core::analysis::ChannelPower =
     waveform_core::analysis::ChannelPower::Stereo;
 
 pub struct Reader {
-    pin: Option<VerifiedSource>,
+    pin: Option<VerifiedAudio>,
     path: PathBuf,
     stamp: Stamp,
     object: Option<library_core::store::NativeFile>,
@@ -72,7 +72,7 @@ impl Reader {
             return Ok(pin.audio_revision());
         }
         slot.take();
-        let pin = VerifiedSource::open_while(&source.path, current)?;
+        let pin = VerifiedAudio::open_while(&source.path, current)?;
         ensure!(
             pin.object() == source.object && source.unchanged(),
             "Detail source changed"

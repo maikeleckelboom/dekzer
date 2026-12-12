@@ -10,8 +10,9 @@ use std::{
 /// A malformed or unrecognized block layout takes the conservative raw key.
 pub(super) fn revisions(
     file: &File,
+    audio_only: bool,
     alive: &dyn Fn() -> bool,
-) -> io::Result<(ContainerRevision, AudioRevision)> {
+) -> io::Result<(Option<ContainerRevision>, AudioRevision)> {
     let mut remaining = file.metadata()?.len();
     #[cfg(all(test, windows))]
     let file = super::reuse_tests::CountingReader(file);
@@ -28,7 +29,7 @@ pub(super) fn revisions(
         remaining -= 4;
         raw.update(marker);
         if marker == *b"RIFF" {
-            wave = wave_revision(&mut input, &mut remaining, &mut raw, alive)?;
+            wave = wave_revision(&mut input, &mut remaining, &mut raw, audio_only, alive)?;
         } else if marker.starts_with(b"ID3") || super::mpeg::frame_bytes(marker).is_some() {
             mpeg = super::mpeg::revision(marker, &mut input, &mut remaining, &mut raw, alive)?;
         } else if marker == *b"fLaC" {
@@ -67,7 +68,7 @@ pub(super) fn revisions(
                         flac.update([kind, header[1], header[2], header[3]]);
                         Some(&mut flac)
                     };
-                    consume(&mut input, size, &mut raw, audio, alive)?;
+                    consume(&mut input, size, Some(&mut raw), audio, alive)?;
                 }
                 remaining -= size;
                 if header[0] & 128 != 0 {
@@ -85,17 +86,20 @@ pub(super) fn revisions(
             }
         }
     }
+    // Only skip a second SHA-256 after the audio scheme is certain.
+    // Unknown formats and malformed headers still need every raw byte.
+    let keep_container = !(audio_only && (qualified || wave.is_some()));
     consume(
         &mut input,
         remaining,
-        &mut raw,
+        keep_container.then_some(&mut raw),
         qualified.then_some(&mut flac),
         alive,
     )?;
     if !input.fill_buf()?.is_empty() {
         return Err(invalid("Source length changed during verification"));
     }
-    let revision = ContainerRevision(raw.finalize().into());
+    let revision = keep_container.then(|| ContainerRevision(raw.finalize().into()));
     Ok((
         revision,
         if let Some(mpeg) = mpeg {
@@ -105,7 +109,7 @@ pub(super) fn revisions(
         } else if qualified {
             AudioRevision::FlacAudioV2(flac.finalize().into())
         } else {
-            AudioRevision::Container(revision)
+            AudioRevision::Container(revision.ok_or_else(|| invalid("Missing raw fallback"))?)
         },
     ))
 }
@@ -153,6 +157,7 @@ fn wave_revision(
     input: &mut impl BufRead,
     remaining: &mut u64,
     raw: &mut Sha256,
+    audio_only: bool,
     alive: &dyn Fn() -> bool,
 ) -> io::Result<Option<[u8; 32]>> {
     let mut wave = Sha256::new();
@@ -171,7 +176,7 @@ fn wave_revision(
     }
     let mut format = false;
     let mut samples = false;
-    for _ in 0..128 {
+    for index in 0..128 {
         if *remaining == 0 {
             return Ok((format && samples).then(|| wave.finalize().into()));
         }
@@ -221,8 +226,11 @@ fn wave_revision(
             b"JUNK" | b"PAD " | b"id3 " | b"ID3 " => None,
             _ => break,
         };
-        consume(input, size, raw, audio, alive)?;
-        consume(input, pad, raw, None, alive)?;
+        // Preserve the existing 128-chunk parsing limit. Until a complete
+        // recognized layout is certain, a later chunk can force raw fallback.
+        let skip = audio_only && format && samples && index < 127 && *remaining == size + pad;
+        consume(input, size, (!skip).then_some(&mut *raw), audio, alive)?;
+        consume(input, pad, (!skip).then_some(&mut *raw), None, alive)?;
         *remaining -= size + pad;
     }
     Ok(None)
@@ -231,7 +239,7 @@ fn wave_revision(
 fn consume(
     input: &mut impl BufRead,
     mut size: u64,
-    raw: &mut Sha256,
+    mut raw: Option<&mut Sha256>,
     mut audio: Option<&mut Sha256>,
     alive: &dyn Fn() -> bool,
 ) -> io::Result<()> {
@@ -242,7 +250,9 @@ fn consume(
             return Err(io::ErrorKind::UnexpectedEof.into());
         }
         let count = size.min(buffer.len() as u64) as usize;
-        raw.update(&buffer[..count]);
+        if let Some(hash) = raw.as_mut() {
+            hash.update(&buffer[..count]);
+        }
         if let Some(hash) = audio.as_mut() {
             hash.update(&buffer[..count]);
         }
