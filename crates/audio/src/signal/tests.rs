@@ -89,7 +89,12 @@ fn output_observation_preserves_float_bits_and_resets_on_route_and_subscription_
     let original = input.map(|v| v.map(f32::to_bits));
     let pcm = monitor.pcm();
     let _pcm = pcm.subscribe();
-    tap.finish_buffer(input.as_flattened_mut(), 2, false);
+    tap.finish_buffer(
+        input.as_flattened_mut(),
+        2,
+        false,
+        std::time::Instant::now(),
+    );
     assert_eq!(original, input.map(|v| v.map(f32::to_bits)));
     let levels = reader.latest().unwrap();
     assert_eq!(levels.sample_peak, [1.25, 0.5]);
@@ -98,17 +103,27 @@ fn output_observation_preserves_float_bits_and_resets_on_route_and_subscription_
     let other = monitor.subscribe();
     assert_eq!(other.latest(), Some(levels));
     drop(reader);
-    tap.finish_buffer(input[..5].as_flattened_mut(), 2, false);
+    tap.finish_buffer(
+        input[..5].as_flattened_mut(),
+        2,
+        false,
+        std::time::Instant::now(),
+    );
     let old_pcm_epoch = pcm.epoch();
     drop(tap);
     let mut tap = monitor.output_tap(800);
     assert_ne!(pcm.epoch(), old_pcm_epoch);
-    tap.finish_buffer(&mut [0.; 38], 2, false);
+    tap.finish_buffer(&mut [0.; 38], 2, false, std::time::Instant::now());
     assert_eq!(other.latest(), None);
-    tap.finish_buffer(&mut [0.5, 0.], 2, false);
+    tap.finish_buffer(&mut [0.5, 0.], 2, false, std::time::Instant::now());
     close(other.latest().unwrap().rms[0], (0.25f32 / 20.).sqrt());
     drop(other);
-    tap.finish_buffer(input.as_flattened_mut(), 2, false);
+    tap.finish_buffer(
+        input.as_flattened_mut(),
+        2,
+        false,
+        std::time::Instant::now(),
+    );
     assert_eq!(original, input.map(|v| v.map(f32::to_bits)));
     let pcm_epoch = pcm.epoch();
     let reopened = monitor.subscribe();
@@ -118,7 +133,7 @@ fn output_observation_preserves_float_bits_and_resets_on_route_and_subscription_
         "opening Levels preserves the spectrum window"
     );
     assert_eq!(reopened.latest(), None);
-    tap.finish_buffer(&mut [0.; 40], 2, false);
+    tap.finish_buffer(&mut [0.; 40], 2, false, std::time::Instant::now());
     assert_eq!(reopened.latest(), Some(Levels::default()));
     monitor.reset();
     assert_eq!(reopened.latest(), None);
@@ -140,7 +155,7 @@ fn time_observation() {
         for _ in 0..2000 {
             let start = Instant::now();
             for _ in 0..250 {
-                tap.finish_buffer(black_box(&mut block), 2, false);
+                tap.finish_buffer(black_box(&mut block), 2, false, std::time::Instant::now());
             }
             nanos += start.elapsed().as_nanos();
             pcm.drain(|block| {

@@ -1,7 +1,6 @@
 use super::{Config, field, spec};
 use crate::{
-    instruments::spectrum_worker::{Payload, VisualFrame},
-    ui::theme::materials,
+    instruments::spectrum_worker::VisualFrame, ui::theme::materials, waveform::motion::Motion,
 };
 use gpui_kit::{
     component::{h_flex, v_flex},
@@ -10,32 +9,53 @@ use gpui_kit::{
 };
 use image::RgbaImage;
 use std::{
-    cell::{Cell, RefCell},
+    cell::RefCell,
     collections::HashMap,
     rc::Rc,
     sync::{Arc, atomic::Ordering::Relaxed},
 };
 
-pub(super) struct FieldSize(pub usize);
-impl EventEmitter<FieldSize> for Plot {}
 pub(super) struct Plot {
-    pub(super) field_side: Rc<Cell<usize>>,
     pub(super) config: Config,
     pub(super) frame: Option<Arc<VisualFrame>>,
     pub(super) failed: bool,
     pub(super) boundary: (u64, u64),
+    /// Whether the panel is on screen. A hidden field neither draws nor
+    /// holds GPU resources.
+    pub(super) presented: bool,
+    field: Rc<RefCell<FieldRenderer>>,
+    /// The readings line as last painted, and when it was formatted.
+    readout: Option<SharedString>,
+    readout_at: Option<std::time::Instant>,
+    /// The frame the field last drew, and whether it waits for the next.
+    drawn: Option<std::time::Instant>,
+    waiting: bool,
+    motion: Motion,
     cache: Rc<RefCell<Cache>>,
 }
 impl Plot {
-    pub(super) fn new(config: Config, cx: &mut Context<Self>) -> Self {
-        cx.on_release(|p, cx| p.cache.borrow_mut().clear_images(cx))
-            .detach();
+    pub(super) fn new(config: Config, motion: Motion, cx: &mut Context<Self>) -> Self {
+        cx.on_release(|p, cx| {
+            p.cache.borrow_mut().clear_images(cx);
+            p.field.borrow_mut().release();
+        })
+        .detach();
+        let settings = match config {
+            Config::Field(s) => s,
+            Config::Spectral(_) => Default::default(),
+        };
         Self {
-            field_side: Rc::new(Cell::new(257)),
             config,
             frame: None,
             failed: false,
             boundary: (0, 0),
+            presented: false,
+            field: Rc::new(RefCell::new(FieldRenderer::new(settings))),
+            readout: None,
+            readout_at: None,
+            drawn: None,
+            waiting: false,
+            motion,
             cache: Default::default(),
         }
     }
@@ -43,7 +63,94 @@ impl Plot {
         self.frame = None;
         self.failed = false;
         self.cache.borrow_mut().clear_images(cx);
+        self.field.borrow_mut().release();
         cx.notify();
+    }
+    /// Attaches or detaches the field's feed. Light already deposited fades
+    /// at its own persistence.
+    pub(super) fn feed(
+        &mut self,
+        feed: Option<Arc<crate::instruments::stereo_field::Feed>>,
+        cx: &mut Context<Self>,
+    ) {
+        self.field.borrow_mut().feed = feed;
+        cx.notify();
+    }
+}
+impl Plot {
+    /// Asks for the next drawn frame. Below display rate, frames that are
+    /// not due only wait: they run no drawing and present nothing.
+    fn pace(&mut self, frame: std::time::Instant, w: &mut Window, cx: &mut Context<Self>) {
+        let interval = match self.config {
+            Config::Field(s) => s.frame_interval(),
+            Config::Spectral(_) => None,
+        };
+        let period = crate::waveform::motion::frame_period()
+            .unwrap_or(std::time::Duration::from_micros(16_667))
+            .as_secs_f32();
+        let drawn = self.drawn.unwrap_or(frame);
+        // The next display frame shows the field once at least the interval,
+        // less half a period, has passed since the last drawn frame.
+        let next = frame.saturating_duration_since(drawn).as_secs_f32() + period;
+        if interval.is_none_or(|t| next >= t - period / 2.) {
+            self.waiting = false;
+            self.motion.request(cx.weak_entity(), w);
+            return;
+        }
+        self.waiting = true;
+        let plot = cx.weak_entity();
+        w.on_next_frame(move |w, cx| {
+            let _ = plot.update(cx, |plot, cx| {
+                if plot.waiting && plot.presented {
+                    let frame = crate::waveform::motion::frame_nanos(std::time::Instant::now());
+                    plot.pace(frame, w, cx);
+                } else {
+                    plot.waiting = false;
+                }
+            });
+        });
+    }
+}
+impl crate::waveform::motion::Animate for Plot {
+    fn advance(&mut self, now: std::time::Instant, w: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.presented || !matches!(self.config, Config::Field(_)) {
+            return false;
+        }
+        #[cfg(windows)]
+        {
+            let step = self.field.borrow_mut().frame(now, w);
+            let moving = match step {
+                Step::Continue => true,
+                Step::Stop => false,
+                Step::Paint => {
+                    cx.notify();
+                    return false;
+                }
+            };
+            // The readings are text, painted with the panel: refresh them a
+            // few times a second rather than repainting at display rate.
+            let due = self
+                .readout_at
+                .is_none_or(|at| now.saturating_duration_since(at) >= READOUT_INTERVAL);
+            if due || !moving {
+                self.readout_at = Some(now);
+                let text = self.field.borrow().readings.text();
+                if text != self.readout {
+                    self.readout = text;
+                    cx.notify();
+                }
+            }
+            if moving {
+                self.drawn = Some(now);
+                self.pace(now, w, cx);
+            }
+            false
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (now, w, cx);
+            false
+        }
     }
 }
 mod waterfall;
@@ -110,57 +217,49 @@ fn ramp_color(stops: &[[u8; 3]; 6], t: f32) -> Hsla {
     color([r, g, b]).opacity(f32::from(a) / 255.)
 }
 
-struct FieldImage {
-    frame: Arc<VisualFrame>,
-    bands: Vec<Arc<RenderImage>>,
-}
-
-fn field_palette() -> &'static [[u8; 4]; 256] {
-    static PALETTE: std::sync::LazyLock<[[u8; 4]; 256]> = std::sync::LazyLock::new(|| {
-        let stops = [
-            [0; 3],
-            [35, 75, 93],
-            [53, 132, 153],
-            [96, 183, 198],
-            [166, 222, 227],
-            [229, 245, 246],
-        ];
-        std::array::from_fn(|i| ramp_pixel(&stops, i as f32 / 255.))
-    });
-    &PALETTE
-}
-
 #[derive(Default)]
 struct Cache {
     last_painted: Option<std::time::Instant>,
     tiles: HashMap<u64, (usize, Arc<RenderImage>)>,
     waterfall: waterfall::Backdrop,
     paint_key: Option<(u64, u64, spec::Palette, spec::Floor, spec::Ceiling, usize)>,
-    field: Option<FieldImage>,
     guide: Option<field_geometry::Guide>,
     label_style: Option<(Font, Hsla)>,
-    labels: HashMap<&'static str, ShapedLine>,
+    labels: HashMap<(&'static str, bool), ShapedLine>,
     luts: Option<[[u8; 4]; 256]>,
 }
 impl Cache {
     fn clear_images(&mut self, cx: &mut App) {
         let images = std::mem::take(&mut self.tiles);
-        let field = self.field.take();
         let backdrop = self.waterfall.take_image();
         cx.defer(move |cx| {
             for (_, (_, im)) in images {
                 cx.drop_image(im, None);
-            }
-            if let Some(field) = field {
-                for im in field.bands {
-                    cx.drop_image(im, None);
-                }
             }
             if let Some(im) = backdrop {
                 cx.drop_image(im, None);
             }
         });
         self.paint_key = None;
+    }
+    fn shaped(
+        &mut self,
+        text: &'static str,
+        quiet: bool,
+        w: &mut Window,
+        cx: &mut App,
+    ) -> ShapedLine {
+        let m = materials(cx);
+        let style = (w.text_style().font(), m.text_muted);
+        if self.label_style.as_ref() != Some(&style) {
+            self.labels.clear();
+            self.label_style = Some(style);
+        }
+        let color = if quiet { m.text_faint } else { m.text_muted };
+        self.labels
+            .entry((text, quiet))
+            .or_insert_with(|| shape(text.into(), color, w))
+            .clone()
     }
     fn label(
         &mut self,
@@ -171,26 +270,7 @@ impl Cache {
         w: &mut Window,
         cx: &mut App,
     ) {
-        let style = (w.text_style().font(), materials(cx).text_muted);
-        if self.label_style.as_ref() != Some(&style) {
-            self.labels.clear();
-            self.label_style = Some(style);
-        }
-        let line = self.labels.entry(text).or_insert_with(|| {
-            w.text_system().shape_line(
-                text.into(),
-                px(10.),
-                &[TextRun {
-                    len: text.len(),
-                    font: w.text_style().font(),
-                    color: materials(cx).text_muted,
-                    background_color: None,
-                    underline: None,
-                    strikethrough: None,
-                }],
-                None,
-            )
-        });
+        let line = self.shaped(text, false, w, cx);
         let _ = line.paint(
             point(x - line.width * align, y - px(7.)),
             px(14.),
@@ -200,6 +280,57 @@ impl Cache {
             cx,
         );
     }
+    /// A quiet label whose capitals are centered on `at`.
+    fn cap_label(
+        &mut self,
+        text: &'static str,
+        at: Point<Pixels>,
+        align: f32,
+        w: &mut Window,
+        cx: &mut App,
+    ) {
+        let line = self.shaped(text, true, w, cx);
+        paint_capitals(&line, at, align, w, cx);
+    }
+}
+fn shape(text: SharedString, color: Hsla, w: &mut Window) -> ShapedLine {
+    let len = text.len();
+    w.text_system().shape_line(
+        text,
+        px(10.),
+        &[TextRun {
+            len,
+            font: w.text_style().font(),
+            color,
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        }],
+        None,
+    )
+}
+/// Paints `line` with its capitals centered on `at`: the line box is placed
+/// from the font's ascent and descent, so the glyphs, not the box, balance
+/// against the graticule.
+fn paint_capitals(line: &ShapedLine, at: Point<Pixels>, align: f32, w: &mut Window, cx: &mut App) {
+    let height = px(14.);
+    // Capitals of the interface faces stand about 0.7 em.
+    let cap = line.font_size * 0.7;
+    let baseline = at.y + cap * 0.5;
+    let top = baseline - (height + line.ascent - line.descent) * 0.5;
+    let x = at.x - line.width * align;
+    let scale = w.scale_factor();
+    let snap = |p: Pixels| px((f32::from(p) * scale).round() / scale);
+    let _ = line.paint(
+        point(snap(x), snap(top)),
+        height,
+        TextAlign::Left,
+        None,
+        w,
+        cx,
+    );
+}
+impl Cache {
     fn heat(
         &mut self,
         area: Bounds<Pixels>,
@@ -283,57 +414,6 @@ impl Cache {
             );
         }
     }
-    fn field_image(
-        &mut self,
-        area: Bounds<Pixels>,
-        frame: &Arc<VisualFrame>,
-        r: &field::Reading,
-        w: &mut Window,
-    ) {
-        let side = r.side;
-        let cached = self.field.get_or_insert_with(|| FieldImage {
-            frame: frame.clone(),
-            bands: Vec::new(),
-        });
-        if !Arc::ptr_eq(&cached.frame, frame) || cached.bands.len() != r.bands.len() {
-            let Payload::Field(previous) = &cached.frame.data else {
-                unreachable!()
-            };
-            let lut = field_palette();
-            for (index, band) in r.bands.iter().enumerate() {
-                if index < cached.bands.len() && previous.bands.get(index) == Some(band) {
-                    continue;
-                }
-                let [x, y, right, bottom] = band.bounds;
-                let pixels = band
-                    .intensity
-                    .iter()
-                    .flat_map(|&v| lut[v as usize])
-                    .collect();
-                let image = bitmap(right - x, bottom - y, pixels);
-                if let Some(old) = cached.bands.get_mut(index) {
-                    let _ = w.drop_image(std::mem::replace(old, image));
-                } else {
-                    cached.bands.push(image);
-                }
-            }
-            for image in cached.bands.drain(r.bands.len()..) {
-                let _ = w.drop_image(image);
-            }
-            cached.frame = frame.clone();
-        }
-        for (band, im) in r.bands.iter().zip(&cached.bands) {
-            let [x, y, right, bottom] = band.bounds;
-            let p = |x: usize, y: usize| {
-                point(
-                    area.left() + area.size.width * (x as f32 / side as f32),
-                    area.top() + area.size.height * (y as f32 / side as f32),
-                )
-            };
-            let bounds = Bounds::from_corners(p(x, y), p(right, bottom));
-            let _ = w.paint_image(bounds, bounds, Default::default(), im.clone(), 0, false);
-        }
-    }
 }
 fn rect(w: &mut Window, x: Pixels, y: Pixels, width: Pixels, height: Pixels, c: Hsla) {
     w.paint_quad(fill(Bounds::new(point(x, y), size(width, height)), c));
@@ -380,13 +460,7 @@ impl SpectralScene<'_> {
         let s = self.settings;
         let rate = self.frame.map_or(48000, |f| f.rate);
         let high = s.analysis.range.high(rate);
-        let data = self.frame.and_then(|f| {
-            if let Payload::Spectral(ring) = &f.data {
-                Some((f, ring))
-            } else {
-                None
-            }
-        });
+        let data = self.frame.map(|f| (f, &f.data));
         let start = if self.frame.is_some_and(|f| f.epoch == self.boundary.0) {
             self.boundary.1 + s.analysis.resolution.len(rate) as u64 / 2
         } else {
@@ -446,63 +520,132 @@ impl SpectralScene<'_> {
     }
 }
 mod field_geometry;
+mod field_renderer;
+use field_renderer::FieldRenderer;
+#[cfg(windows)]
+use field_renderer::Step;
 
-fn field_plot(
-    b: Bounds<Pixels>,
-    frame: Option<&Arc<VisualFrame>>,
-    axes: field::Axes,
-    cache: &mut Cache,
-    w: &mut Window,
-    cx: &mut App,
-) {
-    let scale = w.scale_factor();
-    let Some((a, _)) = field_geometry::area(b, scale) else {
-        return;
-    };
-    let c = a.center();
-    if cache
-        .guide
-        .as_ref()
-        .is_none_or(|g| !g.matches(a, axes, scale))
-    {
-        cache.guide = field_geometry::Guide::new(a, axes, scale);
+/// How often the readings line changes.
+const READOUT_INTERVAL: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// Decibel labels of the polar rings.
+const POLAR_LABELS: [&str; 5] = ["−12", "−24", "−36", "−48", "−60"];
+
+struct FieldScene<'a> {
+    settings: field::Settings,
+    renderer: &'a RefCell<FieldRenderer>,
+    readout: Option<&'a SharedString>,
+}
+impl FieldScene<'_> {
+    fn paint(&self, b: Bounds<Pixels>, cache: &mut Cache, w: &mut Window, cx: &mut App) {
+        let s = self.settings;
+        let scale = w.scale_factor();
+        let Some(layout) = field_geometry::layout(b, s.axes, s.measures, scale) else {
+            return;
+        };
+        let range = s.range_db();
+        if cache
+            .guide
+            .as_ref()
+            .is_none_or(|g| !g.matches(&layout, range, scale))
+        {
+            cache.guide = Some(field_geometry::Guide::new(layout, range, scale));
+        }
+        if let Some(guide) = &cache.guide {
+            let strong: Hsla = rgb(0x35414b).into();
+            guide.paint(strong, strong.opacity(0.55), w);
+        }
+        {
+            let mut renderer = self.renderer.borrow_mut();
+            renderer.configure(s);
+            renderer.set_surface(layout.device);
+            // The light surface may reach past the panel; the panel clips it.
+            #[cfg(windows)]
+            w.with_content_mask(Some(ContentMask { bounds: b }), |w| {
+                renderer.paint(layout.surface, layout.meter, w)
+            });
+        }
+        let (o, r) = (layout.origin, layout.radius);
+        let label_gap = px(8.);
+        match s.axes {
+            field::Axes::MidSide => {
+                cache.cap_label("M", point(o.x, o.y - r - label_gap), 0.5, w, cx);
+                // Each channel alone runs to the middle of an upper edge.
+                let reach = r * 0.5 + label_gap * std::f32::consts::FRAC_1_SQRT_2;
+                cache.cap_label("L", point(o.x - reach, o.y - reach), 0.5, w, cx);
+                cache.cap_label("R", point(o.x + reach, o.y - reach), 0.5, w, cx);
+            }
+            field::Axes::XY => {
+                cache.cap_label("L", point(o.x, o.y - r - label_gap), 0.5, w, cx);
+                cache.cap_label("R", point(o.x + r + label_gap, o.y), 0.5, w, cx);
+            }
+            field::Axes::Polar => {
+                cache.cap_label("M", point(o.x, o.y - r - label_gap), 0.5, w, cx);
+                let reach = (r + label_gap) * std::f32::consts::FRAC_1_SQRT_2;
+                cache.cap_label("L", point(o.x - reach, o.y - reach), 0.5, w, cx);
+                cache.cap_label("R", point(o.x + reach, o.y - reach), 0.5, w, cx);
+                // The scale reads along the right half of the baseline, its
+                // full-scale end flush with the rim.
+                let y = o.y + px(8.);
+                cache.cap_label("0 dB", point(o.x + r, y), 1., w, cx);
+                let mut last = o.x + r - px(22.);
+                for (db, text) in field_geometry::polar_rings(range).zip(POLAR_LABELS) {
+                    let x = o.x + r * ((range + db) / range);
+                    if last - x >= px(18.) {
+                        cache.cap_label(text, point(x, y), 0.5, w, cx);
+                        last = x - px(12.);
+                    }
+                }
+            }
+        }
+        if s.levels == field::Levels::Matched && s.color == field::Color::Bands {
+            cache.cap_label(
+                "Matched levels",
+                point(b.left() + px(8.), b.top() + px(8.)),
+                0.,
+                w,
+                cx,
+            );
+        }
+        if let Some(m) = layout.meter {
+            let y = m.center().y;
+            cache.cap_label("−1", point(m.left() - px(5.), y), 1., w, cx);
+            cache.cap_label("+1", point(m.right() + px(5.), y), 0., w, cx);
+        }
+        if let (Some(at), Some(text)) = (layout.readout, self.readout) {
+            // Readings that do not fit are left out from the end.
+            let room = b.size.width - px(12.);
+            let color = materials(cx).text_faint;
+            let parts: Vec<&str> = text.split(field_renderer::SEPARATOR).collect();
+            for n in (1..=parts.len()).rev() {
+                let line = shape(parts[..n].join(field_renderer::SEPARATOR).into(), color, w);
+                if line.width <= room {
+                    paint_capitals(&line, at, 0.5, w, cx);
+                    break;
+                }
+            }
+        }
     }
-    if let Some(guide) = &cache.guide {
-        guide.paint(w);
-    }
-    if let Some(f) = frame
-        && let Payload::Field(r) = &f.data
-    {
-        cache.field_image(a, f, r, w);
-    }
-    let labels = if axes == field::Axes::MidSide {
-        ["+M", "−M", "−S", "+S"]
-    } else {
-        ["+R", "−R", "−L", "+L"]
-    };
-    cache.label(labels[0], c.x, a.top() - px(6.), 0.5, w, cx);
-    cache.label(labels[1], c.x, a.bottom() + px(6.), 0.5, w, cx);
-    cache.label(labels[2], a.left() - px(4.), c.y, 1., w, cx);
-    cache.label(labels[3], a.right() + px(4.), c.y, 0., w, cx);
 }
 impl Render for Plot {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let m = *materials(cx);
         let frame = self.frame.clone();
         let cache = self.cache.clone();
         let config = self.config;
         let boundary = self.boundary;
-        let plot_entity = cx.weak_entity();
-        let field_side = self.field_side.clone();
+        let field = self.field.clone();
+        let readout = self.readout.clone();
+        if matches!(config, Config::Field(_))
+            && self.presented
+            && !self.waiting
+            && field.borrow().active(std::time::Instant::now())
+        {
+            // Light moves with the shared display frame, not with renders.
+            self.motion.request(cx.weak_entity(), window);
+        }
         let plot = canvas(
-            move |b, w, cx| {
-                if matches!(config, Config::Field(_))
-                    && let Some((_, side)) = field_geometry::area(b, w.scale_factor())
-                    && field_side.replace(side) != side
-                {
-                    let _ = plot_entity.update(cx, |_, cx| cx.emit(FieldSize(side)));
-                }
-            },
+            |_, _, _| {},
             move |b, _, w, cx| {
                 let _timer = diagnostics::Timer::measure(|d| &d.visual_paint_us);
                 if let Some(d) = diagnostics::get() {
@@ -523,9 +666,12 @@ impl Render for Plot {
                         boundary,
                     }
                     .paint(b, &mut cache, w, cx),
-                    Config::Field(s) => {
-                        field_plot(b, frame.as_ref(), s.analysis.axes, &mut cache, w, cx)
+                    Config::Field(settings) => FieldScene {
+                        settings,
+                        renderer: &field,
+                        readout: readout.as_ref().filter(|_| settings.measures),
                     }
+                    .paint(b, &mut cache, w, cx),
                 }
             },
         )

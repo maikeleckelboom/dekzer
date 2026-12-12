@@ -14,6 +14,15 @@ pub(crate) fn frame_nanos(now: Instant) -> Instant {
     now
 }
 
+/// The display's frame period, when the native frame clock reports one.
+pub(crate) fn frame_period() -> Option<std::time::Duration> {
+    #[cfg(windows)]
+    if let Some(tick) = gpui_windows_gpu::frame_tick() {
+        return Some(tick.period);
+    }
+    None
+}
+
 #[cfg(windows)]
 fn signed_ns(a: Instant, b: Instant) -> i64 {
     a.saturating_duration_since(b).as_nanos() as i64

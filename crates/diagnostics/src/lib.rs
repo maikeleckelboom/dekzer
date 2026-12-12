@@ -73,6 +73,16 @@ pub struct Counters {
     pub field_us: AtomicU64,
     pub worker_tick_us: AtomicU64,
     pub visual_latency_us: AtomicU64,
+    /// Stereo Field frames drawn on the GPU at the display refresh.
+    pub field_frames: AtomicU64,
+    /// Longest UI-thread time to collect, upload and encode one field frame.
+    pub field_frame_us: AtomicU64,
+    /// Points deposited into Stereo Field accumulations.
+    pub field_points: AtomicU64,
+    /// Oldest point at its deposit: frame time minus the time it is heard.
+    pub field_lag_us: AtomicU64,
+    /// Feed chunks overwritten before a panel consumed them.
+    pub field_dropped: AtomicU64,
     pub browser_prepaints: AtomicU64,
     pub full_mark_reads: AtomicU64,
     /// Copies of the playback indicator painted by a view draw.
@@ -344,6 +354,11 @@ pub fn start() {
                 ("field_block_max_us", &d.field_us),
                 ("worker_tick_max_us", &d.worker_tick_us),
                 ("visual_to_paint_max_us", &d.visual_latency_us),
+                ("field_frames", &d.field_frames),
+                ("field_frame_max_us", &d.field_frame_us),
+                ("field_points", &d.field_points),
+                ("field_lag_max_us", &d.field_lag_us),
+                ("field_dropped", &d.field_dropped),
                 ("browser_prepaints", &d.browser_prepaints),
                 ("full_mark_reads", &d.full_mark_reads),
                 ("indicator_paints", &d.indicator_paints),

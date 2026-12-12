@@ -227,6 +227,9 @@ impl Content {
     pub fn save(&self, cx: &App) -> serde_json::Value {
         each!(self, c => c.save(cx))
     }
+    pub fn preference(&self, cx: &App) -> Option<serde_json::Value> {
+        each!(self, c => c.preference(cx))
+    }
     pub fn focused(&self, window: &mut Window, cx: &mut App) {
         each!(self, c => c.focused(window, cx))
     }
@@ -308,6 +311,11 @@ pub trait PanelContent: 'static {
     }
     fn save(&self, _cx: &App) -> serde_json::Value {
         serde_json::Value::Null
+    }
+    /// Settings a new instance of the type starts with after the listener
+    /// changed this one's. `None` keeps nothing between instances.
+    fn preference(&self, _cx: &App) -> Option<serde_json::Value> {
+        None
     }
     /// The listener brought the panel forward: clicked inside it or chose
     /// its tab.

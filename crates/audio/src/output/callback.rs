@@ -126,7 +126,7 @@ impl Callback {
                 .tap
                 .as_mut()
                 .expect("attached output observer")
-                .finish_buffer(output, self.mix.channels, program.silent);
+                .finish_buffer(output, self.mix.channels, program.silent, start);
             let end = Instant::now();
             program.last_completion = Some(end);
             self.counters

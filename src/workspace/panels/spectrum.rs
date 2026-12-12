@@ -176,7 +176,14 @@ impl Spectrum {
         setting!(hold, Hold, "Peak hold");
         setting!(release, Release, "Release");
         setting!(refresh_rate, RefreshRate, "Refresh rate");
-        menu
+        let entity = this.clone();
+        menu.separator().item(
+            PopupMenuItem::new("Restore Defaults")
+                .disabled(settings == Settings::default())
+                .on_click(move |_, _, cx| {
+                    let _ = entity.update(cx, |s, cx| s.configure(Settings::default(), cx));
+                }),
+        )
     }
 }
 impl PanelContent for Entity<Spectrum> {
@@ -197,6 +204,9 @@ impl PanelContent for Entity<Spectrum> {
     }
     fn save(&self, cx: &App) -> serde_json::Value {
         serde_json::to_value(self.read(cx).settings).unwrap_or_default()
+    }
+    fn preference(&self, cx: &App) -> Option<serde_json::Value> {
+        Some(self.save(cx))
     }
     fn tab_actions(&self, _cx: &App) -> usize {
         1

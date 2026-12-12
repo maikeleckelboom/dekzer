@@ -184,7 +184,7 @@ def screenshot(hwnd, destination, attempts=1):
     best.save(destination, lossless=True)
 
 
-def profile(scenario, source):
+def profile(scenario, source, field_state=None):
     def pane(key, identity, **state):
         return dict(panel_name="dekzer." + key, children=[], info=dict(panel=dict(id=identity, state=state)))
     def tabs(*children):
@@ -195,11 +195,12 @@ def profile(scenario, source):
     browser = tabs(pane("browser", 1, location={"Folder": folder}, folder=folder, root=folder))
     spectrum = tabs(pane("spectrum", 2), pane("queue", 3))
     history = tabs(pane("spectrogram", 5))
-    field = tabs(pane("stereo-field", 6))
-    if scenario in ("heat", "field", "waterfall", "xy"):
+    field = tabs(pane("stereo-field", 6, **(field_state or {})))
+    if scenario in ("heat", "field", "waterfall", "xy", "polar"):
         other = {"heat": history, "field": field,
                  "waterfall": tabs(pane("spectrogram", 5, view="Waterfall", span="Short")),
-                 "xy": tabs(pane("stereo-field", 6, axes="XY", ink="Trace"))}[scenario]
+                 "xy": tabs(pane("stereo-field", 6, **{"axes": "XY", "ink": "Trace", **(field_state or {})})),
+                 "polar": tabs(pane("stereo-field", 6, **{"axes": "Polar", **(field_state or {})}))}[scenario]
         center = split(0, [610, 615], browser, other)
     elif scenario in ("pair", "all", "duplicate", "sustained", "fields", "activity"):
         if scenario == "duplicate":
@@ -209,8 +210,8 @@ def profile(scenario, source):
         center = split(0, [560, 665], browser, split(1, [300, 300], history, other))
         if scenario == "fields":
             center = split(0, [560, 665], browser, split(1, [300, 300],
-                tabs(pane("stereo-field", 6, refresh_rate="Fast")),
-                tabs(pane("stereo-field", 8, refresh_rate="Slow", statistics=False))))
+                tabs(pane("stereo-field", 6)),
+                tabs(pane("stereo-field", 8, axes="Polar", color="Phosphor", measures=False))))
         if scenario in ("all", "sustained", "activity"):
             center = split(0, [560, 665], split(1, [360, 240], browser, spectrum),
                            split(1, [365, 235], history, field))
@@ -290,7 +291,7 @@ def measure(args):
     # create_new semantics keep previous traces and user profiles intact.
     args.output.mkdir(parents=True, exist_ok=False)
     trace = args.output / "trace.csv"
-    (args.output / "workspace-v1.json").write_text(json.dumps(profile(args.scenario, args.source)))
+    (args.output / "workspace-v1.json").write_text(json.dumps(profile(args.scenario, args.source, args.field_state)))
     def rows():
         if not trace.exists():
             return []
@@ -386,10 +387,12 @@ def measure(args):
             result["private_after_90s_max_mib"] = round(max(retained), 2) if retained else ""
             for key in ("switches", "callbacks", "commands", "opens", "voices", "device_errors", "decode_errors",
                         "discarded_device_errors", "unchanged_ticks", "capture_frames", "capture_drops",
-                        "fft_pairs", "spectrum_paints", "spectrum_updates", "wave_paints", "stft_columns", "visual_updates", "visual_paints", "texture_bytes", "browser_prepaints"):
+                        "fft_pairs", "spectrum_paints", "spectrum_updates", "wave_paints", "stft_columns", "visual_updates", "visual_paints", "texture_bytes", "browser_prepaints",
+                        "field_frames", "field_points", "field_dropped"):
                 result[key] = sum(int(row.get(key, 0)) for row in observed)
             for key in ("callback_max_permille", "fft_max_us", "spectrum_paint_max_us",
-                        "publish_to_paint_max_us", "position_delta_error_max_us", "history_max_us", "field_block_max_us", "visual_paint_max_us", "player_render_max_us", "worker_tick_max_us", "visual_to_paint_max_us"):
+                        "publish_to_paint_max_us", "position_delta_error_max_us", "history_max_us", "field_block_max_us", "visual_paint_max_us", "player_render_max_us", "worker_tick_max_us", "visual_to_paint_max_us",
+                        "field_frame_max_us", "field_lag_max_us"):
                 result[key] = max(int(row.get(key, 0)) for row in observed)
             result["median_callback_max_permille"] = median(int(row["callback_max_permille"]) for row in observed)
             with (args.output / "results.csv").open("a", newline="") as data:
@@ -413,9 +416,9 @@ def measure(args):
             if phase in ("steady", "sustained", "activity"):
                 screenshot(hwnd, args.output / "native.webp")
             if args.scenario not in ("baseline", "off", "hidden"):
-                if phase == "minimized" and any(result[key] for key in ("capture_frames", "fft_pairs", "spectrum_paints", "visual_paints")):
+                if phase == "minimized" and any(result[key] for key in ("capture_frames", "fft_pairs", "spectrum_paints", "visual_paints", "field_frames")):
                     raise RuntimeError("Capture remained active while minimized")
-                if phase != "minimized" and (not (result["fft_pairs"] or result["visual_updates"]) or any(int(row["capture_frames"]) == 0 for row in observed)):
+                if phase != "minimized" and (not (result["fft_pairs"] or result["visual_updates"] or result["field_frames"]) or any(int(row["capture_frames"]) == 0 for row in observed)):
                     raise RuntimeError("No measured spectrum")
             elif result["capture_frames"] or result["fft_pairs"]:
                 raise RuntimeError("Spectrum work without a visible panel")
@@ -435,13 +438,15 @@ def measure(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("scenario", choices=["baseline", "off", "one", "two", "two-only", "meter", "soak", "heat", "field", "waterfall", "xy", "pair", "all", "duplicate", "hidden", "sustained", "fields", "activity", "three-views"])
+    parser.add_argument("scenario", choices=["baseline", "off", "one", "two", "two-only", "meter", "soak", "heat", "field", "waterfall", "xy", "pair", "all", "duplicate", "hidden", "sustained", "fields", "activity", "three-views", "polar"])
     parser.add_argument("exe", type=lambda p: Path(p).resolve(strict=True))
     parser.add_argument("source", type=lambda p: Path(p).resolve(strict=True))
     parser.add_argument("output", type=lambda p: Path(p).resolve())
     parser.add_argument("--physical-size", type=int, nargs=2, metavar=("WIDTH", "HEIGHT"),
                         help="Set the private native window dimensions in device pixels")
     parser.add_argument("--exercise-resize", action="store_true", help="Also measure drag-resize and minimize")
+    parser.add_argument("--field-state", type=json.loads, default=None,
+                        help="Stereo Field settings as JSON, merged into its saved state")
     parser.add_argument("--desktop-worker", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.desktop_worker:
