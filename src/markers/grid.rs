@@ -537,7 +537,7 @@ mod tests {
 
     #[test]
     fn subdivisions_enter_continuously_with_zoom() {
-        for threshold in [14., 16., 18., 32.] {
+        for threshold in [15., 17., 20., 39., 72.] {
             let mut last = 0.;
             for i in 0..=1000 {
                 let a = fade(threshold * (0.5 + i as f32 / 800.), threshold);

@@ -491,9 +491,15 @@ mod native {
                                             }
                                             rect
                                         };
-                                        self.brush.SetColor(&ink(g.background, 0.44 * alpha));
-                                        self.render
-                                            .FillRectangle(&stroke(hair + 1.6 * unit), &self.brush);
+                                        // Edge ticks already have the continuous contrast
+                                        // ramp. Only a crossing stroke needs its own rim.
+                                        if span.start > 0. && span.end < cross {
+                                            self.brush.SetColor(&ink(g.background, 0.44 * alpha));
+                                            self.render.FillRectangle(
+                                                &stroke(hair + 1.6 * unit),
+                                                &self.brush,
+                                            );
+                                        }
                                         self.brush.SetColor(&ink(g.ink, alpha));
                                         self.render.FillRectangle(&stroke(hair), &self.brush);
                                     }

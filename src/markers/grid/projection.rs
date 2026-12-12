@@ -5,6 +5,11 @@ use analysis_core::musical::{Frame, Position, Section, Shape, Timeline};
 use std::ops::Range;
 use waveform::{OrientedView, inspection::frame_x};
 
+// Give a two-digit bar number and its gap room before the first tick.
+// Subdivisions use the same test on their own projected interval.
+const TICK_SPACING: f32 = 15.;
+const QUARTER_SPACING: f32 = 17.;
+
 struct Projection {
     view: OrientedView,
     first: f64,
@@ -133,7 +138,7 @@ impl Projection {
                     self.tick(time, 0, spacing, 1.);
                 }
             }
-            if spacing > 30. && beat + 1 < b.len() {
+            if spacing > 2. * TICK_SPACING && beat + 1 < b.len() {
                 for numerator in 1..4 {
                     if let Some(f) = grid.frame(Position {
                         section,
@@ -190,9 +195,9 @@ impl Projection {
 
     fn tick(&mut self, time: f64, quarter: u64, spacing: f32, contrast: f32) {
         let (mark, alpha) = match quarter {
-            0 => (Mark::Beat, 0.81 * fade(spacing, 13.)),
-            2 => (Mark::Half, 0.68 * fade(spacing * 0.5, 15.)),
-            _ => (Mark::Quarter, 0.54 * fade(spacing * 0.25, 17.)),
+            0 => (Mark::Beat, 0.81 * fade(spacing, TICK_SPACING)),
+            2 => (Mark::Half, 0.68 * fade(spacing * 0.5, TICK_SPACING)),
+            _ => (Mark::Quarter, 0.54 * fade(spacing * 0.25, QUARTER_SPACING)),
         };
         self.add(time, mark, 0., alpha * contrast, None);
     }
@@ -230,9 +235,9 @@ impl Projection {
             lo.max(-limit)..=hi.min(-1)
         };
         // Skip invisible subdivision classes at wide spans.
-        let stride = if spacing > 68. {
+        let stride = if spacing > 4. * QUARTER_SPACING {
             1
-        } else if spacing > 30. {
+        } else if spacing > 2. * TICK_SPACING {
             2
         } else {
             4
@@ -376,6 +381,18 @@ mod tests {
         let mut p = projection(TimeAxis::Right, -96000., 192000.);
         p.extend(&s, Frame(0), false, ABSOLUTE);
         assert_eq!(p.lines.iter().find_map(|l| l.label), Some(-1));
+    }
+
+    #[test]
+    fn beat_ticks_leave_room_for_the_number_at_medium_zoom() {
+        let mut p = projection(TimeAxis::Right, 0., 1440000.);
+        // At 180 BPM on a 1240 logical pixel panel these are the
+        // projected beat distances at 30 and 15 second spans.
+        p.tick(12., 0, 1240. / 90., 1.);
+        assert!(p.lines.is_empty());
+        p.tick(24., 0, 1240. / 45., 1.);
+        assert_eq!(p.lines.len(), 1);
+        assert_eq!(p.lines[0].mark, Mark::Beat);
     }
 
     #[test]
