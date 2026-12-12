@@ -408,74 +408,37 @@ fn analyze(
                 ))
             };
             before_chunk(&mut session);
-            let catalog = session.catalog;
-            let registered = catalog.registered(i);
-            let retained = registered.is_none()
-                && preview
-                && session.coordinator.is_some_and(|coordinator| {
-                    coordinator
-                        .has_candidate(
+            let registered = session.catalog.registered(i);
+            let durable = registered.is_some() && session.coordinator.is_some();
+            let result = (|| -> anyhow::Result<Option<Page>> {
+                let Some(coordinator) = session.coordinator else {
+                    return Ok(None);
+                };
+                let (target, source, stream) = if let Some((_, row)) = registered {
+                    bindings.playback_target(row, &current)?
+                } else {
+                    // A location hit can belong to a different revision or
+                    // chapter. Only an exact retained overview replaces the
+                    // in-memory preview and color passes.
+                    if !preview
+                        || !coordinator.has_candidate(
                             &segment.source.path,
                             analysis_core::Output::WaveformOverview,
-                        )
-                        .unwrap_or(false)
-                });
-            let coordinator = match session.coordinator {
-                Some(coordinator) if registered.is_some() || retained => coordinator,
-                _ => {
-                    // Interactive preparation: the presentation showing this
-                    // recording measures it in memory, geometry first and
-                    // progressively, then its colors over the same geometry.
-                    // Nothing is persisted, so durable analysis keeps its
-                    // admission contract for registered Tracks.
-                    let request = Evidence {
-                        plan: if preview { plan.preview() } else { plan },
-                        ..exact.clone()
-                    };
-                    let geometry = held[i].clone().filter(|_| !preview);
-                    match measure_overview(
-                        &segment.source,
-                        &request,
-                        geometry,
-                        &mut session,
+                        )?
+                    {
+                        return Ok(None);
+                    }
+                    let Some(pin) = PinnedStream::retained(
+                        &mut pinned,
+                        coordinator,
+                        &segment.source.path,
                         &current,
-                        &mut before_chunk,
-                        &publish,
-                    ) {
-                        Ok(Some(page)) => held[i] = Some(page),
-                        Ok(None) => return,
-                        Err(_) if !current() => return,
-                        Err(_) if !program.unchanged() => {
-                            send(Update::Changed);
-                            return;
-                        }
-                        Err(error) => {
-                            eprintln!("Prepare playback waveform: {error:#}");
-                            send(Update::NoOverview(i));
-                        }
-                    }
-                    continue;
-                }
-            };
-            let bound = match registered {
-                Some((_, row)) => bindings.playback_target(row, &current),
-                None => match PinnedStream::retained(
-                    &mut pinned,
-                    coordinator,
-                    &segment.source.path,
-                    &current,
-                ) {
-                    Ok(Some(pin)) => pin
-                        .track(&segment.track)
-                        .map(|target| (target, &pin.source, &pin.stream)),
-                    Ok(None) => {
-                        send(Update::NoOverview(i));
-                        continue;
-                    }
-                    Err(error) => Err(error),
-                },
-            };
-            let result = bound.and_then(|(target, source, stream)| {
+                    )?
+                    else {
+                        return Ok(None);
+                    };
+                    (pin.track(&segment.track)?, &pin.source, &pin.stream)
+                };
                 anyhow::ensure!(
                     segment
                         .source
@@ -493,7 +456,7 @@ fn analyze(
                 })?;
                 source.revalidate_while(&current)?;
                 Ok(page)
-            });
+            })();
             match result {
                 Ok(Some(page)) => {
                     let page = Arc::new(page);
@@ -503,12 +466,15 @@ fn analyze(
                     }
                     continue;
                 }
-                Ok(None) if registered.is_some() && preview => {}
+                Ok(None) if preview || !durable => {}
                 Ok(None) => {
                     send(Update::NoOverview(i));
                     continue;
                 }
                 Err(_) if !current() => return,
+                Err(error) if !durable && program.unchanged() => {
+                    eprintln!("Read retained waveform: {error:#}");
+                }
                 Err(error) => {
                     eprintln!("Read playback waveform: {error:#}");
                     send(Update::NoOverview(i));
@@ -517,7 +483,7 @@ fn analyze(
                 }
             }
             let request = Evidence {
-                plan: plan.preview(),
+                plan: if preview { plan.preview() } else { plan },
                 ..exact
             };
             let result = measure_overview(
@@ -540,6 +506,7 @@ fn analyze(
                         send(Update::Changed);
                         return;
                     }
+                    send(Update::NoOverview(i));
                     send(Update::Failed(format!("Waveform unavailable · {error}")));
                 }
             }
@@ -712,11 +679,51 @@ mod evidence_tests {
         let analysis = profile.join("dekzer-analysis.sqlite3");
         if analysis.exists() {
             let db = library_core::testing::rusqlite::Connection::open(&analysis).unwrap();
-            let artifacts: i64 = db
-                .query_row("select count(*) from artifacts", [], |r| r.get(0))
-                .unwrap_or(0);
-            assert_eq!(artifacts, 0);
+            let durable: i64 = db
+                .query_row(
+                    "SELECT (SELECT count(*) FROM requests) + (SELECT count(*) FROM jobs)
+                        + (SELECT count(*) FROM artifacts)",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(durable, 0);
         }
+    }
+
+    #[test]
+    fn retained_evidence_for_a_different_interval_does_not_suppress_external_preview()
+    -> anyhow::Result<()> {
+        use analysis_core::{BoundSource, Coordinator, Member, Output};
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("sample.wav");
+        write_wav(&path, 2);
+        let profile = dir.path().join("profile");
+        let coordinator = Coordinator::open(&profile, Default::default())?;
+        let target = BoundSource::open(&path, None)?.frames(0, 8000)?;
+        let id = coordinator.submit(
+            "partial",
+            [1; 16],
+            [Member { track: 1, target }],
+            Output::WaveformOverview,
+        )?;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !coordinator.has_candidate(&path, Output::WaveformOverview)? {
+            assert!(Instant::now() < deadline, "{:?}", coordinator.status(id)?);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        drop(coordinator);
+        let host = AnalysisHost::new(profile);
+        assert!(
+            host.coordinator()?
+                .has_candidate(&path, Output::WaveformOverview)?
+        );
+        let (analysis, updates) = ProgramPreparer::new(Some(host));
+        analysis.request(Arc::new(Track::file(path)), DiscContext::Inferred, true);
+        let pages = prepared(&updates);
+        assert!(pages.first().unwrap().is_preview());
+        assert!(!pages.last().unwrap().is_preview());
+        Ok(())
     }
 
     #[test]
