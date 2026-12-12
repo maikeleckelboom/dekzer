@@ -25,6 +25,7 @@ pub struct Interpretation {
     pub embedded_key: Option<String>,
     pub corrections: Corrections,
     pub suspended: bool,
+    registered: bool,
     identity: [u8; 32],
     owner: Option<Owner>,
 }
@@ -36,7 +37,8 @@ impl Interpretation {
     }
 
     pub fn preparation(&self) -> Option<analysis_core::TrackKey> {
-        if self.automatic.is_some()
+        if !self.registered
+            || self.automatic.is_some()
             || (self.corrections.grid.is_some() && self.corrections.key.is_some())
         {
             return None;
@@ -204,6 +206,9 @@ impl MusicReader<'_> {
             None
         };
         if self.current.is_none() {
+            self.store
+                .db
+                .execute_batch(crate::store::analysis_requests::REGISTERED_TRACKS)?;
             let stream = match self.coordinator.retained_stream(source)? {
                 Some(stream) => stream,
                 None => analysis_core::BoundSource::from_verified(source, None, alive)?,
@@ -237,6 +242,16 @@ impl MusicReader<'_> {
         } else {
             (Corrections::default(), false)
         };
+        // Files playback and personal cues can own a Track row without
+        // collection membership. Only registered audio may acquire a job.
+        let registered = match track {
+            Some(id) => self
+                .store
+                .db
+                .prepare_cached("SELECT 1 FROM registered_tracks WHERE id=? AND available")?
+                .exists([id])?,
+            None => false,
+        };
         source.revalidate_while(alive)?;
         let mut binding = binding.clone();
         binding.frames = Some(f.clone());
@@ -246,6 +261,7 @@ impl MusicReader<'_> {
             embedded_key: embedded_key.clone(),
             corrections,
             suspended,
+            registered,
             identity,
             owner: track.map(|track| Owner {
                 segment: segment.clone(),

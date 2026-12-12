@@ -115,8 +115,13 @@ impl State {
             {
                 self.demand = None;
             }
-            if data.automatic.is_none() && data.timeline().is_none() {
-                self.status = "Add folder to Library for Grid".into();
+            if data.automatic.is_none()
+                && (data.timeline().is_none() || data.corrections.key.is_none())
+            {
+                if !self.status.is_empty() {
+                    self.status.push_str(" · ");
+                }
+                self.status.push_str("Add folder to Library for analysis");
             }
             return;
         };

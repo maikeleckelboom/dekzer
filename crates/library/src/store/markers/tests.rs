@@ -227,6 +227,36 @@ fn marks_survive_disconnection_relocation_and_tags_but_never_attach_to_replaceme
 }
 
 #[test]
+fn files_personal_track_identity_does_not_authorize_grid_preparation() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("unregistered.wav");
+    fixture(&path, 48000, 64000);
+    let p = program(Track::file(path))?;
+    let profile = dir.path().join("trial");
+    let mut store = Store::open(&profile.join(crate::schema::FILE_NAME))?;
+    let coordinator = analysis_core::Coordinator::open(&profile, Default::default())?;
+    for personal in [false, true] {
+        let snapshot = store.program_markers(&p, &|| true)?;
+        let binding = snapshot.segments[0].as_ref().unwrap();
+        assert_eq!(binding.track_id.is_some(), personal);
+        let data = store.interpretation(&coordinator, &p.segments[0], binding, &|| true)?;
+        assert!(data.preparation().is_none());
+        if !personal {
+            store.edit_marker(
+                &p.segments[0],
+                binding,
+                MarkerEdit::Create {
+                    frame: 100,
+                    label: None,
+                },
+                &|| true,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn first_marker_rechecks_the_file_captured_before_the_action() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("unregistered.wav");
