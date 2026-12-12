@@ -272,14 +272,17 @@ impl ProgramPreparer {
                             drawing,
                             &send,
                             |_| {
-                                load_detail(
+                                if !load_detail(
                                     id,
                                     &tiles,
                                     &mut detail_reader,
                                     &drawing,
                                     &tx,
                                     coordinator,
-                                );
+                                ) && coordinator.is_some_and(|c| c.worker_budget() == 0)
+                                {
+                                    detail_reader = None;
+                                }
                             },
                         );
                         if invalid.get() {
@@ -582,6 +585,10 @@ fn analyze(
                         || before_chunk(&mut session),
                     )?
                 };
+                if owner.is_some() && page.is_none() {
+                    // A suspended executor cannot finish this request yet.
+                    return Ok(None);
+                }
                 admission::run(Some(coordinator), &current, |ready| {
                     Ok(source.revalidate_while(ready)?)
                 })?;
@@ -610,7 +617,28 @@ fn analyze(
                 }
                 Ok(None) if preview || !durable => {}
                 Ok(None) => {
-                    send(Update::NoOverview(i));
+                    // A registered spectral pass returned without a page.
+                    // Release both verified sources and speculative demand.
+                    // Keep the accepted geometry, then rebind before retry.
+                    drop(warm);
+                    preparing.clear();
+                    bindings = library_core::store::AnalysisBindings::default();
+                    pinned = None;
+                    session.reader.take();
+                    done[i] = false;
+                    let coordinator = session.coordinator.expect("registered playback");
+                    while current() && coordinator.worker_budget() == 0 {
+                        before_chunk(&mut session);
+                        let seq = coordinator.sequence();
+                        if coordinator.worker_budget() == 0
+                            && let Err(error) =
+                                coordinator.wait_for_change(seq, Duration::from_millis(32))
+                        {
+                            send(Update::Failed(format!("Waveform unavailable · {error}")));
+                            return;
+                        }
+                    }
+                    active = focus.load(Relaxed).min(done.len() - 1);
                     continue;
                 }
                 Err(_) if !current() => return,
@@ -668,9 +696,9 @@ fn shared_overview(
     owner: Option<analysis_core::TrackKey>,
     warm: Option<&analysis_core::Lease>,
     current: &dyn Fn() -> bool,
-    mut service_detail: impl FnMut(),
+    service_detail: impl FnMut(),
 ) -> anyhow::Result<Option<Page>> {
-    let mut page = coordinator.overview(target)?;
+    let page = coordinator.overview(target)?;
     if page.is_some()
         && let Some(trace) = diagnostics::get()
     {
@@ -679,6 +707,9 @@ fn shared_overview(
     if page.is_none()
         && let Some(key) = owner
     {
+        if coordinator.worker_budget() == 0 {
+            return Ok(None);
+        }
         let acquired;
         let lease = if let Some(lease) = warm {
             lease
@@ -686,17 +717,37 @@ fn shared_overview(
             acquired = coordinator.playback_overview(key, target)?;
             &acquired
         };
-        loop {
-            anyhow::ensure!(current(), "Waveform superseded");
-            service_detail();
-            page = lease.poll_overview()?;
-            if page.is_some() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(8));
-        }
+        return await_overview(coordinator, current, service_detail, || {
+            lease.poll_overview()
+        });
     }
     Ok(page)
+}
+
+// Keep checking for detail and cancellation even if durable state is quiet.
+// Capture the sequence before reading to avoid missing a publication.
+fn await_overview(
+    coordinator: &analysis_core::Coordinator,
+    current: &dyn Fn() -> bool,
+    mut service_detail: impl FnMut(),
+    mut poll: impl FnMut() -> anyhow::Result<Option<Page>>,
+) -> anyhow::Result<Option<Page>> {
+    let mut observed = None;
+    loop {
+        anyhow::ensure!(current(), "Waveform superseded");
+        if coordinator.worker_budget() == 0 {
+            return Ok(None);
+        }
+        service_detail();
+        let seq = coordinator.sequence();
+        if observed != Some(seq) {
+            if let Some(page) = poll()? {
+                return Ok(Some(page));
+            }
+            observed = Some(seq);
+        }
+        coordinator.wait_for_change(seq, Duration::from_millis(8))?;
+    }
 }
 
 fn measure_overview(
@@ -925,6 +976,37 @@ mod evidence_tests {
         ));
         assert_eq!(view.tiles(revision, keys(), None).coverage.exact, 1);
         worker.stop().unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn a_quiet_lease_services_detail_without_repeated_database_reads() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let host = AnalysisHost::new(dir.path().join("profile"));
+        let coordinator = host.coordinator()?;
+        let passes = Cell::new(0);
+        let mut reads = Vec::new();
+        let mut hold = Some(host.pressure().hold());
+        let result = await_overview(
+            coordinator,
+            &|| passes.get() < 5,
+            || {
+                passes.set(passes.get() + 1);
+                if passes.get() == 3 {
+                    hold.take();
+                }
+            },
+            || {
+                reads.push((coordinator.sequence(), coordinator.foreground_busy()));
+                Ok(None)
+            },
+        );
+        assert!(matches!(result, Err(error) if error.to_string().contains("superseded")));
+        assert_eq!(reads.first().map(|r| r.1), Some(true));
+        assert_eq!(reads.last().map(|r| r.1), Some(false));
+        // A coordinator can notify for unrelated work in either phase.
+        assert!(reads.windows(2).all(|pair| pair[0].0 != pair[1].0));
+        assert_eq!(passes.get(), 5);
+        Ok(())
     }
 
     #[test]
