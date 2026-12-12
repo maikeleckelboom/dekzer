@@ -52,6 +52,15 @@ changed and its dependents.
 - Use one Cargo build directory per checkout when comparing revisions that change build scripts, resource files or other local inputs. A shared `CARGO_BUILD_BUILD_DIR` can return a library or executable built from another worktree. Two different target directories can still share this intermediate state.
 - Reuse the registry, Git downloads and an unchanged checkout’s warm targets. For a qualified Windows image record the source revision, configuration and executable digest. Check the embedded host manifest and launch the exact binary with an isolated profile. Tests find fixtures with the runtime `CARGO_MANIFEST_DIR`.
 
+## Mission closeout
+
+1. Record free GiB with `(Get-PSDrive C).Free / 1GB` at start and finish. Check the [storage guidelines](engineering/README.md#mission-storage). Use one mission scratch directory outside the checkout for temporary profiles, captures and generated fixtures. Reuse fixtures within a run and record how to regenerate them.
+2. Before deleting anything, start [branch and worktree closeout](engineering/README.md#branch-and-worktree-closeout). Inventory refs and checkouts with `git branch -avv`, `git ls-remote --heads origin` and `git worktree list`. Run `git status --short --ignored` in each retiring checkout.
+3. Skip resources in use by active builds or other sessions. Stop only your own disposable test processes. Save the handoff and representative evidence, then verify resolved paths, link targets and current consumers before removing superseded files from the mission scratch directory. Never traverse junctions or modify hard-linked media. Leave uncertain files for review. Skip cleanup backups.
+4. Keep the primary checkout's warm development cache. Review stale qualification, benchmark and release outputs first. For each retiring worktree, check Cargo target and build directory overrides. Remove only verified private outputs after all consumers exit. Never clean a shared directory from a single worktree.
+5. Remove obsolete checkouts with `git worktree remove`, retire the corresponding branches and verify the remaining refs and worktrees. Verify archived revisions remain recoverable before deleting redundant bundles or clones.
+6. Add reclaimed space and retained exceptions to the handoff. Count hard links once. Report drive-wide changes separately when other sessions are using the volume.
+
 ## Hosted CI
 
 The [Windows workflow](../.github/workflows/windows.yml) has two jobs.
