@@ -268,10 +268,17 @@ impl AnalysisPanel {
         let mut ids: Vec<i64> = self
             .snapshot(cx)
             .map(|s| {
-                s.running
+                s.music
                     .iter()
-                    .filter(|r| r.key.catalog == catalog)
-                    .map(|r| r.key.track)
+                    .map(|w| w.key)
+                    .chain(s.running.iter().map(|r| r.key))
+                    .filter(|key| key.catalog == catalog)
+                    .map(|key| key.track)
+                    .chain(s.open.iter().chain(&s.attention).filter_map(|w| {
+                        (w.request.catalog == catalog)
+                            .then(|| presentation::individual(&w.request.scope))
+                            .flatten()
+                    }))
                     .collect()
             })
             .unwrap_or_default();
@@ -401,8 +408,28 @@ fn phase(w: &WorkloadObservation, s: &WorkloadsObservation) -> String {
     let pause = if r.control == "paused" {
         Some("Workload paused")
     } else {
-        s.paused.then_some("All analysis paused")
+        s.paused.then_some(if s.all_paused {
+            "All analysis paused"
+        } else {
+            "Background paused"
+        })
     };
+    if presentation::individual(&r.scope).is_some() {
+        return if let Some(reason) = pause {
+            reason
+        } else if r.retry_pending || !r.sealed {
+            "Checking file…"
+        } else if s.storage_blocked && p.running == 0 {
+            "Waiting for storage"
+        } else if s.foreground_busy || s.admitted_lanes == 0 {
+            "Waiting for resources"
+        } else if p.running > 0 {
+            "Analyzing"
+        } else {
+            "Queued"
+        }
+        .into();
+    }
     if !r.sealed {
         if let Some(reason) = pause {
             return format!("{reason} · {} found", count(p.bound));
@@ -544,7 +571,9 @@ impl AnalysisPanel {
         let p = &w.progress;
         let r = &w.request;
         let id = r.id.0 as u64;
-        let name = presentation::workload_name(r, w.label.as_deref());
+        let single = presentation::individual(&r.scope);
+        let title = single.and_then(|id| self.titles.get(&id));
+        let name = presentation::workload_name(r, title.map(String::as_str).or(w.label.as_deref()));
         let paused = r.control == "paused";
         let library = r.scope == Scope::Library;
         let panel = cx.weak_entity();
@@ -627,10 +656,20 @@ impl AnalysisPanel {
             None
         };
         let mut facts = crate::ui::facts::Facts::default();
-        if let Some(state) = state {
+        if single.is_some() {
+            facts.push(phase(w, s));
+        } else if let Some(state) = state {
             facts.push(state);
         }
-        if r.sealed {
+        if single.is_some() {
+            if w.products.len() > 1 && p.results_total != 0 {
+                facts.push(format!(
+                    "{} of {} products ready",
+                    count(p.results),
+                    count(p.results_total)
+                ));
+            }
+        } else if r.sealed {
             facts.push(format!(
                 "{} of {} tracks ready",
                 count(p.complete),
@@ -642,7 +681,18 @@ impl AnalysisPanel {
         if let Some(seconds) = self.pace.seconds_left(w, s) {
             facts.push(remaining(seconds));
         }
-        let progress = (r.sealed && p.tracks > 0).then(|| p.complete as f32 / p.tracks as f32);
+        let progress = if single.is_some() {
+            if w.products.len() > 1 {
+                (p.results_total > 0).then(|| p.results as f32 / p.results_total as f32)
+            } else {
+                s.running.iter().find(|t| t.workload == r.id).and_then(|t| {
+                    let total = t.total.filter(|&n| n > 0)?;
+                    Some(t.completed.min(total) as f32 / total as f32)
+                })
+            }
+        } else {
+            (r.sealed && p.tracks > 0).then(|| p.complete as f32 / p.tracks as f32)
+        };
         let percent = progress.map(|fraction| format!("{}%", (fraction * 100.).floor() as u32));
         // Products of one track run side by side; the track shows once.
         let mut tracks_now = Vec::new();
@@ -673,7 +723,8 @@ impl AnalysisPanel {
                         phase(w, s),
                         if let Some(done) = progress {
                             crate::ui::activity::Phase::Progress(done)
-                        } else if held || s.storage_blocked {
+                        } else if held || s.storage_blocked || (single.is_some() && p.running == 0)
+                        {
                             crate::ui::activity::Phase::Queued
                         } else {
                             crate::ui::activity::Phase::Running
@@ -783,7 +834,8 @@ impl AnalysisPanel {
         let m = *materials(cx);
         let r = &w.request;
         let id = r.id.0 as u64;
-        let name = presentation::workload_name(r, w.label.as_deref());
+        let title = presentation::individual(&r.scope).and_then(|id| self.titles.get(&id));
+        let name = presentation::workload_name(r, title.map(String::as_str).or(w.label.as_deref()));
         let n = if r.resolution_error.is_some() {
             "The music could not be read".to_owned()
         } else {
@@ -958,7 +1010,10 @@ impl AnalysisPanel {
         let storage = s.map(|s| (s.payload_bytes, s.storage_budget));
         let panel = cx.weak_entity();
         let toggle = panel.clone();
-        let pause_label = if paused {
+        let all_paused = s.is_some_and(|s| s.all_paused);
+        let pause_label = if paused && !all_paused {
+            "Resume Background Analysis"
+        } else if paused {
             "Resume All Analysis"
         } else {
             "Pause All Analysis"
@@ -993,7 +1048,26 @@ impl AnalysisPanel {
                     .tooltip("Analysis options")
                     .disabled(s.is_none())
                     .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, window, cx| {
-                        let mut menu = menu;
+                        let owner = panel.clone();
+                        let label = if all_paused {
+                            "Allow Interactive Preparation"
+                        } else if paused {
+                            "Pause All Analysis"
+                        } else {
+                            "Pause Background Analysis"
+                        };
+                        let mut menu = menu
+                            .item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
+                                let _ = owner.update(cx, |p, cx| {
+                                    let action = if paused && !all_paused {
+                                        WorkloadAction::Pause(true)
+                                    } else {
+                                        WorkloadAction::PauseBackground
+                                    };
+                                    p.workload_setting(action, cx);
+                                });
+                            }))
+                            .separator();
                         if let Some((selected, count, ceiling, capacity)) = profile {
                             use analysis_core::Performance;
                             menu = if count == 0 {
@@ -1158,6 +1232,73 @@ impl AnalysisPanel {
         // the listener. Rules part the rows; nothing else announces them.
         let rule = || div().h(px(1.)).bg(m.line);
         let mut body = v_flex().child(self.library(s, cx));
+        for (i, work) in s.music.iter().enumerate() {
+            use analysis_core::MusicPhase;
+            let name = self
+                .titles
+                .get(&work.key.track)
+                .map_or("Track", String::as_str);
+            let name = format!("{name} · Grid");
+            let mut phase = match &work.phase {
+                MusicPhase::Queued => "Queued".into(),
+                MusicPhase::Paused => "Analysis paused".into(),
+                MusicPhase::Running(Some(n)) => format!("Analyzing · {n}%"),
+                MusicPhase::Running(None) => "Analyzing".into(),
+                MusicPhase::Waiting => "Waiting for resources".into(),
+                MusicPhase::Failed(_) => "Analysis failed".into(),
+                MusicPhase::Ready | MusicPhase::Canceled => continue,
+            };
+            if work.physical_pass {
+                phase.push_str(" · Full recording");
+            }
+            let owner = cx.weak_entity();
+            let cancel = work.clone();
+            body = body.child(rule()).child(
+                v_flex()
+                    .py(px(size::GAP))
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap(px(size::GAP))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_color(m.text)
+                                    .child(name.clone()),
+                            )
+                            .child(icon_action(
+                                ("cancel-grid", i),
+                                IconName::X,
+                                format!("Cancel {name}"),
+                                self.pending,
+                                &m,
+                                move |_, cx| {
+                                    let _ = owner.update(cx, |p, cx| {
+                                        p.workload_setting(
+                                            WorkloadAction::CancelGrid(cancel.clone()),
+                                            cx,
+                                        )
+                                    });
+                                },
+                            )),
+                    )
+                    .child(
+                        div()
+                            .id(("grid-phase", i))
+                            .text_size(px(size::label()))
+                            .child(phase)
+                            .when_some(
+                                match &work.phase {
+                                    MusicPhase::Failed(reason) => Some(reason.clone()),
+                                    _ => None,
+                                },
+                                |d, reason| d.tooltip(crate::ui::tooltips::text(reason)),
+                            ),
+                    ),
+            );
+        }
         if s.storage_blocked {
             body = body.child(rule()).child(self.storage_warning(s, cx));
         }

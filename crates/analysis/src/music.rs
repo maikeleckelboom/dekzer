@@ -42,14 +42,33 @@ pub(crate) struct Resident {
 }
 
 impl crate::Inner {
-    // Drop promptly after the last chapter, also on suspension. Hold the
-    // journal before the cache as in the other observation paths.
-    pub(super) fn retire_music(&self, key: [u8; 32]) -> Result<()> {
+    // Playback holds release decoders and discretionary caches. Keep only
+    // completed compact evidence pinned by visible owners. Memory contraction
+    // still trims this same pool, down to zero at resource suspension.
+    pub(super) fn suspend_music(&self) -> Result<()> {
+        if self.recordings.lock().unwrap().is_empty() {
+            return Ok(());
+        }
         let db = self.db();
+        let mut pinned = db.prepare_cached(
+            "SELECT 1 FROM leases l CROSS JOIN jobs j ON j.id=l.job
+             WHERE l.interactive AND j.engine='music' AND j.source=? LIMIT 1",
+        )?;
+        self.recordings
+            .lock()
+            .unwrap()
+            .retain(|r| pinned.exists([r.key]).unwrap_or(false));
+        Ok(())
+    }
+
+    // A visible chapter can hand the compact recording to its successor.
+    // The existing lane bound, pressure release and last lease still apply.
+    pub(super) fn retire_music(&self, db: &Connection, key: [u8; 32]) -> Result<()> {
         let sql = "SELECT 1 FROM jobs j WHERE source=? AND engine='music' AND
-            (state='running' OR (state='queued' AND EXISTS
+            (state='running' OR EXISTS(SELECT 1 FROM leases WHERE job=j.id)
+              OR (state='queued' AND EXISTS
                 (SELECT 1 FROM runnable r WHERE r.job=j.id))) LIMIT 1";
-        if self.paused.load(std::sync::atomic::Ordering::Acquire)
+        if self.paused.load(std::sync::atomic::Ordering::Acquire) == 1
             || !db.prepare_cached(sql)?.exists([key])?
         {
             self.recordings.lock().unwrap().retain(|r| r.key != key);
@@ -228,5 +247,119 @@ impl Summaries {
         }
         self.0.push_back((key, digest, summary.clone()));
         Ok(Some(summary))
+    }
+}
+
+/// Transient panel ownership is separate from durable workload membership.
+/// A single row describes all panels looking at the same Track and recipe.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MusicWork {
+    pub key: crate::TrackKey,
+    pub phase: MusicPhase,
+    pub physical_pass: bool,
+    token: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MusicPhase {
+    Queued,
+    Paused,
+    Waiting,
+    Running(Option<u8>),
+    Failed(String),
+    Canceled,
+    Ready,
+}
+
+impl crate::Coordinator {
+    pub(super) fn music_work(&self, db: &Connection, lease: Option<i64>) -> Result<Vec<MusicWork>> {
+        let mut query = db.prepare_cached(
+            "SELECT min(l.id),l.catalog,l.track,j.state,j.detail,j.completed,j.total,
+                    json_extract(j.spec,'$.first')<>0 OR
+                    json_extract(j.spec,'$.end')<>json_extract(j.spec,'$.stream.frames')
+             FROM leases l CROSS JOIN jobs j ON j.id=l.job
+             WHERE l.product=?1 AND l.interactive AND (?2 IS NULL OR l.id=?2)
+               AND NOT EXISTS(SELECT 1 FROM artifacts a WHERE a.job=j.id AND a.product=l.product)
+             GROUP BY l.job,l.catalog,l.track ORDER BY min(l.id)",
+        )?;
+        let rows = query.query_map(params![Output::Music as i64, lease], |r| {
+            let state: String = r.get(3)?;
+            let phase = match state.as_str() {
+                "failed" | "outdated" | "unavailable" => {
+                    MusicPhase::Failed(r.get::<_, Option<String>>(4)?.unwrap_or(state))
+                }
+                _ if self.all_paused() => MusicPhase::Paused,
+                _ if self.foreground_busy()
+                    || self.worker_budget() == 0
+                    || self.inner().disk.held()
+                    || self.inner().waveform_owns_last_lane() =>
+                {
+                    MusicPhase::Waiting
+                }
+                "running" => {
+                    let done: i64 = r.get(5)?;
+                    let total: Option<i64> = r.get(6)?;
+                    MusicPhase::Running(
+                        total
+                            .filter(|&n| n > 0)
+                            .map(|n| (done.saturating_mul(100) / n).min(99) as u8),
+                    )
+                }
+                _ => MusicPhase::Queued,
+            };
+            Ok(MusicWork {
+                token: r.get(0)?,
+                key: crate::TrackKey {
+                    catalog: r.get(1)?,
+                    track: r.get(2)?,
+                },
+                phase,
+                physical_pass: r.get(7)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The observed lease must still exist. A stale click cannot stop a
+    /// second occurrence, or remove a durable owner of the same job.
+    pub fn cancel_music(&self, work: &MusicWork) -> Result<()> {
+        let inner = self.inner();
+        let db = inner.db();
+        db.execute(
+            "DELETE FROM leases WHERE product=?1 AND interactive AND catalog=?2 AND track=?3
+             AND job=(SELECT job FROM leases WHERE id=?4 AND product=?1 AND catalog=?2 AND track=?3)",
+            params![Output::Music as i64,work.key.catalog,work.key.track,work.token])?;
+        inner.update_interest(&db)
+    }
+}
+
+impl crate::Lease {
+    pub fn music_phase(&self) -> Result<MusicPhase> {
+        ensure!(self.output == Output::Music, "Expected a music lease");
+        let inner = self.owner.inner();
+        inner.healthy()?;
+        let db = inner.db();
+        if !db
+            .prepare_cached("SELECT 1 FROM leases WHERE id=?")?
+            .exists([self.id])?
+        {
+            return Ok(MusicPhase::Canceled);
+        }
+        Ok(self
+            .owner
+            .music_work(&db, Some(self.id))?
+            .pop()
+            .map_or(MusicPhase::Ready, |work| work.phase))
+    }
+
+    pub fn retry_music(&self) -> Result<()> {
+        ensure!(self.output == Output::Music, "Expected a music lease");
+        self.output.validate(&self.target)?;
+        let inner = self.owner.inner();
+        let db = inner.db();
+        db.execute("UPDATE jobs SET state='queued',detail=NULL WHERE id=(
+                SELECT job FROM leases WHERE id=?) AND state IN ('failed','unavailable','outdated')",
+            [self.id])?;
+        inner.update_interest(&db)
     }
 }

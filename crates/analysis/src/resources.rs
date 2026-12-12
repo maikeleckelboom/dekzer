@@ -162,6 +162,10 @@ impl Inner {
             self.notify();
         }
     }
+    pub(super) fn waveform_owns_last_lane(&self) -> bool {
+        !self.admits_lane(1) && self.resources.interactive.load(Ordering::Acquire) != FREE
+    }
+
     pub(super) fn yields_lane(&self, lane: usize) -> bool {
         self.pressure.load(Ordering::Acquire)
             || (!self.admits_lane(lane + 1) && self.resources.interactive_busy())

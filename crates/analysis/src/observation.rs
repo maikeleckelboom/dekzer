@@ -199,6 +199,8 @@ pub enum FocusedWorkload {
 /// history and is not part of this observation.
 #[derive(Debug)]
 pub struct WorkloadsObservation {
+    pub all_paused: bool,
+    pub music: Vec<crate::MusicWork>,
     pub performance: crate::Performance,
     pub admitted_lanes: usize,
     pub worker_ceiling: usize,
@@ -1040,6 +1042,8 @@ impl Coordinator {
         Ok(Observation {
             sequence,
             data: WorkloadsObservation {
+                all_paused: self.all_paused(),
+                music: self.music_work(&db, None)?,
                 storage_blocked: drive_space_low || denied,
                 drive_space_low,
                 foreground_busy: self.foreground_busy(),

@@ -37,7 +37,7 @@ Catalog workers serialize persistent changes. Superseded reads yield to newer ti
 
 All playback surfaces use the transport command queue. Scrubbing sends the most recent pointer intent without backing up ordinary transport commands. The render callback consumes prepared, bounded data. It performs no file I/O, allocation, blocking or unbounded traversal. Decoder workers own source reads. Position reports identify the active playback occurrence and advance from the shared presentation clock.
 
-Persistent analysis requires a registered Track, verified source revision and exact interval. Work runs on bounded workers. Publish complete, versioned products only while the binding still applies. Durable requests retain their committed membership. Files and passive views can read committed products. The host gives caches explicit memory limits, invalidation and release paths.
+Persistent analysis requires a registered Track, verified source revision and exact interval. Work runs on bounded workers. Publish complete, versioned products only while the binding still applies. Durable requests retain their committed membership. Files and passive views can read committed products. A visible Grid requests missing music for the active registered Track through a revocable interactive lease. The background pause leaves interactive leases eligible. The complete pause stops all durable work. [Musical preparation](../musical-intelligence.md) The host gives caches explicit memory limits, invalidation and release paths.
 
 ## Closing the player
 

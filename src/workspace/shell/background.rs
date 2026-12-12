@@ -184,6 +184,18 @@ fn analysis(s: &WorkloadsObservation, pace: &Pace) -> Option<Analysis> {
     }
     let w = s.open.first().or(s.library.as_ref())?;
     let p = &w.progress;
+    if crate::analysis::host::presentation::individual(&w.request.scope).is_some()
+        && !w.request.sealed
+    {
+        let held = s.paused || w.request.control == "paused";
+        let label = if held { "Paused" } else { "Checking file" };
+        return Some(Analysis {
+            label: label.to_owned(),
+            line: format!("{} · {label}", w.label.as_deref().unwrap_or("Track")),
+            phase: if held { Phase::Queued } else { Phase::Running },
+            blocked: false,
+        });
+    }
     Some(describe(Totals {
         sealed: w.request.sealed,
         done: p.complete,

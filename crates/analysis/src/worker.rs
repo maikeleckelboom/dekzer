@@ -85,6 +85,19 @@ fn claim(inner: &Inner, shorter_than: Option<u64>, lane: usize) -> Result<Option
         }
         let mut db = inner.db();
         let tx = db.transaction()?;
+        if inner.paused.load(Ordering::Acquire) == 1 {
+            // Complete suspension bypasses claim-time membership checks.
+            // Revoke detached view owners without visiting the library queue.
+            let removed = tx.execute(
+                "DELETE FROM leases WHERE catalog IS NOT NULL AND NOT analysis_registered(catalog,track)",
+                [],
+            )?;
+            tx.commit()?;
+            if removed != 0 {
+                inner.update_interest(&db)?;
+            }
+            return Ok(None);
+        }
         // A failed exact reservation parks discretionary admission until it fits,
         // its owners withdraw, or the listener changes the limit. Foreground
         // leases retain their independent path through the publication check.
@@ -116,7 +129,10 @@ fn claim(inner: &Inner, shorter_than: Option<u64>, lane: usize) -> Result<Option
         let first = tx.query_row(
             "SELECT j.id,j.source,j.engine FROM visible_runnable r CROSS JOIN jobs j ON j.id=r.job
              WHERE j.state='queued'
-             AND (?1 IS NULL OR (json_extract(j.spec,'$.end')-json_extract(j.spec,'$.first')) < ?1)
+             AND (j.engine<>'music' OR NOT EXISTS(SELECT 1 FROM jobs busy
+                  WHERE busy.engine='music' AND busy.source=j.source AND busy.state='running'))
+             AND (?1 IS NULL OR (CASE WHEN j.engine='music' THEN json_extract(j.spec,'$.stream.frames')
+                   ELSE json_extract(j.spec,'$.end')-json_extract(j.spec,'$.first') END) < ?1)
              ORDER BY json_extract(j.spec,'$.end')-json_extract(j.spec,'$.first'),j.id LIMIT 1",
             [shorter_than.map(|n| n as i64)],
             |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?)),
@@ -126,7 +142,7 @@ fn claim(inner: &Inner, shorter_than: Option<u64>, lane: usize) -> Result<Option
             tx.commit()?;
             return Ok(None);
         }
-        let paused = inner.paused.load(Ordering::Acquire);
+        let paused = inner.paused.load(Ordering::Acquire) != 0;
         // Three preferred admissions leave a turn for the oldest ordinary work.
         let priority = if first.is_none()
             && !paused
@@ -252,7 +268,7 @@ pub(crate) fn run(inner: &Inner, lane: usize) -> Result<()> {
             return Ok(());
         }
         if inner.pressure.load(Ordering::Acquire) {
-            inner.recordings.lock().unwrap().clear();
+            inner.suspend_music()?;
             pin.borrow_mut().take();
             inner.wait(seq, Duration::from_secs(60));
             continue;
@@ -276,19 +292,7 @@ pub(crate) fn run(inner: &Inner, lane: usize) -> Result<()> {
         if batch.engine.pcm == crate::PcmAccess::None {
             pin.borrow_mut().take();
         }
-        let key = if batch.engine.id == crate::EngineId::Music {
-            batch
-                .jobs
-                .first()
-                .map(|j| j.spec.source_key())
-                .transpose()?
-        } else {
-            None
-        };
         drive(inner, batch, true, lane, &pin)?;
-        if let Some(key) = key {
-            inner.retire_music(key)?;
-        }
     }
 }
 
@@ -303,6 +307,9 @@ fn drive(
     if batch.jobs.is_empty() {
         return Ok(());
     }
+    let music_source = (batch.engine.id == crate::EngineId::Music)
+        .then(|| batch.jobs[0].spec.source_key())
+        .transpose()?;
     let observed = std::cell::Cell::new(batch.generation);
     let wanted = std::cell::Cell::new(true);
     let participating = RefCell::new(batch.jobs.iter().map(|job| job.id).collect::<Vec<_>>());
@@ -353,7 +360,19 @@ fn drive(
                     .filter(|job| permitted(&db, job).unwrap_or(false))
                     .map(|job| job.id),
             );
-            wanted.set(!active.is_empty());
+            // A chapter change can transfer a physical pass in flight.
+            // Finish extracting only while a verified sibling is waiting.
+            // The old interval still needs its own permission to publish.
+            let transfer = active.is_empty()
+                && music_source.is_some_and(|source| {
+                    db.prepare_cached(
+                        "SELECT 1 FROM visible_runnable v CROSS JOIN jobs j ON v.job=j.id
+                  WHERE j.engine='music' AND j.source=? AND j.state='queued'",
+                    )
+                    .and_then(|mut q| q.exists([source]))
+                    .unwrap_or(false)
+                });
+            wanted.set(!active.is_empty() || transfer);
             observed.set(epoch);
         }
         wanted.get()
@@ -455,6 +474,10 @@ fn drive(
                 break;
             }
         }
+    }
+    // Also retire nested work served while another decoder was parked.
+    if let Some(key) = music_source {
+        inner.retire_music(&inner.db(), key)?;
     }
     inner.notify();
     Ok(())

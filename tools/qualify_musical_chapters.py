@@ -226,6 +226,9 @@ def inspect(exe, source, root):
         layout["columns"] = [dict(field=f, width=w, pin="None") for f, w in
                              (("Title", 121), ("Bpm", 78), ("Key", 138), ("Analysis", 127))]
     assert session("reopened", reopened, 1, .55)[0] == 1
+    database = profile / "dekzer-analysis.sqlite3"
+    with sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True) as db:
+        assert not db.execute("SELECT 1 FROM jobs WHERE engine='music'").fetchone()
 
 
 def main():

@@ -6,7 +6,7 @@ mod dependencies;
 mod engine;
 mod music;
 pub use engine::{ENGINES, Engine, EngineId, Output, PcmAccess, TRACK_PRODUCTS, track_products};
-pub use music::MusicSummary;
+pub use music::{MusicPhase, MusicSummary, MusicWork};
 pub use musical_intelligence as musical;
 mod observation;
 pub use observation::{
@@ -53,7 +53,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Condvar, Mutex, MutexGuard,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering},
     },
     thread::JoinHandle,
     time::Duration,
@@ -159,7 +159,7 @@ struct Inner {
     _profile_lock: File,
     stop: AtomicBool,
     pressure: AtomicBool,
-    paused: AtomicBool,
+    paused: AtomicU8,
     resources: resources::Resources,
     priority_turns: AtomicU64,
     generation: AtomicU64,
@@ -269,7 +269,7 @@ impl Coordinator {
         let mut db = store::open(profile)?;
         admission::install(&mut db, membership.clone())?;
         store::trim_cache(&mut db, limits.cache_bytes)?;
-        let (paused, parallel): (bool, u8) =
+        let (paused, parallel): (u8, u8) =
             db.query_row("SELECT paused,parallel FROM execution_policy", [], |r| {
                 Ok((r.get(0)?, r.get(1)?))
             })?;
@@ -496,14 +496,31 @@ impl Coordinator {
     }
 
     pub fn paused(&self) -> bool {
-        self.inner().paused.load(Ordering::Acquire)
+        self.inner().paused.load(Ordering::Acquire) != 0
     }
 
+    pub fn all_paused(&self) -> bool {
+        self.inner().paused.load(Ordering::Acquire) == 1
+    }
+
+    /// Keep the original stored 1 as a complete stop. Mode 2 is an
+    /// explicit background hold, including after a restart.
     pub fn set_paused(&self, paused: bool) -> Result<()> {
+        self.set_pause_mode(u8::from(paused))
+    }
+
+    pub fn pause_background(&self) -> Result<()> {
+        self.set_pause_mode(2)
+    }
+
+    fn set_pause_mode(&self, mode: u8) -> Result<()> {
         let inner = self.inner();
         let db = inner.db();
-        db.execute("UPDATE execution_policy SET paused=?", [paused])?;
-        inner.paused.store(paused, Ordering::Release);
+        db.execute("UPDATE execution_policy SET paused=?", [mode])?;
+        inner.paused.store(mode, Ordering::Release);
+        if mode == 1 {
+            inner.recordings.lock().unwrap().clear();
+        }
         inner.update_interest(&db)
     }
 
@@ -633,6 +650,14 @@ impl Coordinator {
         )?
         .pop()
         .context("Empty overview demand")
+    }
+
+    /// One revocable claim on the current verified interval. The job
+    /// and retained product are shared with other views and requests.
+    pub fn playback_music(&self, track: TrackKey, target: &Target) -> Result<Lease> {
+        self.acquire(std::slice::from_ref(target), Output::Music, true, track)?
+            .pop()
+            .context("Empty music demand")
     }
 
     pub fn chapter_window(&self) -> usize {
@@ -843,5 +868,10 @@ impl Drop for Lease {
         let _ = db.execute("DELETE FROM leases WHERE id=?", [self.id]);
         let _ = store::trim_cache(&mut db, inner.limits.cache_bytes);
         let _ = inner.update_interest(&db);
+        if self.output == Output::Music
+            && let Ok(key) = self.target.spec.source_key()
+        {
+            inner.retire_music(&db, key).ok();
+        }
     }
 }

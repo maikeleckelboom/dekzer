@@ -23,6 +23,14 @@ pub(crate) fn product(output: Output) -> &'static str {
     }
 }
 
+pub(crate) fn individual(scope: &Scope) -> Option<i64> {
+    match scope {
+        Scope::Track(id) | Scope::Region { track: id, .. } => Some(*id),
+        Scope::Selection(ids) if ids.len() == 1 => Some(ids[0]),
+        _ => None,
+    }
+}
+
 /// What a workload covers when the listener did not give it a name.
 pub(crate) fn scope_noun(scope: &Scope) -> String {
     match scope {
@@ -207,9 +215,9 @@ impl Preparation {
                 Ok(_) => Notification::new()
                     .id::<Preparation>()
                     .message(if next {
-                        format!("Analyzing {name} next.")
+                        format!("Queued {name} next.")
                     } else {
-                        format!("Analyzing {name}.")
+                        format!("Queued {name}.")
                     })
                     .placement(Anchor::BottomLeft)
                     .autohide(true),

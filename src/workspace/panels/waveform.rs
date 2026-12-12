@@ -271,6 +271,7 @@ pub(crate) struct Waveform {
     coverage: Option<&'static str>,
     evidence_pending: bool,
     presented: bool,
+    window_visible: bool,
     texture: Texture,
     input_at: Option<Instant>,
     zoom_label: Option<Task<()>>,
@@ -301,6 +302,12 @@ impl Waveform {
     ) -> Self {
         #[cfg(all(windows, feature = "qualification"))]
         zoom_journey::start(window, cx);
+        cx.observe_window_visibility(window, |panel, visibility, _, cx| {
+            panel.window_visible = visibility == WindowVisibility::Visible;
+            panel.observe_music(cx);
+            cx.notify();
+        })
+        .detach();
         cx.observe_window_activation(window, |panel, window, cx| {
             if !window.is_window_active() {
                 panel.cancel_press(window, cx);
@@ -324,6 +331,14 @@ impl Waveform {
                         panel.span_subject = subject;
                         panel.span_control.update(cx, |c, cx| c.discard_entry(cx));
                     }
+                }
+                if matches!(
+                    event,
+                    PlayerEvent::WaveChanged
+                        | PlayerEvent::TrackChanged
+                        | PlayerEvent::MarkersChanged
+                ) {
+                    panel.observe_music(cx);
                 }
                 if panel.presented
                     && (matches!(
@@ -376,6 +391,7 @@ impl Waveform {
             coverage: None,
             evidence_pending: false,
             presented: false,
+            window_visible: window.visibility() == WindowVisibility::Visible,
             texture: Default::default(),
             input_at: None,
             zoom_label: None,
@@ -622,7 +638,7 @@ impl Waveform {
     }
 
     fn release_surface(&mut self) {
-        self.music = Default::default();
+        self.music.reset();
         self.evidence_pending = false;
         self.cues.clear();
         self.detail.clear();
@@ -821,12 +837,20 @@ impl Waveform {
         Some(
             crate::ui::header::controls()
                 .child(match notice {
-                    Some(status) => context.detail(status, &material),
+                    Some(status) => context.detail(status, &material).into_any_element(),
                     None if self.settings.grid => {
-                        context.detail(self.music.summary(tempo_control), &material)
+                        let summary = self.music.summary(tempo_control);
+                        context
+                            .detail(summary.clone(), &material)
+                            .id("grid-status")
+                            .role(gpui::Role::Status)
+                            .aria_label(summary.clone())
+                            .tooltip(crate::ui::tooltips::text(summary))
+                            .into_any_element()
                     }
-                    None => context.space(),
+                    None => context.space().into_any_element(),
                 })
+                .children(self.music_action(cx))
                 .when(inspecting, |header| {
                     header.child(
                         Button::new("follow-waveform")
@@ -900,6 +924,8 @@ impl PanelContent for Entity<Waveform> {
             if !presented {
                 panel.interrupt_span(cx);
                 panel.release_surface();
+            } else {
+                panel.observe_music(cx);
             }
             cx.notify();
         });
@@ -948,7 +974,6 @@ impl Render for Waveform {
             .position
             .update(&track, frame_nanos(Instant::now()), grabbed);
         let active = self.presented && window.visibility() == WindowVisibility::Visible;
-        self.observe_music(active, cx);
         let surface = self.surface(&track, cx);
         let shown = self.position.viewport;
         let axis = self.settings.axis();

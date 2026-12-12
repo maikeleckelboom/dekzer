@@ -458,6 +458,15 @@ fn musical_edits_replay_across_reopen_but_refuse_a_different_chapter_or_source()
             Edit::Tempo(190000),
         )?),
     };
+    let key = initial.preparation().unwrap();
+    let mut interpreted = initial.clone();
+    interpreted.corrections.key = edits.key;
+    assert_eq!(interpreted.preparation(), Some(key));
+    interpreted.corrections.grid.clone_from(&edits.grid);
+    assert_eq!(interpreted.preparation(), None);
+    interpreted.corrections.key = None;
+    assert_eq!(interpreted.preparation(), Some(key));
+    assert_eq!(interpreted.timeline(), edits.grid.as_ref());
     let change = store.edit_music(&initial, edits.clone())?;
     assert!(store.edit_music(&initial, edits.clone()).is_err());
     drop(store);
