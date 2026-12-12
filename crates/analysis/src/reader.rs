@@ -1,3 +1,6 @@
+#[cfg(any(feature = "qualification", feature = "test-fixtures"))]
+pub(crate) mod qualification;
+
 use crate::{Activity, Output, RequestId, RequestInfo, Status, Target, requests, store};
 use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, params};

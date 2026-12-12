@@ -35,8 +35,14 @@ fn run(ctx: &Execution<'_>, jobs: &[Job]) -> Result<()> {
         anyhow::bail!("Expected one spectral summary job")
     };
     let input = ctx.dependency(job, Output::SpectralPreview)?;
-    let preview = spectral::powers(&job.spec, input.bytes())?;
-    let frames = job.spec.end - job.spec.first;
+    let data = summarize(&job.spec, input.bytes())?;
+    ctx.progress(job, 1, 1)?;
+    ctx.publish_from_artifact(job, &input, vec![(Output::SpectralSummary, data)])
+}
+
+pub(crate) fn summarize(spec: &crate::target::Spec, bytes: &[u8]) -> Result<Vec<u8>> {
+    let preview = spectral::powers(spec, bytes)?;
+    let frames = spec.end - spec.first;
     let mut remaining = frames;
     let mut sums = vec![0f64; preview.bands_per_bin];
     for bin in preview.powers.chunks_exact(preview.bands_per_bin) {
@@ -50,8 +56,7 @@ fn run(ctx: &Execution<'_>, jobs: &[Job]) -> Result<()> {
     for sum in sums {
         data.extend(((sum / frames as f64) as f32).to_le_bytes());
     }
-    ctx.progress(job, 1, 1)?;
-    ctx.publish_from_artifact(job, &input, vec![(Output::SpectralSummary, data)])
+    Ok(data)
 }
 
 pub(crate) fn decode(bytes: &[u8]) -> Result<SpectralSummary> {

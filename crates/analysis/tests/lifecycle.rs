@@ -1465,3 +1465,130 @@ fn workload_observation_stays_cheap_for_a_fifty_thousand_track_library() -> Resu
     ensure!(slowest < Duration::from_millis(50), "{slowest:?}");
     Ok(())
 }
+
+#[test]
+fn qualification_requires_every_current_member_binding_and_exact_product() -> Result<()> {
+    use analysis_core::{AnalysisReader, ExpectedWorkload, ResolvedMember, TRACK_PRODUCTS};
+    let temp = tempfile::tempdir()?;
+    let profile = temp.path();
+    let path = profile.join("source.au");
+    audio(&path, 64000, 13)?;
+    let source = BoundSource::open(&path, None)?;
+    let members = || -> Result<Vec<Member>> {
+        Ok(vec![
+            Member {
+                track: 1,
+                target: source.frames(0, 32000)?,
+            },
+            Member {
+                track: 2,
+                target: source.frames(0, 32000)?,
+            },
+            Member {
+                track: 3,
+                target: source.frames(32000, 64000)?,
+            },
+        ])
+    };
+    let scope = Scope::Playlist(42);
+    let c = Coordinator::open(profile, Default::default())?;
+    let batch = c.begin_all("playlist", CATALOG, scope.clone())?;
+    c.append_page(
+        batch,
+        &members()?
+            .into_iter()
+            .map(ResolvedMember::Bound)
+            .collect::<Vec<_>>(),
+    )?;
+    c.seal(batch)?;
+    for request in c.workload_requests(batch.id)? {
+        wait(&c, request, |s| s.fulfilled == 3)?;
+    }
+    // A second, valid workload must never mask damage to the first.
+    submit(
+        &c,
+        "extra",
+        1,
+        &members()?[0].target,
+        Output::SpectralPreview,
+    )?;
+    let summary = submit(
+        &c,
+        "summary",
+        1,
+        &members()?[0].target,
+        Output::SpectralSummary,
+    )?;
+    drop(c);
+    let verify_summary = || {
+        AnalysisReader::open(profile)?.verify_workload(
+            summary,
+            ExpectedWorkload {
+                catalog: CATALOG,
+                scope: &Scope::BoundMembers,
+                products: &[Output::SpectralSummary],
+                members: &members()?[..1],
+                missing: None,
+                dismissed: false,
+            },
+        )
+    };
+    let verify = |dismissed| {
+        AnalysisReader::open(profile)?.verify_workload(
+            batch.id,
+            ExpectedWorkload {
+                catalog: CATALOG,
+                scope: &scope,
+                products: &TRACK_PRODUCTS,
+                members: &members()?,
+                missing: None,
+                dismissed,
+            },
+        )
+    };
+    let db = Connection::open(analysis_core::schema::database(profile))?;
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM artifacts", [], |r| r.get::<_, i64>(0))?,
+        6
+    );
+    verify(false)?;
+    assert!(verify(true).is_err());
+    verify_summary()?;
+    // Each destructive probe is committed for the separate read-only verifier.
+    // Restore the pristine fixture after each one.
+    drop(db);
+    let original = fs::read(analysis_core::schema::database(profile))?;
+    for change in [
+        "DELETE FROM members WHERE request=1 AND track=1",
+        "UPDATE members SET canceled=1 WHERE request=1 AND track=1",
+        "UPDATE members SET job=(SELECT job FROM members WHERE request=1 AND track=3) WHERE request=1 AND track=1",
+        "UPDATE requests SET catalog=zeroblob(16) WHERE id=2",
+        "UPDATE requests SET sealed=0 WHERE id=2",
+        "UPDATE requests SET generation=generation+1 WHERE id=2",
+        "UPDATE requests SET product=3 WHERE id=2",
+        "UPDATE requests SET control='canceled' WHERE id=2",
+        "DELETE FROM request_batches WHERE request=2",
+        "UPDATE jobs SET obsolete=1",
+        "UPDATE jobs SET producer='retired'",
+        "UPDATE jobs SET state='outdated'",
+        "UPDATE jobs SET spec='{}'",
+        "UPDATE jobs SET computation=zeroblob(32)",
+        "UPDATE job_dependencies SET digest=zeroblob(32)",
+        "UPDATE artifacts SET data=zeroblob(length(data)) WHERE product=1",
+        "DELETE FROM artifacts WHERE product=2",
+        "UPDATE artifacts SET digest=zeroblob(32) WHERE product=4",
+        "UPDATE artifacts SET (data,digest)=(SELECT data,digest FROM artifacts WHERE product=4 ORDER BY id LIMIT 1) WHERE product=4",
+    ] {
+        let path = analysis_core::schema::database(profile);
+        let db = Connection::open(&path)?;
+        assert!(db.execute(change, [])? > 0);
+        drop(db);
+        assert!(verify(false).is_err(), "Accepted {change}");
+        if change.contains("SET data=zeroblob") {
+            assert!(verify_summary().is_err(), "Accepted corrupt summary input");
+        }
+        fs::write(path, &original)?;
+        verify(false)?;
+    }
+    Ok(())
+}

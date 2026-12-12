@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import subprocess
 import sys
 import time
 import traceback
@@ -20,6 +21,20 @@ from qualify_spectrum import click_control, screenshot
 
 def readonly(path):
     return sqlite3.connect(path.resolve(strict=True).as_uri() + "?mode=ro", uri=True)
+
+
+def verify_products(exe, profile, leader, plan, scope, tracks, *, missing=None, dismissed=False):
+    """Check the exact workload against fresh media via a read-only qualification reader."""
+    cli = exe.with_name("dekzer-cli.exe")
+    command = [cli, "analysis", "verify-products", str(leader), plan,
+               "canceled" if dismissed else "active", "none" if missing is None else str(missing),
+               *map(str, scope)]
+    result = subprocess.run(command, env=dict(os.environ, DEKZER_PROFILE_DIR=str(profile)),
+                            capture_output=True, text=True, timeout=180)
+    if result.returncode:
+        raise RuntimeError(f"Workload {leader} failed product verification: {result.stderr.strip()}")
+    verified = json.loads(result.stdout)
+    assert sorted(verified) == sorted(set(tracks)), (verified, tracks)
 
 
 def journey(args):
@@ -65,13 +80,21 @@ def journey(args):
         with readonly(analysis) as db:
             return db.execute(sql, values).fetchall()
 
-    def all_tracks_ready():
-        # Two Tracks can legitimately share one verified source and frame range.
-        # Check each member's requested products through its actual job binding.
-        completed = rows("SELECT m.track FROM members m JOIN requests r ON r.id=m.request "
-                         "JOIN artifacts a ON a.job=m.job AND a.product=r.product "
-                         "GROUP BY m.track HAVING count(DISTINCT a.product)=3")
-        return {track for (track,) in completed} == set(args.ids)
+    def verify_playlist(*, dismissed=False):
+        verify_products(args.exe, out, 1, "all", ("playlist", playlist), args.ids,
+                        missing=args.missing, dismissed=dismissed)
+
+    def await_playlist(timeout, message):
+        # Poll cheaply while work runs. A matching set only starts the independent
+        # verifier. Never combine members across workloads or count shared jobs.
+        expected = {(track, product) for track in args.ids for product in (1, 2, 4)}
+        def published():
+            return set(rows("SELECT m.track,r.product FROM request_batches b "
+                            "JOIN requests r ON r.id=b.request JOIN members m ON m.request=r.id "
+                            "JOIN jobs j ON j.id=m.job JOIN artifacts a ON a.job=j.id AND a.product=r.product "
+                            "WHERE b.batch=1 AND r.sealed AND j.state='ready'")) == expected
+        until(published, timeout=timeout, message=message)
+        verify_playlist()
 
     app = launch(args.exe, out, config)
     report = {}
@@ -114,7 +137,7 @@ def journey(args):
             settings["limits"].pop("free_space_reserve_bytes")
             (out / "analysis-settings.json").write_text(json.dumps(settings))
             app = launch(args.exe, out)
-            until(all_tracks_ready, timeout=120, message="recovery after restoring filesystem headroom")
+            await_playlist(timeout=120, message="recovery after restoring filesystem headroom")
             report.update(held_attempts=attempts, artifacts=rows("SELECT count(*) FROM artifacts")[0][0],
                           simulated_reserve=True)
             (out / "result.json").write_text(json.dumps(report, indent=2))
@@ -134,7 +157,7 @@ def journey(args):
             assert rows("SELECT id,attempt FROM jobs ORDER BY id") == attempts
             click(app, "Raise the storage limit and retry", role="Button")
             click(app, "5 GB", role="MenuItem")
-            until(all_tracks_ready, timeout=120, message="storage recovery without source reconciliation")
+            await_playlist(timeout=120, message="storage recovery without source reconciliation")
             assert rows("SELECT count(*) FROM storage_denials") == [(0,)]
             assert rows("SELECT count(*) FROM request_retries") == [(0,)]
             assert json.loads((out / "analysis-settings.json").read_text())["limits"]["storage_bytes"] == 5 << 30
@@ -147,7 +170,7 @@ def journey(args):
             close(app)
             app = launch(args.exe, out)
             wait_for(app, "Analysis options", role="Button")
-            assert all_tracks_ready()
+            verify_playlist()
             report.update(held_attempts=attempts, artifacts=rows("SELECT count(*) FROM artifacts")[0][0],
                           raised_budget_gib=5, final_limit=None)
             (out / "result.json").write_text(json.dumps(report, indent=2))
@@ -163,6 +186,7 @@ def journey(args):
             progress = until(progressing, timeout=60, message="determinate row progress")
             screenshot(hwnd, out / "progress.png")
             until(lambda: rows("SELECT count(*) FROM artifacts") == [(3,)], timeout=180, message="track analysis")
+            verify_products(args.exe, out, 1, "all", ("track", args.ids[0]), [args.ids[0]])
             (out / "result.json").write_text(json.dumps(dict(dpi=report["dpi"], row=progress["name"]), indent=2))
             return
         close_inspector(hwnd)
@@ -205,7 +229,10 @@ def journey(args):
         # A hold on the surviving workload outlives both its neighbor and a global resume.
         control_rects(hwnd, ["Resume All Analysis"], focus=True)
         press(hwnd, 0x0D)
-        wait_for(app, "1 paused")
+        wait_for(app, "Pause All Analysis", role="Button")
+        wait_for(app, "Workload paused · 0 found", role="ProgressBar")
+        assert rows("SELECT paused FROM execution_policy") == [(0,)]
+        assert rows("SELECT id FROM requests WHERE control='paused' ORDER BY id") == [(1,), (2,), (3,)]
         wait_for(app, "Resume Preparation session", role="Button")
         screenshot(hwnd, out / "single-held.png")
         assert rows("SELECT control FROM requests WHERE id=1") == [("paused",)]
@@ -236,7 +263,8 @@ def journey(args):
         timed_action("Pause All Analysis", "Button", lambda: rows("SELECT paused FROM execution_policy") == [(1,)]
                      and rows("SELECT count(*) FROM jobs WHERE state='running'") == [(0,)])
         click(app, "Resume All Analysis", role="Button")
-        until(all_tracks_ready, timeout=180, message="all three products for every available track")
+        await_playlist(timeout=180, message="all three products for every available track")
+        verify_products(args.exe, out, 7, "all", ("track", args.ids[0]), [args.ids[0]])
         click(app, anchor, role="Button")
         wait_for(app, "Waveform overview · Ready")
         assert not any(c["name"].startswith(f"Analyze {title}") for c in named_controls(hwnd))
@@ -258,6 +286,7 @@ def journey(args):
         assert rows("SELECT DISTINCT track FROM members WHERE request>9") == [(args.ids[0],)]
         assert rows("SELECT id,attempt FROM jobs ORDER BY id") == attempts
         assert rows("SELECT tracks FROM request_reuse WHERE request=10") == [(1,)]
+        verify_products(args.exe, out, 10, "all", ("selection", args.ids[0]), [args.ids[0]])
         report["filtered_batch_reused_tracks"] = 1
         click(app, "Panel menu", role="Button")
         click(app, "Choose Product for Playlist", role="MenuItem")
@@ -265,6 +294,7 @@ def journey(args):
         until(lambda: rows("SELECT product,sealed FROM requests WHERE id>12") == [(4, 1)],
               timeout=60, message="one independent playlist product")
         assert rows("SELECT id,attempt FROM jobs ORDER BY id") == attempts
+        verify_products(args.exe, out, 13, "summary", ("playlist", playlist), args.ids, missing=args.missing)
         report["single_product"] = "Spectral summary"
         screenshot(hwnd, out / "panel.png")
         resize(hwnd, 920, 660)
@@ -297,12 +327,17 @@ def journey(args):
             assert any(r["name"] == "Preparation session" for r in named_controls(hwnd) if r["kind"] == "TabItem")
             wait_for(app, f"Show {missing} in the Music Browser", role="Button")
             report["reveal_of_missing_track"] = "declined; location kept"
-            click(app, "Show all analysis", role="Button")
+            # The unavailable-track notification covers the back button.
+            # Activate it by keyboard and verify we returned to the workload list.
+            control_rects(hwnd, ["Show all analysis"], focus=True)
+            press(hwnd, 0x0D)
+            wait_for(app, "Show problems in Preparation session · Spectral summary", role="Button")
             timed_action("Dismiss problems in Preparation session", "Button",
                          lambda: rows("SELECT control FROM requests WHERE id=1") == [("canceled",)])
             until(lambda: all(r["name"] != "Show problems in Preparation session" for r in named_controls(hwnd)),
                   message="dismissed problems leave the panel")
-            assert all_tracks_ready()
+            verify_playlist(dismissed=True)
+            verify_products(args.exe, out, 13, "summary", ("playlist", playlist), args.ids, missing=args.missing)
     finally:
         close(app)
     # Open the first track's physical folder as a configurable Tracks table
@@ -316,6 +351,7 @@ def journey(args):
                                        (args.ids[0],)).fetchone()
         db.execute("PRAGMA ignore_check_constraints=ON")
         db.execute("UPDATE files SET verified_audio=x'00' WHERE id=?", (source_id,))
+    os.environ["DEKZER_QUALIFY_FIXTURE_ROOT"] = str(Path(path).parent)
     app = launch(args.exe, out, config)
     try:
         hwnd, _ = wait_for(app, "Status unavailable", timeout=60, role="DataItem")

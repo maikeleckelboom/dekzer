@@ -22,6 +22,8 @@ pub use previews::{CatalogPreview, PREVIEW_WINDOW, PreviewReads};
 mod reader;
 mod requests;
 pub mod schema;
+#[cfg(any(feature = "qualification", feature = "test-fixtures"))]
+pub use reader::qualification::ExpectedWorkload;
 pub use reader::{AnalysisReader, ArtifactState, Availability};
 pub use requests::{MEMBER_PAGE, RequestInfo, ResolvedMember, SELECTION_LIMIT, Scope, Submission};
 mod center_residual;

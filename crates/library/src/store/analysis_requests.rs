@@ -350,6 +350,48 @@ fn snapshot(
     Ok(())
 }
 
+/// Independently resolve a small qualification fixture without consulting
+/// retained results or submitting work. Only the declared offline Track may fail.
+#[cfg(feature = "qualification")]
+pub fn qualification_members(
+    profile: &Path,
+    scope: &Scope,
+    missing: Option<i64>,
+) -> Result<([u8; 16], Vec<analysis_core::Member>)> {
+    use analysis_core::{Member, Output, ResolvedMember};
+    let (mut db, catalog) = catalog(profile)?;
+    snapshot(&mut db, Membership::Scope(scope), &|| true)?;
+    let mut members = Vec::new();
+    let mut offline = None;
+    resolve(
+        &db,
+        scope,
+        Output::SpectralPreview,
+        &|| true,
+        |_| Ok(Vec::new()),
+        |page| {
+            for row in page {
+                match row {
+                    ResolvedMember::Bound(m) => members.push(Member {
+                        track: m.track,
+                        target: m.target.clone(),
+                    }),
+                    ResolvedMember::Unavailable { track, .. } if Some(*track) == missing => {
+                        offline = Some(*track)
+                    }
+                    _ => anyhow::bail!("Could not verify the current Track binding"),
+                }
+            }
+            Ok(())
+        },
+    )?;
+    ensure!(
+        offline == missing && catalog_instance(profile)? == catalog,
+        "Fixture membership changed"
+    );
+    Ok((catalog, members))
+}
+
 fn fill(
     profile: &Path,
     coordinator: &Coordinator,
