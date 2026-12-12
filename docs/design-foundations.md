@@ -33,6 +33,6 @@ The window keeps one player bar below the workspace. Its Track, transport and ma
 
 The seek slider is the default. The optional overview uses the same position, scope and seek command. A fitted overview stays still while the playhead moves. Panning interrupts follow. Independent Waveform panels can inspect detail while the player shows the whole program. Indicate the playing Track in its visible context and keep cue pads distinct from navigation.
 
-## Next frontend work
+## Frontend verification
 
-Verify changes in the real window with constrained sizes, independent panels, keyboard operation, silent playback and restoration. Exercise physical DPI configurations when available and record emulated scales separately. [Product roadmap](engineering/roadmap.md) · [Dock mechanics](../vendor/README.md)
+Follow [native visual qualification](../AGENTS.md#native-visual-qualification) before editing and through review. Check constrained sizes, independent panels, keyboard operation, silent playback and restoration in the real window. [Product roadmap](engineering/roadmap.md) · [Dock mechanics](../vendor/README.md)
