@@ -12,8 +12,7 @@ Read the [engineering specification](docs/engineering/README.md) and [glossary](
 
 ## Qualification and integration
 
-- Follow the [mission storage budget](docs/engineering/README.md#mission-storage). Close every mission with a short receipt, removal of disposable builds and evidence, and a free-space check. Record any exceptions and when to revisit them.
-
+- Follow the [mission storage guidelines](docs/engineering/README.md#mission-storage). At closeout, check free space and retire only disposable outputs owned by this mission. Protect concurrent sessions, active builds and staged executables. Record any exceptions and when to revisit them.
 - Keep development branches linear. Fetch and rebase or replay feature commits onto the latest integrated main. Use an expected-tip lease when updating a published branch after an authorized rewrite. Squash at integration and preserve previously integrated history.
 - Use one agent by default. Choose a focused outcome, review the actual diff and start with the narrowest regression check. Exercise changed interactions in the native Windows player on a private desktop with silent audio and an isolated profile. Keep the smallest useful failure reproducer through resolution and distinguish logical scaling from a physical display.
 - At review, qualify the exact revision with locked workspace tests, all-target/all-feature warnings-denied Clippy, formatting, naming, American English, architecture and relevant native journeys. Build production and qualification executables separately. Record the workload, results, limitations and optimized executable path. For multi-session work keep one short handoff outside the checkout. [Windows development](docs/development-builds.md)
