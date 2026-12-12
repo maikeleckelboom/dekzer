@@ -12,6 +12,29 @@ use gpui::{App, AppContext, Context, Entity, Task};
 use library_core::store::{Ticket, analysis_requests};
 use std::{sync::Arc, sync::atomic::Ordering, time::Duration};
 
+/// A passive waveform grid read can verify an entire recording.
+/// Latch an interruption even if playback finishes before the read unwinds.
+/// A deferred read keeps the last snapshot and retries on the observer timer.
+pub(crate) fn passive_music_read<T>(
+    coordinator: &Coordinator,
+    ticket: &Ticket,
+    generation: u64,
+    read: impl FnOnce(&dyn Fn() -> bool) -> Result<T>,
+) -> Result<Option<T>> {
+    let interrupted = std::cell::Cell::new(false);
+    let valid = || {
+        if coordinator.foreground_busy() || !ticket.is_current(generation) {
+            interrupted.set(true);
+        }
+        !interrupted.get()
+    };
+    if !valid() {
+        return Ok(None);
+    }
+    let result = read(&valid);
+    if valid() { result.map(Some) } else { Ok(None) }
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub enum Query {
     Summary {
@@ -123,23 +146,35 @@ impl Observer {
                 let interval = query.interval();
                 let interval = if failed { Duration::from_secs(2) } else { interval };
                 let host = host.clone();
+                let edits = host.as_ref().map(AnalysisHost::music_generation);
                 let worker_ticket = ticket.clone();
                 let result: Result<Option<Observation<Snapshot>>> = cx
                     .background_spawn(async move {
                         if !worker_ticket.is_current(generation) {
                             return Ok(None);
                         }
-                        let Some(coordinator) = host
+                        let host = host
                             .as_ref()
-                            .context("Analysis storage is unavailable")?
-                            .observed_coordinator()?
+                            .context("Analysis storage is unavailable")?;
+                        let Some(coordinator) = host.observed_coordinator()?
                         else {
                             return Ok(None);
                         };
-                        if seen == Some(coordinator.sequence()) {
+                        if seen == Some((coordinator.sequence(), edits)) {
                             return Ok(None);
                         }
-                        Ok(Some(query.read(coordinator)?))
+                        let mut result = query.read(coordinator)?;
+                        if let Query::Summary { catalog, tracks } = &*query
+                            && let Snapshot::Summary(rows) = &mut result.data
+                        {
+                            // Table corrections use the verified catalog observation
+                            // and stored dimensions. They never reopen recordings.
+                            library_core::store::markers::music::apply_corrections(
+                                &host.0.profile, *catalog, tracks, rows,
+                                &|| worker_ticket.is_current(generation),
+                            )?;
+                        }
+                        Ok(Some(result))
                     })
                     .await;
                 if !ticket.is_current(generation) {
@@ -148,7 +183,7 @@ impl Observer {
                 let state = match result {
                     Ok(Some(snapshot)) => {
                         failed = false;
-                        seen = Some(snapshot.sequence);
+                        seen = Some((snapshot.sequence, edits));
                         Some(State::Ready(Box::new(snapshot)))
                     }
                     Ok(None) => None,
@@ -302,7 +337,8 @@ pub(crate) fn admit(
 
 pub enum WorkloadAction {
     Pause(bool),
-    Parallel(bool),
+    Performance(analysis_core::Performance),
+    WorkerLimit(usize),
     /// Persist and apply the payload budget for analysis results.
     StorageLimit(u64),
 }
@@ -314,11 +350,29 @@ pub fn workload(action: WorkloadAction, cx: &mut App) -> Task<Result<()>> {
             host.wake_resolver();
             Ok(())
         }),
-        WorkloadAction::Parallel(value) => edit_policy(
+        WorkloadAction::Performance(value) => edit_policy(
             value,
             "Change Analysis Execution Mode",
             cx,
-            |_, coordinator, expected, target| coordinator.change_parallel(expected, target),
+            |_, coordinator, expected, target| coordinator.change_performance(expected, target),
+        ),
+        WorkloadAction::WorkerLimit(value) => edit_policy(
+            value,
+            "Change Analysis Worker Limit",
+            cx,
+            |host, c, expected, target| {
+                c.change_worker_ceiling(expected, target, |before| {
+                    ensure!(
+                        super::limits(&host.0.profile)?.cpu_lanes == before,
+                        "The saved analysis worker limit changed."
+                    );
+                    super::persist_limit(
+                        &host.0.profile,
+                        "cpu_lanes",
+                        (target != analysis_core::AUTOMATIC_WORKERS).then_some(target as u64),
+                    )
+                })
+            },
         ),
         WorkloadAction::StorageLimit(value) => edit_policy(
             value,

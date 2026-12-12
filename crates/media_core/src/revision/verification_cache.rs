@@ -54,6 +54,7 @@ impl StreamKey {
 pub(super) fn verify(
     file: File,
     known_object: bool,
+    audio_only: bool,
     alive: &dyn Fn() -> bool,
 ) -> io::Result<Arc<VerifiedFile>> {
     // The newly opened file already excludes writes and deletion. An upgrade
@@ -71,14 +72,18 @@ pub(super) fn verify(
             .iter()
             .find(|(k, _)| k == key)
             .and_then(|(_, weak)| weak.upgrade());
-        if let Some(pin) = pin {
+        if let Some(pin) = pin
+            && (audio_only || pin.revision.is_some())
+        {
             #[cfg(test)]
             super::reuse_tests::hit();
             return Ok(pin);
         }
     }
 
-    let (revision, audio) = digest::revisions(&file, alive)?;
+    // Only a positively identified, pinned stream can be reopened
+    // without the raw digest. Other leases keep full verification.
+    let (revision, audio) = digest::revisions(&file, audio_only && reusable.is_some(), alive)?;
     let pin = Arc::new(VerifiedFile {
         file,
         revision,
@@ -87,6 +92,16 @@ pub(super) fn verify(
     });
     if let Some(key) = reusable {
         let mut pins = PINS.lock().unwrap();
+        // Do not downgrade a full verification that won a concurrent race.
+        if pin.revision.is_none()
+            && let Some(full) = pins
+                .iter()
+                .find(|(k, _)| k == key)
+                .and_then(|(_, weak)| weak.upgrade())
+                .filter(|p| p.revision.is_some())
+        {
+            return Ok(full);
+        }
         pins.retain(|(k, weak)| k != key && weak.strong_count() > 0);
         if pins.len() == CAPACITY {
             pins.pop_front();

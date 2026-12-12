@@ -116,7 +116,7 @@ fn windows_verification_reuse_and_disjoint_rewrites() -> io::Result<()> {
     // Publication and readers must still validate the bytes they reopen.
     let twin = dir.path().join("audio:twin");
     fs::write(&twin, &other)?;
-    named.path = twin;
+    named.lease.path = twin;
     assert!(named.revalidate().is_err());
     assert!(named.reader().is_err());
     drop(named);
@@ -192,4 +192,92 @@ fn unrelated_verification_and_renames_finish_under_cache_pressure() -> io::Resul
     completion
         .recv_timeout(Duration::from_secs(10))
         .expect("Verification and rename must both finish")
+}
+
+#[test]
+fn transient_audio_never_substitutes_for_a_verified_container() -> io::Result<()> {
+    let _probe = PROBE.lock().unwrap();
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("audio.wav");
+    let mut wav = b"RIFF\x28\0\0\0WAVEfmt \x10\0\0\0\x01\0\x02\0\x80\xbb\0\0\0\xee\x02\0\x04\0\x10\0data\x04\0\0\0\x01\0\x02\0".to_vec();
+    fs::write(&path, &wav)?;
+    let audio = VerifiedAudio::open_while(&path, &|| true)?;
+    assert!(matches!(
+        audio.audio_revision(),
+        AudioRevision::PcmWaveV1(_)
+    ));
+    let digest = ContainerRevision(Sha256::digest(&wav).into());
+    let fallback = verification_cache::verify(open_source(&path)?, false, true, &|| true)?;
+    assert_eq!(fallback.revision, Some(digest));
+    assert_eq!(fallback.audio, audio.audio_revision());
+    drop(fallback);
+    assert!(OpenOptions::new().write(true).open(&path).is_err());
+    let full = VerifiedSource::open(&path)?;
+    assert_eq!(full.revision(), digest);
+    assert_eq!(audio.audio_revision(), full.audio_revision());
+    let again = VerifiedAudio::open_while(&path, &|| true)?;
+    if audio.pin.stream.is_some() {
+        // This fixture is an unnamed stream.
+        assert!(audio.pin.revision.is_none());
+        assert!(std::sync::Arc::ptr_eq(&again.pin, &full.lease.pin));
+    } else {
+        assert_eq!(audio.pin.revision, Some(digest));
+    }
+    assert!(VerifiedAudio::open_while(&path, &|| false).is_err());
+    drop((again, audio, full));
+
+    // An unrecognized trailer must include the earlier data in the raw key.
+    wav.extend_from_slice(b"XXXX\0\0\0\0");
+    wav[4] += 8;
+    fs::write(&path, &wav)?;
+    let fallback = VerifiedAudio::open_while(&path, &|| true)?;
+    assert_eq!(
+        fallback.audio_revision(),
+        AudioRevision::Container(ContainerRevision(Sha256::digest(&wav).into()))
+    );
+    drop(fallback);
+    dir.close()
+}
+
+#[test]
+fn audio_and_full_digests_agree_at_format_boundaries() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("probe");
+    let compare = |bytes: &[u8], skip: bool| -> io::Result<()> {
+        fs::write(&path, bytes)?;
+        let (raw, expected) = digest::revisions(&File::open(&path)?, false, &|| true)?;
+        assert_eq!(raw, Some(ContainerRevision(Sha256::digest(bytes).into())));
+        let (container, actual) = digest::revisions(&File::open(&path)?, true, &|| true)?;
+        assert_eq!(actual, expected);
+        assert_eq!(container, if skip { None } else { raw });
+        Ok(())
+    };
+    let mut bytes = b"fLaC\x80\0\0\x22".to_vec();
+    bytes.extend([0; 34]);
+    bytes.extend([255, 248]);
+    bytes.resize(400_000, 42);
+    compare(&bytes, true)?;
+    let calls = Cell::new(0);
+    assert!(
+        digest::revisions(&File::open(&path)?, true, &|| {
+            calls.set(calls.get() + 1);
+            calls.get() < 3
+        })
+        .is_err()
+    );
+    bytes[43] = 0;
+    compare(&bytes, false)?;
+
+    for chunks in [127, 128] {
+        let mut wav = b"RIFF\0\0\0\0WAVEfmt \x10\0\0\0\x01\0".to_vec();
+        wav.extend([0; 14]);
+        for _ in 2..chunks {
+            wav.extend_from_slice(b"JUNK\0\0\0\0");
+        }
+        wav.extend_from_slice(b"data\x03\0\0\0abc\0");
+        let length = wav.len() as u32 - 8;
+        wav[4..8].copy_from_slice(&length.to_le_bytes());
+        compare(&wav, chunks < 128)?;
+    }
+    dir.close()
 }

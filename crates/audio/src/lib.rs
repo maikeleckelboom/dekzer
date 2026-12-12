@@ -692,10 +692,15 @@ impl Transport {
                     let command = if ticking && !engine.retry_next && wait.is_zero() {
                         None
                     } else {
-                        match rx.recv_timeout(wait) {
+                        let sample = engine.pressure_interval(wait);
+                        match rx.recv_timeout(sample) {
                             Ok(None) => break,
                             Ok(Some(_)) if shutdown.requested.load(Ordering::Acquire) => break,
                             Ok(Some(slot)) => Some(slot),
+                            Err(mpsc::RecvTimeoutError::Timeout) if sample < wait => {
+                                engine.update_decode_pressure();
+                                continue;
+                            }
                             Err(mpsc::RecvTimeoutError::Timeout) => None,
                             Err(mpsc::RecvTimeoutError::Disconnected) => break,
                         }
@@ -728,6 +733,7 @@ impl Transport {
                         engine.end_voice(End::SourceFailed);
                         engine.status.error = Some(format!("{error:#}"));
                     }
+                    engine.update_decode_pressure();
                     engine.refresh_flags();
                     let mut s = shared.lock().unwrap();
                     if s.status != engine.status {
@@ -821,6 +827,7 @@ struct OverviewCommit {
 struct Engine {
     last_overview: Option<OverviewCommit>,
     analysis_pressure: Option<analysis_core::Pressure>,
+    decode_pressure: Option<analysis_core::PressureHold>,
     preparation: library_core::store::Ticket,
     preparation_generation: u64,
     seeking: Option<Slot>,
@@ -950,6 +957,7 @@ struct ObservedDecoder {
     reader: PlaybackReader,
     state: Arc<OutputState>,
     cursor: usize,
+    priming: Option<(usize, mpsc::SyncSender<()>)>,
     failed: bool,
 }
 
@@ -976,6 +984,16 @@ impl StreamDecoder for ObservedDecoder {
             std::thread::sleep(Duration::from_millis(1));
             return Err(io::Error::from(io::ErrorKind::InvalidData));
         }
+        // A subsequent request means the scheduler already transferred
+        // the earlier block into its render ring. No renderer-side wait.
+        if self
+            .priming
+            .as_ref()
+            .is_some_and(|(target, _)| self.cursor >= *target)
+            && let Some((_, ready)) = self.priming.take()
+        {
+            let _ = ready.try_send(());
+        }
         match self.reader.decode_while(
             &|| self.state.gate.load(Ordering::Acquire) & CLOSED == 0,
             kira_frame,
@@ -986,6 +1004,7 @@ impl StreamDecoder for ObservedDecoder {
                 Ok(frames)
             }
             Err(error) => {
+                self.priming = None;
                 self.failed = true;
                 self.state.decode_failed.store(true, Ordering::Release);
                 *self.state.error.lock().unwrap() =
@@ -1124,7 +1143,11 @@ impl kira::sound::Sound for ObservedSound {
         self.rendered = to;
         #[cfg(all(windows, feature = "qualification"))]
         if let Some(trace) = &mut self.trace {
-            trace.commit(frame);
+            trace.commit(
+                frame,
+                frames,
+                (state == PlaybackState::Playing).then_some(out.len() as f64 * dt * self.rate),
+            );
         }
         self.state.state.store(state as u8, Ordering::Release);
         self.state.gate.fetch_and(!RENDERING, Ordering::Release);
@@ -1157,16 +1180,27 @@ impl kira::sound::SoundData for ObservedData {
             volume: AtomicU32::new(self.volume.to_bits()),
             ..Default::default()
         });
+        // A streaming sound becomes eligible for rendering immediately
+        // after into_sound returns. Give its scheduler a bounded head start
+        // on this transport worker. Prepared cues use their own attack PCM.
+        let (primed, ready) = mpsc::sync_channel(1);
+        let target = self
+            .start
+            .saturating_add(((rate / 80.).ceil() as usize).min(8192));
         let data = StreamingSoundData::from_decoder(ObservedDecoder {
             reader: self.reader,
             state: state.clone(),
             cursor: self.start,
+            priming: Some((target, primed)),
             failed: false,
         })
         .volume(db(self.volume))
         .fade_in_tween(self.fade_in)
         .start_position(kira::sound::PlaybackPosition::Samples(self.start));
         let (inner, handle) = data.into_sound()?;
+        let start = diagnostics::begin_stage();
+        let buffered = ready.recv_timeout(Duration::from_millis(5)).is_ok();
+        diagnostics::stage(start, "audio_prime", u64::from(buffered), self.start as u64);
         #[cfg(all(windows, feature = "qualification"))]
         let (trace, trace_rx) = diagnostics::AudioTrace::channel().unzip();
         Ok((
@@ -1344,6 +1378,7 @@ impl Engine {
         #[cfg(all(windows, feature = "qualification"))]
         self.trace_audio();
         self.voice = None;
+        self.decode_pressure = None;
         self.status.presentation = None;
         self.status.output_advancing = false;
         self.activity = None;
@@ -2695,6 +2730,60 @@ impl Engine {
     fn trace_audio(&mut self) {
         if let Some(trace) = self.voice.as_mut().and_then(|voice| voice.trace.as_mut()) {
             diagnostics::AudioTrace::drain(trace);
+        }
+    }
+
+    // At high source rates a normal 40 ms tick can outlast the low
+    // watermark. Sample halfway through that margin without publishing
+    // extra transport updates or waking an idle player.
+    fn pressure_interval(&self, wait: Duration) -> Duration {
+        if self.analysis_pressure.is_some()
+            && self.status.playing
+            && let Some(voice) = &self.voice
+        {
+            // The ring often fills within a few milliseconds of a new voice.
+            // Recheck the release watermark promptly while pressure is held.
+            if self.decode_pressure.is_some() {
+                return wait.min(Duration::from_millis(2));
+            }
+            return wait
+                .min(Duration::from_secs_f64(2048. / voice.rate).max(Duration::from_millis(1)));
+        }
+        wait
+    }
+
+    // Sample existing source counters on the transport worker.
+    // Never acquire a pressure hold on the audio thread.
+    fn update_decode_pressure(&mut self) {
+        let Some(pressure) = &self.analysis_pressure else {
+            return;
+        };
+        let low = self.status.playing
+            && self.scrubbing.is_none()
+            && (self.routes.is_none() || self.status.output.active.is_some())
+            && self.voice.as_ref().is_some_and(|voice| {
+                if voice.state() != PlaybackState::Playing {
+                    return false;
+                }
+                let cursor = voice.state.cursor.load(Ordering::Acquire);
+                let decoded = voice.state.decoded.load(Ordering::Acquire);
+                // No refill is necessary once the rest of the run is decoded.
+                // Aim for 80 ms to engage and 160 ms to resume.
+                // Keep both thresholds inside the 16,384-frame read-ahead
+                // windows used by Kira and prepared navigation at high rates.
+                let floor = ((voice.rate * 0.080).ceil() as usize).min(4096);
+                let threshold = if self.decode_pressure.is_some() {
+                    floor * 2
+                } else {
+                    floor
+                };
+                decoded < (self.limit * voice.rate).round() as usize
+                    && decoded.saturating_sub(cursor) < threshold
+            });
+        if low {
+            self.decode_pressure.get_or_insert_with(|| pressure.hold());
+        } else {
+            self.decode_pressure = None;
         }
     }
 

@@ -1796,18 +1796,27 @@ impl Shell {
             }
             // Once exit is final, disposable work may stop. Keep the profile
             // owned and the foreground executor available until workers settle.
-            let Ok((indexer, analysis)) = this.update(cx, |s, cx| {
+            let Ok((indexer, waveform, analysis)) = this.update(cx, |s, cx| {
                 let indexer = s
                     .services
                     .catalog
                     .update(cx, |catalog, _| catalog.stop_scans());
+                let waveform = s
+                    .services
+                    .player
+                    .update(cx, |player, _| player.stop_waveform());
                 let analysis = crate::analysis::host::AnalysisHost::shutdown(cx);
-                (indexer, analysis)
+                (indexer, waveform, analysis)
             }) else {
                 return;
             };
             let transport = cx.background_spawn(async move { shutdown.shutdown() });
             let workers = cx.background_spawn(async move {
+                if let Some(worker) = waveform
+                    && worker.join().is_err()
+                {
+                    eprintln!("Waveform worker panicked during shutdown");
+                }
                 analysis.await;
                 if let Some(reader) = reader
                     && let Err(error) = reader.await

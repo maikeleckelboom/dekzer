@@ -38,6 +38,7 @@ use waveform::{Role, TimeAxis};
 #[cfg(all(windows, feature = "qualification"))]
 mod zoom_journey;
 
+mod music;
 mod scrub;
 mod zoom;
 use scrub::Press;
@@ -229,6 +230,8 @@ impl DeckPosition {
 #[serde(default, rename_all = "camelCase")]
 struct Settings {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
+    grid: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     vertical: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     reverse_time_axis: bool,
@@ -252,6 +255,8 @@ struct SettingsChanged;
 impl EventEmitter<SettingsChanged> for Waveform {}
 
 pub(crate) struct Waveform {
+    music: music::State,
+    tempo_control: Entity<crate::ui::drag_value::State>,
     settings: Settings,
     player: Entity<Player>,
     detail: View,
@@ -350,6 +355,8 @@ impl Waveform {
         .detach();
         Self {
             settings,
+            music: Default::default(),
+            tempo_control: cx.new(crate::ui::drag_value::State::new),
             player: services.player.clone(),
             detail: services.player.read(cx).wave_view(),
             motion: services.wave_motion.clone(),
@@ -569,22 +576,22 @@ impl Waveform {
             start: track.range.start as u64,
             end: (track.range.start + track.overview.frame_count()) as u64,
         });
-        let loaded = self
-            .detail
-            .residency(track.generation, &track.source, preview, |latency| {
-                waveform::planning::residency(
-                    rate,
-                    waveform::FrameRange {
-                        start: reach.start as u64,
-                        end: reach.end as u64,
-                    },
-                    view.required_range(),
-                    viewport,
-                    view.width as f64,
-                    self.position.velocity,
-                    latency,
-                )
-            });
+        let loaded =
+            self.detail
+                .residency(track.generation, &track.source, preview, |plan, latency| {
+                    plan.update(
+                        rate,
+                        waveform::FrameRange {
+                            start: reach.start as u64,
+                            end: reach.end as u64,
+                        },
+                        view.required_range(),
+                        viewport,
+                        view.width as f64,
+                        self.position.velocity,
+                        latency,
+                    )
+                });
         evidence.pages = loaded.pages;
         evidence.samples = loaded.samples;
         (evidence, loaded.coverage)
@@ -615,6 +622,7 @@ impl Waveform {
     }
 
     fn release_surface(&mut self) {
+        self.music = Default::default();
         self.evidence_pending = false;
         self.cues.clear();
         self.detail.clear();
@@ -678,7 +686,7 @@ impl Waveform {
             return false;
         };
         let view = projection.view;
-        let marks = self.player.read(cx).marker_overlay(None);
+        let marks = self.musical_overlay(cx);
         if self.cue_hover.active()
             && self
                 .displayed
@@ -716,7 +724,11 @@ impl Waveform {
                 &evidence,
                 surface.viewport.first,
             );
+            self.detail.recycle(evidence);
             diagnostics::stage(start, "wave_retained_submit", u64::from(ready), 0);
+            if ready && status.is_none() && coverage.exact > 0 {
+                diagnostics::stage(start, "wave_detail_exact", coverage.exact as u64, 1);
+            }
             if !ready {
                 *self.displayed.borrow_mut() = None;
             } else {
@@ -800,10 +812,19 @@ impl Waveform {
             Some(status @ (LOADING_DETAIL | REFINING)) => (None, Some(status)),
             status => (status, None),
         };
+        // Activity shares this row. Preserve a readable tempo in the summary
+        // when there isn't space for a separate editing control.
+        let tempo_control = self.settings.grid
+            && context
+                .available
+                .is_none_or(|w| w >= if inspecting { 460. } else { 350. });
         Some(
             crate::ui::header::controls()
                 .child(match notice {
                     Some(status) => context.detail(status, &material),
+                    None if self.settings.grid => {
+                        context.detail(self.music.summary(tempo_control), &material)
+                    }
                     None => context.space(),
                 })
                 .when(inspecting, |header| {
@@ -827,6 +848,12 @@ impl Waveform {
                         .size(px(crate::ui::activity::SIZE))
                         .flex_shrink_0()
                         .into_any_element(),
+                })
+                .when(tempo_control, |header| {
+                    header.children(self.tempo_control(cx))
+                })
+                .when(context.available.is_none_or(|w| w >= 290.), |header| {
+                    header.child(self.grid_button(cx))
                 })
                 .child(self.zoom_control(title, cx)),
         )
@@ -921,6 +948,7 @@ impl Render for Waveform {
             .position
             .update(&track, frame_nanos(Instant::now()), grabbed);
         let active = self.presented && window.visibility() == WindowVisibility::Visible;
+        self.observe_music(active, cx);
         let surface = self.surface(&track, cx);
         let shown = self.position.viewport;
         let axis = self.settings.axis();
@@ -954,7 +982,7 @@ impl Render for Waveform {
         let texture = self.texture.clone();
         let settings = self.settings;
         let menu_panel = cx.weak_entity();
-        let markers = self.player.read(cx).marker_overlay(None);
+        let markers = self.musical_overlay(cx);
         let cues = self.cues.clone();
         let input = self.input_at.take();
         let inspecting = self.position.inspecting.is_some() && !grabbed;
@@ -1055,6 +1083,16 @@ impl Render for Waveform {
                                     (scale * 96.).round() as u64,
                                 );
                                 if ready {
+                                    if Self::coverage(coverage, track.source.available).is_none()
+                                        && coverage.exact > 0
+                                    {
+                                        diagnostics::stage(
+                                            start,
+                                            "wave_detail_exact",
+                                            coverage.exact as u64,
+                                            0,
+                                        );
+                                    }
                                     diagnostics::stage(
                                         start,
                                         "wave_scene_motion",
@@ -1156,6 +1194,7 @@ impl Render for Waveform {
                             menu = Player::cue_context_menu(&player, menu, &row, window, cx);
                         }
                         let selected = panel.read(cx).pointer_position(window.mouse_position(), cx);
+                        menu = Self::musical_menu(&panel, menu, selected.as_ref(), window, cx);
                         menu = Player::marker_menu(&player, menu, selected, cx).separator();
                     }
                     for (label, vertical, checked) in [
@@ -1228,6 +1267,7 @@ mod tests {
             (true, true, TimeAxis::Up),
         ] {
             let settings = Settings {
+                grid: false,
                 vertical,
                 reverse_time_axis: reverse,
                 span: Some(12.5),

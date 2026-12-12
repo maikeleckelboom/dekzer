@@ -40,6 +40,7 @@ pub struct TrackSummary {
     pub lead: Option<TrackRequest>,
     /// Current producer manifests matching the indexed default stream and exact interval.
     pub retained: Vec<Output>,
+    pub music: Option<crate::MusicSummary>,
     pub paused: bool,
 }
 
@@ -198,6 +199,9 @@ pub enum FocusedWorkload {
 /// history and is not part of this observation.
 #[derive(Debug)]
 pub struct WorkloadsObservation {
+    pub performance: crate::Performance,
+    pub admitted_lanes: usize,
+    pub worker_ceiling: usize,
     pub storage_blocked: bool,
     pub drive_space_low: bool,
     pub foreground_busy: bool,
@@ -599,7 +603,7 @@ impl Coordinator {
                     let mut product_lead=db.prepare_cached("SELECT r.id,r.product,r.snapshot_millis,r.sealed,r.control,r.resolution_error
                         FROM requests r WHERE r.id=(SELECT request FROM track_requests WHERE catalog=? AND track=? AND product=?
                         ORDER BY rank,request DESC LIMIT 1)")?;
-                    for output in crate::TRACK_PRODUCTS {
+                    for output in crate::track_products() {
                         if let Some(mut lead)=product_lead.query_row(params![catalog,track,output as i64],request_row).optional()? {
                             lead.member=activity.query_row(params![lead.request.0,track],member).optional()?;
                             products.push(lead);
@@ -646,6 +650,7 @@ impl Coordinator {
                     .optional()?;
             }
             let mut retained = Vec::new();
+            let mut music = None;
             if let Some(key) = revision
                 && let Some(spec) = manifests.resolve(key)?
             {
@@ -659,6 +664,15 @@ impl Coordinator {
                         retained.push(product?);
                     }
                 }
+                if retained.contains(&Output::Music) {
+                    music = self
+                        .inner()
+                        .music_summaries
+                        .lock()
+                        .unwrap()
+                        .get(&db, &spec)
+                        .inspect_err(|_| self.inner().notify())?;
+                }
             }
             data.push(TrackSummary {
                 key: TrackKey {
@@ -667,6 +681,7 @@ impl Coordinator {
                 },
                 lead: first,
                 retained,
+                music,
                 paused,
             });
         }
@@ -803,7 +818,7 @@ impl Coordinator {
                 ELSE 0 END),0) FROM artifacts a WHERE NOT EXISTS(SELECT 1 FROM interests i WHERE i.job=a.job AND i.product=a.product)",[],|r|r.get(0))?;
             Ok(GlobalObservation {
                 foreground_busy:self.foreground_busy(), request_details, reclaimable_bytes: reclaimable_bytes as u64,
-                paused, parallel, priority, lane_limit: self.inner().limits.cpu_lanes,
+                paused, parallel, priority, lane_limit: self.inner().resources.workers,
                 payload_bytes: payload_bytes as u64, storage_budget: self.storage_budget(),
                 request_counts,
                 member_counts,
@@ -832,7 +847,7 @@ impl Coordinator {
         let inner = self.inner();
         inner.healthy()?;
         let db = inner.db();
-        let (paused, parallel, priority): (bool, bool, Option<i64>) = db.query_row(
+        let (paused, parallel, priority): (bool, u8, Option<i64>) = db.query_row(
             "SELECT paused,parallel,next_request FROM execution_policy",
             [],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
@@ -1029,8 +1044,11 @@ impl Coordinator {
                 drive_space_low,
                 foreground_busy: self.foreground_busy(),
                 paused,
-                parallel,
-                lane_limit: inner.limits.cpu_lanes,
+                parallel: parallel != 0,
+                performance: crate::Performance::read(parallel)?,
+                admitted_lanes: self.worker_budget(),
+                worker_ceiling: self.worker_ceiling(),
+                lane_limit: inner.resources.workers,
                 payload_bytes: payload_bytes.max(0) as u64,
                 storage_budget: self.storage_budget(),
                 open,

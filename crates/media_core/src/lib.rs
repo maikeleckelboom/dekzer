@@ -6,7 +6,7 @@ pub use picture::{FlacPicture, PictureInput};
 mod preparation;
 pub use preparation::PreparationCache;
 mod revision;
-pub use revision::{AudioRevision, ContainerRevision, NativeFile, VerifiedSource};
+pub use revision::{AudioRevision, ContainerRevision, NativeFile, VerifiedAudio, VerifiedSource};
 
 /// The revision of the samples Media Core's readers decode. Change it
 /// deliberately with any change that could alter decoded samples: a codec,

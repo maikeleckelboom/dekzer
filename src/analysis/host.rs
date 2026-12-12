@@ -37,9 +37,16 @@ impl Settings {
     }
 }
 
-/// Record a new storage limit in the profile's settings, keeping every other
+/// Record a new limit in the profile's settings, keeping every other
 /// setting as written. The file is replaced atomically.
 fn persist_storage_limit(profile: &Path, bytes: u64) -> Result<()> {
+    persist_limit(
+        profile,
+        "storage_bytes",
+        (bytes != analysis_core::UNLIMITED_STORAGE).then_some(bytes),
+    )
+}
+fn persist_limit(profile: &Path, name: &str, value_to_save: Option<u64>) -> Result<()> {
     let path = profile.join("analysis-settings.json");
     Settings::read(profile)?;
     let mut value = match std::fs::read(&path) {
@@ -55,10 +62,10 @@ fn persist_storage_limit(profile: &Path, bytes: u64) -> Result<()> {
         .or_insert_with(|| serde_json::json!({}))
         .as_object_mut()
         .context("Analysis limits must be an object")?;
-    if bytes == analysis_core::UNLIMITED_STORAGE {
-        limits.remove("storage_bytes");
+    if let Some(value) = value_to_save {
+        limits.insert(name.into(), value.into());
     } else {
-        limits.insert("storage_bytes".into(), bytes.into());
+        limits.remove(name);
     }
     let mut staged = tempfile::NamedTempFile::new_in(profile)?;
     serde_json::to_writer_pretty(staged.as_file_mut(), &value)?;
@@ -77,6 +84,7 @@ struct State {
     opening: Mutex<()>,
     pressure: analysis_core::Pressure,
     active: AtomicBool,
+    music_generation: std::sync::atomic::AtomicU64,
     observers: Mutex<Vec<async_channel::WeakSender<()>>>,
     resolvers: [(async_channel::Sender<()>, async_channel::Receiver<()>); 2],
     resolver_tasks: Mutex<Vec<gpui::Task<()>>>,
@@ -97,6 +105,7 @@ impl AnalysisHost {
             opening: Mutex::new(()),
             pressure: Default::default(),
             active: AtomicBool::new(true),
+            music_generation: Default::default(),
             observers: Mutex::default(),
             resolvers: std::array::from_fn(|_| async_channel::bounded(1)),
             resolver_tasks: Mutex::default(),
@@ -177,6 +186,15 @@ impl AnalysisHost {
             let _ = wake.try_send(());
             true
         });
+    }
+
+    pub(crate) fn music_changed(&self) {
+        self.0.music_generation.fetch_add(1, Ordering::Release);
+        self.command_finished();
+    }
+
+    pub(crate) fn music_generation(&self) -> u64 {
+        self.0.music_generation.load(Ordering::Acquire)
     }
 
     fn wake_resolver(&self) {
@@ -426,7 +444,14 @@ mod tests {
         std::fs::write(&file, b"{\"unknown\":true}").unwrap();
         assert!(Settings::read(profile.path()).is_err());
         std::fs::write(&file, r#"{"limits":{"chapter_window":1}}"#).unwrap();
+        persist_limit(profile.path(), "cpu_lanes", Some(3)).unwrap();
         persist_storage_limit(profile.path(), 5 << 30).unwrap();
+        assert_eq!(Settings::read(profile.path()).unwrap().limits.cpu_lanes, 3);
+        persist_limit(profile.path(), "cpu_lanes", None).unwrap();
+        assert_eq!(
+            Settings::read(profile.path()).unwrap().limits.cpu_lanes,
+            analysis_core::AUTOMATIC_WORKERS
+        );
         let settings = Settings::read(profile.path()).unwrap();
         assert_eq!(settings.limits.storage_bytes, 5 << 30);
         persist_storage_limit(profile.path(), analysis_core::UNLIMITED_STORAGE).unwrap();

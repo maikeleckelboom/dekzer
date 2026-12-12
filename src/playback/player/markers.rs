@@ -191,6 +191,39 @@ pub(crate) fn row_range(snapshot: &ProgramMarkers, segments: Range<usize>) -> Ra
 }
 
 impl Player {
+    pub(crate) fn musical_store(&self) -> Option<Handle> {
+        self.markers.store.clone()
+    }
+
+    pub(crate) fn musical_segment(&self) -> Option<usize> {
+        self.segment
+    }
+
+    pub(crate) fn navigate_music(&mut self, destination: Position, cx: &mut Context<Self>) {
+        let Position { segment: i, frame } = destination;
+        if !self.marker_scope().is_some_and(|s| s.contains(&i)) {
+            return;
+        }
+        let Some(program) = self.program.as_ref() else {
+            return;
+        };
+        let segment = &program.segments[i];
+        if !segment.frames.contains(&frame) {
+            return;
+        }
+        let at = segment.at(frame);
+        let (position, length) = if self.disc_view() {
+            (at, program.duration_nanos)
+        } else {
+            (
+                at - segment.nanos.start,
+                segment.nanos.end - segment.nanos.start,
+            )
+        };
+        if length > 0 {
+            self.seek_fraction(position as f64 / length as f64, cx);
+        }
+    }
     pub(crate) fn program_markers(&self) -> Option<&Arc<ProgramMarkers>> {
         self.markers.snapshot.as_ref()
     }
@@ -708,7 +741,7 @@ impl Player {
         rows.get(index)
     }
 
-    fn contiguous_segments(&self, program: &Program) -> Option<Range<usize>> {
+    pub(crate) fn contiguous_segments(&self, program: &Program) -> Option<Range<usize>> {
         let current = self.segment?;
         let adjacent = |i: usize, j: usize| {
             let (a, b) = (&program.segments[i], &program.segments[j]);

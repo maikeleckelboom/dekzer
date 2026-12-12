@@ -8,14 +8,13 @@ use library_core::timeline::Source;
 #[cfg(test)]
 use std::ops::Range;
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     collections::HashMap,
     path::PathBuf,
     sync::{Arc, Mutex, mpsc},
 };
 #[cfg(feature = "qualification")]
 use std::{
-    cell::RefCell,
     collections::HashSet,
     hash::{DefaultHasher, Hash, Hasher},
     sync::OnceLock,
@@ -167,6 +166,12 @@ pub type Evidence = store::Evidence;
 struct Registered {
     key: SourceKey,
     source: Arc<Source>,
+}
+
+// Keep the binding for the program lifetime, including after eviction,
+// and share it with overview reads of every chapter on this source.
+struct Validated {
+    source: Arc<Source>,
     audio: Option<media_core::AudioRevision>,
 }
 
@@ -176,7 +181,7 @@ pub struct Store {
     evidence: EvidenceStore,
     sources: HashMap<PathBuf, Registered>,
     next_source: u64,
-    validated: HashMap<PathBuf, Arc<Source>>,
+    validated: HashMap<PathBuf, Validated>,
 }
 
 impl Default for Store {
@@ -211,9 +216,42 @@ impl Store {
         if self.revision == revision {
             self.validated = sources
                 .into_iter()
-                .map(|s| (s.path.clone(), s.clone()))
+                .map(|s| {
+                    let audio = self
+                        .validated
+                        .get(&s.path)
+                        .filter(|known| Arc::ptr_eq(&known.source, s))
+                        .and_then(|known| known.audio);
+                    (
+                        s.path.clone(),
+                        Validated {
+                            source: s.clone(),
+                            audio,
+                        },
+                    )
+                })
                 .collect();
         }
+    }
+
+    pub(crate) fn needs_binding(&self, revision: u64, source: &Arc<Source>) -> bool {
+        self.revision == revision
+            && self
+                .validated
+                .get(&source.path)
+                .is_some_and(|known| Arc::ptr_eq(&known.source, source) && known.audio.is_none())
+    }
+
+    pub(crate) fn bind_audio(
+        &mut self,
+        revision: u64,
+        source: &Arc<Source>,
+        audio: media_core::AudioRevision,
+    ) -> bool {
+        self.revision == revision
+            && self.validated.get_mut(&source.path).is_some_and(|known| {
+                Arc::ptr_eq(&known.source, source) && *known.audio.get_or_insert(audio) == audio
+            })
     }
 
     pub fn next(&mut self, revision: u64) -> Option<Work> {
@@ -230,7 +268,10 @@ impl Store {
         Some(Work {
             reservation,
             key: Key::new(&source.source, key.request),
-            expected: source.audio,
+            expected: self
+                .validated
+                .get(&source.source.path)
+                .and_then(|known| known.audio),
             observed: Cell::new(None),
             invalidated: Cell::new(false),
         })
@@ -250,17 +291,17 @@ impl Store {
             self.abandon(work);
             return false;
         }
-        if work.source_changed() {
+        if work.source_changed()
+            || (value.is_some()
+                && work
+                    .observed
+                    .get()
+                    .is_some_and(|audio| !self.bind_audio(revision, &work.key.source, audio)))
+        {
             self.evidence.retire(work.reservation.key().source);
             self.validated.remove(&work.key.source.path);
             self.collect_sources();
             return false;
-        }
-        if value.is_some()
-            && let Some(audio) = work.observed.get()
-            && let Some(entry) = self.sources.get_mut(&work.key.source.path)
-        {
-            entry.audio = Some(audio);
         }
         let tile = value.map(|tile| match tile {
             Tile::Evidence(page) => store::Tile::Evidence(page),
@@ -273,7 +314,7 @@ impl Store {
 
     fn register(&mut self, source: &Arc<Source>) -> Option<SourceKey> {
         let current = self.validated.get(&source.path)?;
-        if !Arc::ptr_eq(current, source) {
+        if !Arc::ptr_eq(&current.source, source) {
             return None;
         }
         let previous = self.sources.get(&source.path);
@@ -304,7 +345,6 @@ impl Store {
             Registered {
                 key,
                 source: source.clone(),
-                audio: None,
             },
         );
         Some(key)
@@ -360,6 +400,8 @@ pub struct View {
     id: u64,
     shared: Arc<Mutex<Store>>,
     wake: mpsc::SyncSender<()>,
+    workspace: RefCell<store::ResidencyWorkspace>,
+    spare: RefCell<Evidence>,
     #[cfg(feature = "qualification")]
     trace: RefCell<ResidencyTrace>,
 }
@@ -384,6 +426,8 @@ impl View {
             id,
             shared,
             wake,
+            workspace: Default::default(),
+            spare: Default::default(),
             #[cfg(feature = "qualification")]
             trace: RefCell::default(),
         }
@@ -420,15 +464,31 @@ impl View {
         revision: u64,
         source: &Arc<Source>,
         preview: Option<FrameRange>,
-        plan: impl FnOnce(DecodeLatency) -> planning::ResidencyPlan,
+        update: impl FnOnce(&mut planning::ResidencyPlan, DecodeLatency),
     ) -> Evidence {
+        let latency = {
+            let store = self.shared.lock().unwrap();
+            if store.revision != revision {
+                return Evidence::default();
+            }
+            store.evidence.decode_latency()
+        };
+        let mut workspace = self.workspace.borrow_mut();
+        let plan = workspace.plan_mut();
+        update(plan, latency);
+        plan.set_channel_power(waveform_source::CHANNEL_POWER);
+        #[cfg(feature = "qualification")]
+        {
+            static REACTIVE: OnceLock<bool> = OnceLock::new();
+            if *REACTIVE.get_or_init(|| std::env::var_os("DEKZER_RESIDENCY_REACTIVE").is_some()) {
+                plan.ahead.clear();
+            }
+        }
         let mut store = self.shared.lock().unwrap();
         if store.revision != revision {
             return Evidence::default();
         }
         let id = store::ViewId(self.id);
-        let plan = plan(store.evidence.decode_latency())
-            .with_channel_power(waveform_source::CHANNEL_POWER);
         let Some(source) = store.register(source) else {
             store.evidence.clear_view(id);
             store.collect_sources();
@@ -441,19 +501,12 @@ impl View {
                 .count();
             return evidence;
         };
-        let key = |request| store::Key { source, request };
-        let required: Vec<_> = plan.required.into_iter().map(key).collect();
-        let ahead: Vec<_> = plan.ahead.into_iter().map(|item| item.map(key)).collect();
-        #[cfg(feature = "qualification")]
-        let ahead = {
-            static REACTIVE: OnceLock<bool> = OnceLock::new();
-            if *REACTIVE.get_or_init(|| std::env::var_os("DEKZER_RESIDENCY_REACTIVE").is_some()) {
-                Vec::new()
-            } else {
-                ahead
-            }
-        };
-        let (evidence, changed) = store.evidence.request_timed(id, &required, &ahead, preview);
+        let (required, ahead) = workspace.bind(source);
+        let mut evidence = self.spare.take();
+        let changed =
+            store
+                .evidence
+                .request_timed_into(id, required, ahead, preview, &mut evidence);
         if let Some(timestamp) = diagnostics::begin_stage() {
             let at = Some(timestamp);
             #[cfg(feature = "qualification")]
@@ -483,7 +536,7 @@ impl View {
                     }
                 }
             }
-            let visible = store.evidence.visible_residency(&required);
+            let visible = store.evidence.visible_residency(required);
             for (stage, count) in [
                 ("wave_residency_geometry", visible.geometry),
                 ("wave_residency_spectral", visible.spectral),
@@ -514,6 +567,16 @@ impl View {
             let _ = self.wake.try_send(());
         }
         evidence
+    }
+
+    /// Only after synchronous submission. Deferred canvas draws keep their
+    /// own snapshot. No page or sample pins survive in the spare vectors.
+    pub fn recycle(&self, mut frame: waveform::gpui::SurfaceEvidence) {
+        frame.pages.clear();
+        frame.samples.clear();
+        let mut spare = self.spare.borrow_mut();
+        spare.pages = frame.pages;
+        spare.samples = frame.samples;
     }
 
     pub fn clear(&self) {
@@ -561,6 +624,47 @@ mod tests {
         Some(Tile::Samples(Arc::new(
             SampleBlock::new(first, vec![[0.0; 2]; 8192]).unwrap(),
         )))
+    }
+
+    #[test]
+    fn residency_rechecks_generation_and_reuses_only_empty_vectors() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = source(dir.path().join("changing.au"), b"one");
+        let shared = Arc::new(Mutex::new(Store::default()));
+        let (wake, _) = mpsc::sync_channel(1);
+        let view = View::new(4, shared.clone(), wake);
+        shared.lock().unwrap().set_sources(0, [&source]);
+        let request = Request::Samples(FrameRange::new(0, 8192).unwrap());
+        let plan = |p: &mut planning::ResidencyPlan, _: DecodeLatency| {
+            p.required.clear();
+            p.required.push(request);
+        };
+        assert_eq!(view.residency(0, &source, None, plan).coverage.pending, 1);
+        let work = shared.lock().unwrap().next(0).unwrap();
+        assert!(shared.lock().unwrap().publish(0, work, measured(0)));
+        let ready = view.residency(0, &source, None, plan);
+        let storage = ready.samples.as_ptr();
+        let weak = Arc::downgrade(&ready.samples[0]);
+        view.recycle(waveform::gpui::SurfaceEvidence {
+            samples: ready.samples,
+            ..Default::default()
+        });
+        let again = view.residency(0, &source, None, plan);
+        assert_eq!(again.samples.as_ptr(), storage);
+        view.recycle(waveform::gpui::SurfaceEvidence {
+            samples: again.samples,
+            ..Default::default()
+        });
+        let stale = view.residency(0, &source, None, |p, latency| {
+            plan(p, latency);
+            shared
+                .try_lock()
+                .expect("planning must not hold the store lock")
+                .reset(1);
+        });
+        assert!(stale.samples.is_empty());
+        assert!(weak.upgrade().is_none());
+        assert!(shared.lock().unwrap().next(1).is_none());
     }
 
     #[test]
@@ -640,6 +744,26 @@ mod tests {
             1
         );
         load(2, &fresh, 0, 300, &mut reader);
+        drop(reader.take());
+
+        // Only the overview has been measured. Resume the same program
+        // after a hidden interval, then request its very first detail.
+        let audio = Reader::bind_detail(&mut reader, &fresh, &|| true).unwrap();
+        drop(reader.take());
+        {
+            let mut store = shared.lock().unwrap();
+            store.reset(3);
+            store.set_sources(3, [&fresh]);
+            assert!(store.bind_audio(3, &fresh, audio));
+            store.set_sources(3, [&fresh]);
+        }
+        rewrite(400);
+        assert_eq!(fresh, describe());
+        view.tiles(3, Key::samples(&fresh, 0..8192), None);
+        let work = shared.lock().unwrap().next(3).unwrap();
+        assert!(work.load(&mut reader, &|| true).is_err());
+        assert!(work.source_changed());
+        assert!(!shared.lock().unwrap().publish(3, work, None));
     }
 
     #[test]

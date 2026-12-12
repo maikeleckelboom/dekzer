@@ -4,6 +4,8 @@ mod center_residual_retention;
 mod dependencies;
 #[path = "lifecycle/golden_products.rs"]
 mod golden_products;
+#[path = "lifecycle/music.rs"]
+mod music;
 #[path = "lifecycle/preservation.rs"]
 mod preservation;
 
@@ -63,6 +65,40 @@ fn wait(c: &Coordinator, id: RequestId, test: impl Fn(&Status) -> bool) -> Resul
         thread::sleep(Duration::from_millis(8));
     }
 }
+#[test]
+fn severe_memory_pressure_preserves_committed_overviews_and_defers_new_work() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("chapters.au");
+    audio(&path, 96000, 1)?;
+    let source = BoundSource::open(&path, None)?;
+    let first = source.frames(0, 48000)?;
+    let second = source.frames(48000, 96000)?;
+    drop(source);
+    let profile = dir.path().join("profile");
+    let c = Coordinator::open(&profile, Limits::default())?;
+    let id = submit(&c, "first", 1, &first, Output::WaveformOverview)?;
+    wait(&c, id, |s| s.fulfilled == 1)?;
+    let page = c.overview(&first)?.unwrap();
+    drop(c);
+
+    let c = Coordinator::open(&profile, Limits::default())?;
+    c.simulate_available_memory(Some(128 << 20));
+    assert_eq!(c.worker_budget(), 0);
+    assert!(c.try_reserve_waveform(32 << 20)?.is_none());
+    let pending = submit(&c, "second", 2, &second, Output::WaveformOverview)?;
+    let offline = dir.path().join("offline.au");
+    fs::rename(&path, &offline)?;
+    assert_eq!(c.overview(&first)?, Some(page.clone()));
+    assert!(c.overview(&second)?.is_none());
+    assert_eq!(c.status(pending)?.fulfilled, 0);
+    fs::rename(offline, path)?;
+    c.simulate_available_memory(None);
+    wait(&c, pending, |s| s.fulfilled == 1)?;
+    assert_eq!(c.overview(&first)?, Some(page));
+    assert!(c.overview(&second)?.is_some());
+    Ok(())
+}
+
 #[test]
 fn older_work_remains_visible_and_pause_survives_pressure_and_restart() -> Result<()> {
     let dir = tempfile::tempdir()?;
@@ -335,7 +371,16 @@ fn shared_requests_leases_and_catalog_generations_survive_restart() -> Result<()
     assert!(c.overview(&target)?.is_none());
     assert_eq!(c.activity(batch, None, 1)?[0].attempt, 1);
     c.release(batch)?;
-    fs::remove_file(&media)?;
+    // Publication precedes the worker's next claim, which releases its
+    // verification pin. Windows denies deletion while that pin is live.
+    // Require the file to actually go away without restarting the executor.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while let Err(error) = fs::remove_file(&media) {
+        if !cfg!(windows) || error.raw_os_error() != Some(32) || Instant::now() >= deadline {
+            return Err(error.into());
+        }
+        thread::sleep(Duration::from_millis(8));
+    }
     let warm = submit(&c, "offline retained", 20, &target, Output::SpectralPreview)?;
     assert_eq!(c.status(warm)?.fulfilled, 1);
     assert_eq!(c.status(other)?.fulfilled, 2);

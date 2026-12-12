@@ -18,6 +18,7 @@ test-fixtures = []
 [dependencies]
 anyhow.workspace = true
 media-core.workspace = true
+musical-intelligence.workspace = true
 rusqlite = { workspace = true, features = ["bundled", "functions"] }
 schema-migrations.workspace = true
 serde = { workspace = true, features = ["derive"] }
@@ -26,7 +27,7 @@ sha2.workspace = true
 waveform-core.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true, features = ["Win32_Storage_FileSystem"] }
+windows-sys = { workspace = true, features = ["Win32_Storage_FileSystem", "Win32_System_Power", "Win32_System_SystemInformation", "Win32_System_Threading"] }
 
 [target.'cfg(unix)'.dependencies]
 rustix = { workspace = true, features = ["fs"] }

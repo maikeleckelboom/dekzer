@@ -44,6 +44,26 @@ fn summary(observer: &Observer, key: TrackKey) -> Option<&TrackSummary> {
 }
 
 impl MusicTable {
+    pub(super) fn observes_analysis(&self) -> bool {
+        [Field::Analysis, Field::Bpm, Field::Key]
+            .iter()
+            .any(|&f| self.layout().has(f))
+    }
+
+    pub(super) fn musical_label(&self, row: usize, field: Field, cx: &App) -> String {
+        let Some(m) = self
+            .analysis_summary(row, cx)
+            .and_then(|s| s.music.as_ref())
+        else {
+            return "–".into();
+        };
+        if field == Field::Bpm {
+            m.bpm
+                .map_or_else(|| "Unknown".into(), |v| format!("{v:.2}"))
+        } else {
+            key_label(m.authored_key, m.harmony)
+        }
+    }
     pub(crate) fn filtered_preparation(&self) -> Option<Preparation> {
         let Contents::Library(p) = &self.rows.data else {
             return None;
@@ -130,7 +150,7 @@ impl MusicTable {
         let catalog = self.analysis_catalog();
         if presented
             && self.context != ContextKind::Release
-            && self.layout().has(Field::Analysis)
+            && self.observes_analysis()
             && catalog.is_some()
         {
             for i in self
@@ -460,6 +480,20 @@ fn product_state(
     (text, None)
 }
 
+fn key_label(
+    authored: Option<analysis_core::musical::Key>,
+    harmony: analysis_core::musical::Harmony,
+) -> String {
+    use analysis_core::musical::Harmony;
+    if let Some(key) = authored.or_else(|| harmony.key()) {
+        format!("{} · {}", key.name(true), key.camelot())
+    } else if matches!(harmony, Harmony::Ambiguous(..)) {
+        "Ambiguous".into()
+    } else {
+        "Unknown".into()
+    }
+}
+
 impl Render for Inspector {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let m = *materials(cx);
@@ -507,6 +541,41 @@ impl Render for Inspector {
                         )),
                     }),
             );
+        if let Some(music) = summary.and_then(|s| s.music.as_ref()) {
+            let tempo = music.bpm.map_or_else(
+                || "No clear tempo".to_string(),
+                |bpm| format!("{bpm:.2} BPM"),
+            );
+            let interpretation =
+                format!("{tempo} · {}", key_label(music.authored_key, music.harmony));
+            body = body.child(
+                div()
+                    .id("musical-interpretation")
+                    .role(Role::Label)
+                    .aria_value(interpretation.clone())
+                    .text_color(m.text)
+                    .child(interpretation),
+            );
+            if let Some(alternate) = music.alternate_bpm {
+                body = body.child(format!("Also supports about {alternate:.1} BPM"));
+            }
+            if music.bpm.is_some() && !music.authored_timing && music.automatic_coverage < 0.98 {
+                body = body.child(format!(
+                    "Beats cover {:.0}% of this Track",
+                    music.automatic_coverage * 100.
+                ));
+            }
+            if music.authored_key.is_some() || music.authored_timing {
+                body = body.child("With your corrections");
+            }
+            if let analysis_core::musical::Harmony::Ambiguous(a, b) = music.harmony {
+                body = body.child(format!("Detected · {} or {}", a.name(true), b.name(true)));
+            } else if music.authored_key.is_some()
+                && summary.is_some_and(|s| s.retained.contains(&analysis_core::Output::Music))
+            {
+                body = body.child(format!("Detected · {}", key_label(None, music.harmony)));
+            }
+        }
         let observed = match self.products.read(cx).state() {
             State::Ready(s) => match &s.data {
                 Snapshot::Tracks(rows) => rows.first(),
@@ -523,7 +592,7 @@ impl Render for Inspector {
             .py(px(4.))
             .border_t_1()
             .border_color(m.line);
-        for output in analysis_core::TRACK_PRODUCTS {
+        for output in analysis_core::track_products() {
             let lead = observed.and_then(|row| row.products.iter().find(|r| r.output == output));
             let retained = summary.is_some_and(|s| s.retained.contains(&output));
             let (status, detail) = if observed.is_some() && summary.is_some() {

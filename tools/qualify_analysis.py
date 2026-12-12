@@ -10,7 +10,7 @@ import sys
 import time
 import traceback
 
-from capture_interface import control_rects, press
+from capture_interface import control_rects, hover, press
 from capture_reference_workspaces import named_controls, resize
 from private_desktop import run, verify_worker
 from qualify_cue_latency import process_memory
@@ -252,8 +252,27 @@ def journey(args):
         until(lambda: rows("SELECT next_request FROM execution_policy") == [(7,)], message="renewed priority")
         close_inspector(hwnd)
         click(app, "Analysis options", role="Button")
-        click(app, "Use More Processor Cores", role="MenuItem")
+        click(app, "Balanced", role="MenuItem")
         until(lambda: rows("SELECT parallel FROM execution_policy") == [(1,)], message="parallel preparation")
+        click(app, "Analysis options", role="Button")
+        click(app, "Maximum Performance", role="MenuItem")
+        until(lambda: rows("SELECT parallel FROM execution_policy") == [(2,)], message="maximum preparation")
+
+        def worker_limit(label, expected):
+            click(app, "Analysis options", role="Button")
+            window, point = wait_for(app, "Worker Limit", role="MenuItem")
+            hover(window, point.x, point.y)
+            wait_for(app, label, role="MenuItem")
+            screenshot(window, out / f"workers-{label}.png", attempts=3)
+            click(app, label, role="MenuItem")
+            until(lambda: json.loads((out / "analysis-settings.json").read_text()).get("limits", {}).get("cpu_lanes")
+                  == expected, message=f"worker limit {label}")
+
+        worker_limit("1", 1)
+        worker_limit("Automatic", None)
+        click(app, "Analysis options", role="Button")
+        click(app, "Balanced", role="MenuItem")
+        until(lambda: rows("SELECT parallel FROM execution_policy") == [(1,)], message="restore balanced preparation")
         click(app, "Resume All Analysis", role="Button")
         playlist_tracks = distinct + (1 if missing else 0)
         until(lambda: rows("SELECT count(*) FROM members WHERE request=1") == [(playlist_tracks,)], timeout=90,

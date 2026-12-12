@@ -496,6 +496,17 @@ CREATE TABLE musical_markers(
 ) STRICT;
 CREATE INDEX musical_markers_track ON musical_markers(track_id, frame, id);
 
+-- A source change suspends a correction. Keep the prior interpretation
+-- available if that exact recording and interval return.
+CREATE TABLE musical_corrections(
+    track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE RESTRICT,
+    binding BLOB NOT NULL CHECK(length(binding)=32),
+    interpretation TEXT NOT NULL CHECK(
+        json_valid(interpretation) AND json_array_length(interpretation, '$.stream') IS 3
+    ),
+    PRIMARY KEY(track_id,binding)
+) STRICT, WITHOUT ROWID;
+
 -- Positions apply only to the owner's verified occurrence. Role and printed
 -- page association remain in artwork_edits and can be changed independently.
 CREATE TABLE artwork_booklet_order(

@@ -60,7 +60,8 @@ const SECTIONS: &[(&str, &str)] = &[
          FROM tracks t JOIN files a ON a.id = t.anchor JOIN files s ON s.id = t.source
          WHERE t.id IN (SELECT track_id FROM likes UNION SELECT track_id FROM ratings
              UNION SELECT track_id FROM playlist_entries UNION SELECT track_id FROM listening_occurrences
-             UNION SELECT track_id FROM musical_markers UNION SELECT track FROM catalog_owner_witnesses UNION SELECT track FROM track_artist_edits)
+             UNION SELECT track_id FROM musical_markers UNION SELECT track_id FROM musical_corrections
+             UNION SELECT track FROM catalog_owner_witnesses UNION SELECT track FROM track_artist_edits)
          ORDER BY t.id",
     ),
     (
@@ -68,6 +69,10 @@ const SECTIONS: &[(&str, &str)] = &[
         "SELECT id, track_id, audio_scheme, audio_digest, stream_id, sample_rate, source_frames,
             first_frame, end_frame, frame, name, color, revision
          FROM musical_markers ORDER BY id",
+    ),
+    (
+        "musical corrections",
+        "SELECT track_id,binding,interpretation FROM musical_corrections ORDER BY track_id,binding",
     ),
     (
         "catalog owners",

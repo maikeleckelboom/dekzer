@@ -78,8 +78,8 @@ fn claim(inner: &Inner, shorter_than: Option<u64>, lane: usize) -> Result<Option
     loop {
         if inner.stop.load(Ordering::Acquire)
             || inner.disk.cooling()
-            || inner.pressure.load(Ordering::Acquire)
-            || (lane != 0 && !inner.parallel.load(Ordering::Acquire))
+            || inner.yields_lane(lane)
+            || !inner.admits_lane(lane)
         {
             return Ok(None);
         }
@@ -242,6 +242,7 @@ fn claim_batch(
 }
 
 pub(crate) fn run(inner: &Inner, lane: usize) -> Result<()> {
+    crate::resources::platform::background();
     // Bridge adjacent chapter batches only while this lane is doing PCM work.
     // Media Core reopens each locator and owns the strong lease reuse policy.
     let pin = RefCell::new(None);
@@ -251,10 +252,12 @@ pub(crate) fn run(inner: &Inner, lane: usize) -> Result<()> {
             return Ok(());
         }
         if inner.pressure.load(Ordering::Acquire) {
+            inner.recordings.lock().unwrap().clear();
             pin.borrow_mut().take();
             inner.wait(seq, Duration::from_secs(60));
             continue;
         }
+        inner.refresh_budget(None);
         let next = match claim(inner, None, lane) {
             Err(e) if crate::storage::disk_full(&e) => {
                 inner.disk.write_failed(inner);
@@ -264,13 +267,28 @@ pub(crate) fn run(inner: &Inner, lane: usize) -> Result<()> {
         };
         let Some(batch) = next else {
             pin.borrow_mut().take();
-            inner.wait(seq, Duration::from_secs(60));
+            // At zero capacity no running attempt remains to sample memory.
+            // One existing worker rechecks and wakes the others on recovery.
+            let suspended = lane == 0 && !inner.admits_lane(0);
+            inner.wait(seq, Duration::from_secs(if suspended { 2 } else { 60 }));
             continue;
         };
         if batch.engine.pcm == crate::PcmAccess::None {
             pin.borrow_mut().take();
         }
+        let key = if batch.engine.id == crate::EngineId::Music {
+            batch
+                .jobs
+                .first()
+                .map(|j| j.spec.source_key())
+                .transpose()?
+        } else {
+            None
+        };
         drive(inner, batch, true, lane, &pin)?;
+        if let Some(key) = key {
+            inner.retire_music(key)?;
+        }
     }
 }
 
@@ -291,11 +309,18 @@ fn drive(
     let active_source = RefCell::new(None::<std::path::PathBuf>);
     let checked = std::cell::Cell::new(std::time::Instant::now());
     let current = || {
+        let check_catalog = checked.get().elapsed() >= Duration::from_millis(250);
+        if check_catalog {
+            inner.refresh_budget(None);
+        }
+        if !inner.admits_lane(lane) {
+            // A smaller budget returns unfinished work to the durable queue.
+            wanted.set(false);
+        }
         if !wanted.get() || inner.stop.load(Ordering::Acquire) {
             return false;
         }
         let epoch = inner.generation.load(Ordering::Acquire);
-        let check_catalog = checked.get().elapsed() >= Duration::from_millis(250);
         if epoch != observed.get() || check_catalog {
             let mut db = inner.db();
             if check_catalog {
@@ -334,9 +359,9 @@ fn drive(
         wanted.get()
     };
     let alive = || {
-        while current() && inner.pressure.load(Ordering::Acquire) {
+        while current() && inner.yields_lane(lane) {
             let seq = inner.sequence();
-            if inner.pressure.load(Ordering::Acquire) && current() {
+            if inner.yields_lane(lane) && current() {
                 inner.wait(seq, Duration::from_secs(1));
             }
         }

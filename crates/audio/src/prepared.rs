@@ -537,7 +537,11 @@ impl Session {
         self.state.state.store(state as u8, Release);
         #[cfg(all(windows, feature = "qualification"))]
         if let Some(trace) = &mut self.trace {
-            trace.commit(frame);
+            trace.commit(
+                frame,
+                available.saturating_sub(self.origin),
+                (state == PlaybackState::Playing).then_some(out.len() as f64 * dt * rate),
+            );
         }
     }
 }

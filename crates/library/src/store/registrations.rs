@@ -185,6 +185,7 @@ impl Store {
         tx.execute_batch("DELETE FROM tracks WHERE root_id IS NULL AND id IN (SELECT id FROM retired_tracks)
              AND id NOT IN (SELECT track_id FROM likes UNION SELECT track_id FROM ratings
                 UNION SELECT track_id FROM playlist_entries UNION SELECT track_id FROM musical_markers
+                UNION SELECT track_id FROM musical_corrections
                 UNION SELECT track_id FROM listening_occurrences WHERE track_id IS NOT NULL
                 UNION SELECT track_id FROM listening_release_evidence
                 UNION SELECT track FROM track_artist_edits

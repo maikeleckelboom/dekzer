@@ -51,9 +51,10 @@ impl CueLayer {
             state.target = None;
         }
         marks.paint(style, view, first, bounds, window, cx);
-        self.0.borrow_mut().fallback_visible = !marks
-            .placed(style, view, first, window.scale_factor())
-            .is_empty();
+        self.0.borrow_mut().fallback_visible = marks.grid.is_some()
+            || !marks
+                .placed(style, view, first, window.scale_factor(), 0.)
+                .is_empty();
     }
 
     pub fn repaint(
@@ -75,9 +76,10 @@ impl CueLayer {
         }
         !state.fallback_visible
             && marks.is_none_or(|marks| {
-                marks
-                    .placed(style, view, first, window.scale_factor())
-                    .is_empty()
+                marks.grid.is_none()
+                    && marks
+                        .placed(style, view, first, window.scale_factor(), 0.)
+                        .is_empty()
             })
     }
 }
@@ -110,8 +112,114 @@ mod native {
         /// The overview triangle and its keyline, at the origin of the time axis.
         tick: [ID2D1PathGeometry; 2],
         numerals: Option<IDWriteTextFormat>,
+        ruler: Option<RulerType>,
         last: Option<(Overlay, waveform::OrientedView, f64)>,
         empty: bool,
+    }
+
+    // Shape the ten digits and minus sign once per target and scale. The
+    // conservative maximum advance keeps groups stable even in proportional fonts.
+    struct RulerType {
+        cells: Vec<IDWriteTextLayout>,
+        metrics: grid::Metrics,
+    }
+
+    impl RulerType {
+        fn new(scale: f32) -> anyhow::Result<Self> {
+            // SAFETY: all layouts and formats are local to the render thread.
+            unsafe {
+                let write: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+                let format = write.CreateTextFormat(
+                    &HSTRING::from(crate::ui::theme::interface_font()),
+                    None,
+                    DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                    DWRITE_FONT_STYLE_NORMAL,
+                    DWRITE_FONT_STRETCH_NORMAL,
+                    grid::NUMERAL * scale,
+                    &HSTRING::from("en-us"),
+                )?;
+                format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
+                format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+                format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+                let mut metrics = grid::Metrics {
+                    digit: 0.,
+                    minus: 0.,
+                    height: 0.,
+                };
+                let mut cells = Vec::with_capacity(11);
+                for glyph in "0123456789−".encode_utf16() {
+                    let layout =
+                        write.CreateTextLayout(&[glyph], &format, 128. * scale, 64. * scale)?;
+                    let mut m = DWRITE_TEXT_METRICS::default();
+                    layout.GetMetrics(&mut m)?;
+                    if glyph == 0x2212 {
+                        metrics.minus = m.width;
+                    } else {
+                        metrics.digit = metrics.digit.max(m.width);
+                    }
+                    metrics.height = metrics.height.max(m.height);
+                    cells.push(layout);
+                }
+                let mut top = metrics.height;
+                for (i, c) in cells.iter().enumerate() {
+                    c.SetMaxWidth(if i == 10 {
+                        metrics.minus
+                    } else {
+                        metrics.digit
+                    })?;
+                    c.SetMaxHeight(metrics.height)?;
+                    top = top.min(-c.GetOverhangMetrics()?.top);
+                }
+                // Move the baseline within the original cells. A single lift for
+                // the entire font keeps signed and changing counts aligned.
+                let lift = grid::numeral_lift(top, scale);
+                if lift > 0. {
+                    let mut line = [DWRITE_LINE_METRICS::default()];
+                    let mut count = 0;
+                    cells[0].GetLineMetrics(Some(&mut line), &mut count)?;
+                    for cell in &cells {
+                        cell.SetLineSpacing(
+                            DWRITE_LINE_SPACING_METHOD_UNIFORM,
+                            metrics.height,
+                            line[0].baseline - lift,
+                        )?;
+                    }
+                }
+                Ok(Self { cells, metrics })
+            }
+        }
+
+        fn draw(
+            &self,
+            label: &grid::Label,
+            [dx, dy]: [f32; 2],
+            render: &ID2D1RenderTarget,
+            brush: &ID2D1SolidColorBrush,
+        ) {
+            let mut p = D2D1_TRIANGLE::default().point1;
+            p.X = label.rect.left() + dx;
+            p.Y = label.rect.top() + dy;
+            let mut cell = |i: usize| {
+                // SAFETY: layouts and render target share this window thread.
+                unsafe {
+                    render.DrawTextLayout(p, &self.cells[i], brush, D2D1_DRAW_TEXT_OPTIONS_NO_SNAP);
+                }
+                p.X += if i == 10 {
+                    self.metrics.minus
+                } else {
+                    self.metrics.digit
+                };
+            };
+            if label.number < 0 {
+                cell(10);
+            }
+            let n = label.number.unsigned_abs();
+            let mut divisor = 10u64.pow(n.ilog10());
+            while divisor > 0 {
+                cell(((n / divisor) % 10) as usize);
+                divisor /= 10;
+            }
+        }
     }
 
     /// The triangle hanging from the positive amplitude edge at the origin.
@@ -225,6 +333,11 @@ mod native {
                     brush,
                     tick,
                     numerals,
+                    ruler: if style == CueStyle::Detail {
+                        RulerType::new(scale).ok()
+                    } else {
+                        None
+                    },
                     last: None,
                     empty: false,
                 })
@@ -282,9 +395,21 @@ mod native {
             {
                 return Ok(());
             }
-            let placed = marks.map(|m| m.placed(style, view, first, self.scale));
+            let grid = marks.and_then(|m| m.grid.as_ref());
+            let reach = self.ruler.as_ref().zip(grid).map_or(0., |(f, g)| {
+                f.metrics
+                    .reach(view.axis.vertical(), self.scale, g.grid.digits)
+            });
+            let placed = marks.map(|m| m.placed(style, view, first, self.scale, reach));
             let rows = placed.as_deref().unwrap_or_default();
-            if rows.is_empty() && self.empty {
+            let projection = diagnostics::begin_stage();
+            let lines = grid
+                .map(|g| g.divisions(view, first, self.scale, reach))
+                .unwrap_or_default();
+            if grid.is_some() {
+                diagnostics::stage(projection, "wave_ruler_projection", lines.len() as u64, 0);
+            }
+            if rows.is_empty() && grid.is_none() && self.empty {
                 self.last = marks.map(|m| (m.clone(), view, first));
                 return Ok(());
             }
@@ -343,6 +468,75 @@ mod native {
                         }
                         CueStyle::Detail => {
                             self.render.SetTransform(&identity);
+                            if let Some(g) = grid {
+                                let unit = self.scale;
+                                let strip = |span: std::ops::Range<f32>| {
+                                    let mut rect = D2D_RECT_F {
+                                        left: 0.,
+                                        top: 0.,
+                                        right: width,
+                                        bottom: height,
+                                    };
+                                    if vertical {
+                                        (rect.left, rect.right) = (span.start, span.end);
+                                    } else {
+                                        (rect.top, rect.bottom) = (span.start, span.end);
+                                    }
+                                    rect
+                                };
+                                self.brush.SetColor(&ink(g.ink, 0.13));
+                                for span in [0.0..1., cross - 1. ..cross] {
+                                    self.render.FillRectangle(&strip(span), &self.brush);
+                                }
+                                for d in &lines {
+                                    if d.stem < -2. * unit
+                                        || d.stem > view.view.width as f32 + 2. * unit
+                                    {
+                                        continue;
+                                    }
+                                    let hair = d.width(unit);
+                                    for (span, alpha) in d.strokes(cross, unit) {
+                                        let stroke = |w| {
+                                            let mut rect = line(d.stem, w);
+                                            if vertical {
+                                                (rect.left, rect.right) = (span.start, span.end);
+                                            } else {
+                                                (rect.top, rect.bottom) = (span.start, span.end);
+                                            }
+                                            rect
+                                        };
+                                        self.brush.SetColor(&ink(g.background, 0.65 * alpha));
+                                        self.render.FillRectangle(
+                                            &stroke(hair + 2. * grid::RIM * unit),
+                                            &self.brush,
+                                        );
+                                        self.brush.SetColor(&ink(g.ink, alpha));
+                                        self.render.FillRectangle(&stroke(hair), &self.brush);
+                                    }
+                                }
+                                if let Some(font) = &self.ruler {
+                                    for label in grid::labels(
+                                        &lines,
+                                        rows,
+                                        view.axis,
+                                        [width, height],
+                                        unit,
+                                        font.metrics,
+                                    ) {
+                                        self.brush.SetColor(&ink(g.background, label.alpha));
+                                        for [dx, dy] in grid::TEXT_RIM {
+                                            font.draw(
+                                                &label,
+                                                [dx * unit, dy * unit],
+                                                &self.render,
+                                                &self.brush,
+                                            );
+                                        }
+                                        self.brush.SetColor(&ink(g.ink, label.alpha));
+                                        font.draw(&label, [0., 0.], &self.render, &self.brush);
+                                    }
+                                }
+                            }
                             for cue in rows {
                                 self.brush.SetColor(&ink(rgb(0), STEM_RIM_ALPHA));
                                 self.render.FillRectangle(
@@ -399,7 +593,7 @@ mod native {
                 }
                 Ok(())
             })?;
-            self.empty = rows.is_empty();
+            self.empty = rows.is_empty() && grid.is_none();
             self.last = marks.map(|m| (m.clone(), view, first));
             diagnostics::stage(start, "wave_cue_layer", rows.len() as u64, 0);
             Ok(())
