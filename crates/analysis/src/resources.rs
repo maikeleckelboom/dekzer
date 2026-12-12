@@ -229,7 +229,8 @@ impl Coordinator {
     }
     /// Reserve one CPU and reader for interactive preparation, whether or
     /// not durable analysis is paused. Call on the preparation worker only.
-    /// No waiting. Retry after a change or bounded backoff on refusal.
+    /// No waiting. Retry Ok(None) after a change or bounded backoff.
+    /// Shutdown and invalid requests are terminal errors.
     pub fn try_reserve_waveform(&self, working_bytes: u64) -> Result<Option<WaveformReservation>> {
         anyhow::ensure!(
             (1..=256 << 20).contains(&working_bytes),
@@ -237,8 +238,8 @@ impl Coordinator {
         );
         let inner = self.inner();
         inner.healthy()?;
+        anyhow::ensure!(!inner.stop.load(Ordering::Acquire), "Analysis has stopped");
         if self.foreground_busy()
-            || inner.stop.load(Ordering::Acquire)
             || platform::conditions()
                 .available
                 .is_some_and(|b| b < working_bytes + (256 << 20))
@@ -252,6 +253,7 @@ impl Coordinator {
         }
         let guard = WaveformReservation(Arc::downgrade(&self.0.inner));
         inner.notify();
+        anyhow::ensure!(!inner.stop.load(Ordering::Acquire), "Analysis has stopped");
         Ok(guard.permitted().then_some(guard))
     }
 }
@@ -332,6 +334,10 @@ mod tests {
             c.change_worker_ceiling(Some(1), AUTOMATIC_WORKERS, |_| Ok(()))?,
             1
         );
+        let live = c.try_reserve_waveform(1 << 20)?.unwrap();
+        c.shutdown();
+        assert!(!live.permitted());
+        assert!(c.try_reserve_waveform(1 << 20).is_err());
         Ok(())
     }
 }
