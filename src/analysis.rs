@@ -1,8 +1,9 @@
-//! One cancellable worker retains at most one open analysis decoder. The UI
+//! One cancellable worker owns at most one overview and one detail reader. The UI
 //! receives immutable, resolution-limited projections, never full PCM pages.
 //! It resolves the playing program for every request, and measures overview
 //! evidence only once something that draws a waveform asks for it.
 
+mod admission;
 pub(crate) mod cli;
 pub(crate) mod controls;
 pub(crate) mod host;
@@ -15,7 +16,8 @@ use crate::{
 use audio_core::waveform_source::{self, Evidence, Reader};
 use library_core::cache::Cache;
 use library_core::library::{DiscContext, Track};
-use library_core::timeline::Program;
+use library_core::timeline::{Program, RevisionChanged};
+use std::time::Instant;
 use std::{
     cell::Cell,
     sync::{
@@ -23,15 +25,34 @@ use std::{
         atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed},
         mpsc,
     },
-    time::{Duration, Instant},
+    time::Duration,
 };
 use waveform::EvidencePage as Page;
-use waveform::analysis::{EVIDENCE_FRAMES, OVERVIEW_COLUMNS, Plan};
+use waveform::analysis::{OVERVIEW_COLUMNS, Plan, overview::Progress};
 #[derive(Clone, Default)]
 pub struct Shape {
     pub track: Arc<Page>,
     pub unprepared: bool,
 }
+impl Shape {
+    /// A resumed pass may replay a shorter prefix for the same program.
+    /// Keep the best measured coverage until the next real refinement.
+    pub(crate) fn advance(&mut self, next: Self) -> bool {
+        let rank = |page: &Page| {
+            (
+                page.frame_count(),
+                !page.is_preview(),
+                page.display_spectrum().map_or(0, <[f64]>::len),
+            )
+        };
+        if rank(&next.track) <= rank(&self.track) {
+            return false;
+        }
+        *self = next;
+        true
+    }
+}
+
 pub enum Update {
     Program(Arc<Program>),
     Wave(usize, Shape),
@@ -95,6 +116,8 @@ pub struct ProgramPreparer {
     focus: Arc<AtomicUsize>,
     detail: Arc<Mutex<Store>>,
     next_view: AtomicU64,
+    updates: async_channel::Sender<(u64, Update)>,
+    worker: Option<std::thread::JoinHandle<()>>,
 }
 impl ProgramPreparer {
     pub fn new(host: Option<AnalysisHost>) -> (Self, async_channel::Receiver<(u64, Update)>) {
@@ -108,19 +131,18 @@ impl ProgramPreparer {
         let (pending, version, active) = (next.clone(), revision.clone(), focus.clone());
         let wanted = evidence.clone();
         let tiles = detail.clone();
-        std::thread::Builder::new()
+        let close = tx.clone();
+        let worker = std::thread::Builder::new()
             .name("dekzer-waveform".into())
             .spawn(move || {
                 let mut cache = None;
                 let mut detail_reader = None;
-                let mut overview_reader = None;
                 let mut watching: Option<Watch> = None;
-                loop {
+                while !tx.is_closed() {
                     match rx.recv_timeout(Duration::from_secs(2)) {
                         Err(mpsc::RecvTimeoutError::Disconnected) => break,
                         Err(mpsc::RecvTimeoutError::Timeout) => {
                             detail_reader = None;
-                            overview_reader = None;
                             if let Some(watch) = &watching
                                 && !watch.program.unchanged()
                             {
@@ -131,10 +153,12 @@ impl ProgramPreparer {
                         }
                         Ok(()) => {}
                     }
+                    if tx.is_closed() {
+                        break;
+                    }
                     let job = pending.lock().unwrap().take();
                     if let Some(job) = job {
                         watching = None;
-                        overview_reader = None;
                         detail_reader = None;
                         let current = || version.load(Relaxed) == job.id;
                         if cache.is_none() {
@@ -176,17 +200,41 @@ impl ProgramPreparer {
                         continue;
                     };
                     let id = watch.id;
-                    let current = || version.load(Relaxed) == id;
+                    let withdrawn = Cell::new(false);
+                    let current = || {
+                        if version.load(Relaxed) != id || wanted.load(Relaxed) != id {
+                            withdrawn.set(true);
+                        }
+                        !withdrawn.get()
+                    };
+                    if !current() {
+                        detail_reader = None;
+                        continue;
+                    }
+                    let coordinator = match host.as_ref().map(AnalysisHost::coordinator).transpose()
+                    {
+                        Ok(coordinator) => coordinator,
+                        Err(error) => {
+                            let _ = tx.send_blocking((
+                                id,
+                                Update::Failed(format!("Waveform unavailable · {error}")),
+                            ));
+                            continue;
+                        }
+                    };
                     // The overview is measured once a waveform is drawn for
                     // this program, starting at the chapter in focus.
-                    if !watch.measured && wanted.load(Relaxed) == id && current() {
-                        let canceled = Cell::new(false);
-                        let drawing = || {
-                            canceled
-                                .set(canceled.get() || !current() || wanted.load(Relaxed) != id);
-                            !canceled.get()
+                    if !watch.measured && current() {
+                        let invalid = Cell::new(false);
+                        let drawing = || !invalid.get() && current();
+                        let send = |u| {
+                            let changed = matches!(u, Update::Changed);
+                            let sent = drawing() && tx.send_blocking((id, u)).is_ok();
+                            if changed && sent {
+                                invalid.set(true);
+                            }
+                            sent
                         };
-                        let send = |u| drawing() && tx.send_blocking((id, u)).is_ok();
                         let catalog = PlaybackCatalog::lookup(host.as_ref(), &watch.program);
                         // Detail reads verified audio of every segment in
                         // the playing program, registered or not, through
@@ -216,19 +264,35 @@ impl ProgramPreparer {
                             active.load(Relaxed),
                             &active,
                             DecoderSession {
-                                reader: &mut overview_reader,
+                                reader: &mut None,
+                                registry: Some((id, &tiles)),
                                 catalog: &catalog,
-                                coordinator: host.as_ref().and_then(|host| host.coordinator().ok()),
+                                coordinator,
                             },
                             drawing,
                             &send,
                             |_| {
-                                load_detail(id, &tiles, &mut detail_reader, &current, &tx);
+                                load_detail(
+                                    id,
+                                    &tiles,
+                                    &mut detail_reader,
+                                    &drawing,
+                                    &tx,
+                                    coordinator,
+                                );
                             },
                         );
-                        watch.measured = !canceled.get();
+                        if invalid.get() {
+                            watching = None;
+                            detail_reader = None;
+                            continue;
+                        }
+                        watch.measured = current();
                     }
-                    while load_detail(id, &tiles, &mut detail_reader, &current, &tx) {}
+                    while load_detail(id, &tiles, &mut detail_reader, &current, &tx, coordinator) {}
+                    if !current() {
+                        detail_reader = None;
+                    }
                 }
             })
             .expect("waveform worker");
@@ -241,6 +305,8 @@ impl ProgramPreparer {
                 focus,
                 detail,
                 next_view: AtomicU64::new(0),
+                updates: close,
+                worker: Some(worker),
             },
             updates,
         )
@@ -276,6 +342,16 @@ impl ProgramPreparer {
         let _ = self.wake.try_send(());
     }
 
+    /// Called only when exit is final. Closing the bounded result queue
+    /// releases a producer even if the UI has stopped consuming snapshots.
+    pub(crate) fn stop(&mut self) -> Option<std::thread::JoinHandle<()>> {
+        let worker = self.worker.take()?;
+        self.updates.close();
+        self.cancel();
+        let _ = self.wake.try_send(());
+        Some(worker)
+    }
+
     pub fn view(&self) -> View {
         View::new(
             self.next_view.fetch_add(1, Relaxed),
@@ -286,6 +362,7 @@ impl ProgramPreparer {
 }
 
 struct DecoderSession<'a> {
+    registry: Option<(u64, &'a Mutex<Store>)>,
     reader: &'a mut Option<Reader>,
     catalog: &'a PlaybackCatalog,
     coordinator: Option<&'a analysis_core::Coordinator>,
@@ -297,6 +374,7 @@ fn load_detail(
     reader: &mut Option<Reader>,
     current: &impl Fn() -> bool,
     updates: &async_channel::Sender<(u64, Update)>,
+    coordinator: Option<&analysis_core::Coordinator>,
 ) -> bool {
     if !current() {
         return false;
@@ -323,7 +401,7 @@ fn load_detail(
         }
         !canceled.get()
     };
-    let tile = key.load(reader, &still_wanted).ok();
+    let tile = admission::run(coordinator, &still_wanted, |ready| key.load(reader, &ready)).ok();
     let changed = key.source_changed();
     if tile.is_none() {
         *reader = None;
@@ -359,7 +437,7 @@ fn load_detail(
 }
 impl Drop for ProgramPreparer {
     fn drop(&mut self) {
-        self.cancel();
+        drop(self.stop());
     }
 }
 fn analyze(
@@ -374,18 +452,43 @@ fn analyze(
     let mut held = vec![None::<Arc<Page>>; program.segments.len()];
     let mut pinned = None;
     let mut bindings = library_core::store::AnalysisBindings::default();
-    for preview in [true, false] {
+    // Give the shared executor a bounded head start on verified chapters.
+    // These are normal playback leases, never detached work. The foreground
+    // loop still rebinds the source and exact interval before publication.
+    let mut preparing = std::collections::BTreeMap::<
+        usize,
+        (analysis_core::Lease, media_core::AudioRevision),
+    >::new();
+    let registry = session.registry;
+    let bind = |source, audio| {
+        registry.is_none_or(|(id, store)| store.lock().unwrap().bind_audio(id, source, audio))
+    };
+    for geometry_pass in [true, false] {
         let mut done = vec![false; held.len()];
-        let mut active = if preview {
+        let mut active = if geometry_pass {
             start
         } else {
             focus.load(Relaxed).min(held.len().saturating_sub(1))
         };
         while current() {
-            let Some(i) = (active..done.len()).chain(0..active).find(|&i| !done[i]) else {
+            let Some(next) = (active..done.len()).chain(0..active).find(|&i| !done[i]) else {
                 break;
             };
             active = focus.load(Relaxed).min(done.len() - 1);
+            // Never wait on color while the rest of the timeline still
+            // needs geometry. A ready active chapter can advance immediately.
+            let ready = geometry_pass
+                .then(|| preparing.get(&active))
+                .flatten()
+                .and_then(|(lease, _)| lease.poll_overview().ok().flatten());
+            let i = if ready.is_some() { active } else { next };
+            let preview = geometry_pass && ready.is_none();
+            // The chosen lease must remain live through consumption. Release
+            // speculative demand if the new focus needs a scarce lease slot.
+            let warm = preparing.remove(&i);
+            if !preview && warm.is_none() && held[i].as_ref().is_none_or(|p| p.is_preview()) {
+                preparing.clear();
+            }
             done[i] = true;
             let segment = &program.segments[i];
             if !segment.source.available || held[i].as_ref().is_some_and(|page| !page.is_preview())
@@ -407,15 +510,19 @@ fn analyze(
                     },
                 ))
             };
-            before_chunk(&mut session);
             let registered = session.catalog.registered(i);
+            if !preview || registered.is_some() {
+                before_chunk(&mut session);
+            }
             let durable = registered.is_some() && session.coordinator.is_some();
             let result = (|| -> anyhow::Result<Option<Page>> {
                 let Some(coordinator) = session.coordinator else {
                     return Ok(None);
                 };
                 let (target, source, stream) = if let Some((_, row)) = registered {
-                    bindings.playback_target(row, &current)?
+                    admission::run(Some(coordinator), &current, |ready| {
+                        bindings.playback_target(row, ready)
+                    })?
                 } else {
                     // A location hit can belong to a different revision or
                     // chapter. Only an exact retained overview replaces the
@@ -428,12 +535,14 @@ fn analyze(
                     {
                         return Ok(None);
                     }
-                    let Some(pin) = PinnedStream::retained(
-                        &mut pinned,
-                        coordinator,
-                        &segment.source.path,
-                        &current,
-                    )?
+                    let Some(pin) = admission::run(Some(coordinator), &current, |ready| {
+                        PinnedStream::retained(
+                            &mut pinned,
+                            coordinator,
+                            &segment.source.path,
+                            ready,
+                        )
+                    })?
                     else {
                         return Ok(None);
                     };
@@ -450,11 +559,44 @@ fn analyze(
                             == (segment.frames.start as u64..segment.frames.end as u64),
                     "Playback timeline changed"
                 );
+                if !bind(&segment.source, source.audio_revision()) {
+                    return Err(RevisionChanged.into());
+                }
                 let owner = registered.map(|(key, _)| key).filter(|_| !preview);
-                let page = shared_overview(coordinator, &target, owner, &current, || {
-                    before_chunk(&mut session)
+                // Each warm lease belongs to this immutable catalog row and
+                // exact program interval. Recheck the opened audio revision.
+                anyhow::ensure!(
+                    warm.as_ref()
+                        .is_none_or(|(_, revision)| *revision == source.audio_revision()),
+                    "Playback audio changed during preparation"
+                );
+                let page = if ready.is_some() {
+                    ready
+                } else {
+                    shared_overview(
+                        coordinator,
+                        &target,
+                        owner,
+                        warm.as_ref().map(|(lease, _)| lease),
+                        &current,
+                        || before_chunk(&mut session),
+                    )?
+                };
+                admission::run(Some(coordinator), &current, |ready| {
+                    Ok(source.revalidate_while(ready)?)
                 })?;
-                source.revalidate_while(&current)?;
+                if preview
+                    && page.is_none()
+                    && held.len() > 1
+                    && preparing.len()
+                        < coordinator
+                            .chapter_window()
+                            .min(coordinator.worker_budget())
+                    && let Some((track, _)) = registered
+                    && let Ok(lease) = coordinator.playback_overview(track, &target)
+                {
+                    preparing.insert(i, (lease, source.audio_revision()));
+                }
                 Ok(page)
             })();
             match result {
@@ -472,10 +614,15 @@ fn analyze(
                     continue;
                 }
                 Err(_) if !current() => return,
+                Err(error) if error.is::<RevisionChanged>() => {
+                    send(Update::Changed);
+                    return;
+                }
                 Err(error) if !durable && program.unchanged() => {
                     eprintln!("Read retained waveform: {error:#}");
                 }
                 Err(error) => {
+                    preparing.remove(&i);
                     eprintln!("Read playback waveform: {error:#}");
                     send(Update::NoOverview(i));
                     send(Update::Failed(format!("Waveform unavailable · {error}")));
@@ -487,7 +634,7 @@ fn analyze(
                 ..exact
             };
             let result = measure_overview(
-                &segment.source,
+                segment,
                 &request,
                 held[i].clone(),
                 &mut session,
@@ -499,10 +646,11 @@ fn analyze(
                 Ok(Some(page)) => held[i] = Some(page),
                 Ok(None) => return,
                 Err(error) => {
+                    preparing.remove(&i);
                     if !current() {
                         return;
                     }
-                    if !program.unchanged() {
+                    if error.is::<RevisionChanged>() || !program.unchanged() {
                         send(Update::Changed);
                         return;
                     }
@@ -518,6 +666,7 @@ fn shared_overview(
     coordinator: &analysis_core::Coordinator,
     target: &analysis_core::Target,
     owner: Option<analysis_core::TrackKey>,
+    warm: Option<&analysis_core::Lease>,
     current: &dyn Fn() -> bool,
     mut service_detail: impl FnMut(),
 ) -> anyhow::Result<Option<Page>> {
@@ -530,7 +679,13 @@ fn shared_overview(
     if page.is_none()
         && let Some(key) = owner
     {
-        let lease = coordinator.playback_overview(key, target)?;
+        let acquired;
+        let lease = if let Some(lease) = warm {
+            lease
+        } else {
+            acquired = coordinator.playback_overview(key, target)?;
+            &acquired
+        };
         loop {
             anyhow::ensure!(current(), "Waveform superseded");
             service_detail();
@@ -545,7 +700,7 @@ fn shared_overview(
 }
 
 fn measure_overview(
-    source: &library_core::timeline::Source,
+    segment: &library_core::timeline::Segment,
     request: &Evidence,
     geometry: Option<Arc<Page>>,
     session: &mut DecoderSession<'_>,
@@ -553,42 +708,83 @@ fn measure_overview(
     before_chunk: &mut impl FnMut(&mut DecoderSession<'_>),
     publish: &impl Fn(Arc<Page>) -> bool,
 ) -> anyhow::Result<Option<Arc<Page>>> {
+    let source = &segment.source;
+    let registry = session.registry;
+    let verify = |session: &mut DecoderSession<'_>| -> anyhow::Result<()> {
+        let start = diagnostics::begin_stage();
+        let audio = admission::run(session.coordinator, current, |ready| {
+            Reader::bind_detail(session.reader, source, ready)
+        })?;
+        diagnostics::stage(start, "wave_verify", source.frames as u64, 0);
+        if let Some((id, store)) = registry
+            && !store.lock().unwrap().bind_audio(id, source, audio)
+        {
+            return Err(RevisionChanged.into());
+        }
+        Ok(())
+    };
+    // A cold external source can show a prefix before a full digest. The
+    // read-only guard overlaps the verified lease. No detail or subsequent
+    // pass can consume this geometry until the exact binding is installed.
+    let mut guard = if request.plan.preview
+        && registry.is_some_and(|(id, store)| store.lock().unwrap().needs_binding(id, source))
+    {
+        admission::run(session.coordinator, current, |_| segment.preview_guard())?
+    } else {
+        None
+    };
+    if guard.is_some() {
+        session.reader.take();
+    } else {
+        verify(session)?;
+    }
     let mut analyzer = request.begin(source.rate)?;
     if let Some(geometry) = geometry {
         analyzer.reuse_geometry(geometry)?;
     }
     let range = analyzer.decode_range();
     let origin = request.playable.start;
-    let mut published = None;
+    let mut progress = Progress::default();
+    let preview_start = Instant::now();
     let mut first = range.start;
     while first < range.end {
         if !current() {
             return Ok(None);
         }
-        before_chunk(session);
-        let count = if request.plan.preview && published.is_none() {
-            (request.plan.frames_per_column * 4).clamp(4096, EVIDENCE_FRAMES)
-        } else {
-            EVIDENCE_FRAMES
-        };
+        if guard.is_none() {
+            before_chunk(session);
+        }
+        let count = progress.chunk(&analyzer);
         let end = (first + count).min(range.end);
-        waveform_source::feed(
-            source,
-            origin + first..origin + end,
-            &mut analyzer,
-            session.reader,
-            current,
-        )?;
-        first = end;
-        if request.plan.preview
-            && end < range.end
-            && published.is_none_or(|t: Instant| t.elapsed() >= Duration::from_millis(70))
-            && let Some(page) = analyzer.overview_prefix()
-        {
-            if !publish(Arc::new(page)) {
-                return Ok(None);
+        let snapshot = admission::run(session.coordinator, current, |ready| {
+            waveform_source::feed(
+                source,
+                origin + first..origin + end,
+                &mut analyzer,
+                session.reader,
+                &ready,
+            )?;
+            let page = progress.snapshot(&analyzer);
+            if guard.is_none() && (page.is_some() || end == range.end) {
+                session
+                    .reader
+                    .as_ref()
+                    .expect("feed opened the reader")
+                    .validate_detail(ready)?;
             }
-            published = Some(Instant::now());
+            Ok(page)
+        })?;
+        first = end;
+        if !current() || snapshot.is_some_and(|page| !publish(Arc::new(page))) {
+            return Ok(None);
+        }
+        // Yield to detail after useful coverage or a short decode burst.
+        if guard.is_some()
+            && (first >= range.end.div_ceil(8)
+                || preview_start.elapsed() >= Duration::from_millis(32))
+        {
+            verify(session)?;
+            guard.take();
         }
     }
     let page = Arc::new(analyzer.finish()?);
@@ -606,13 +802,17 @@ mod evidence_tests {
     use super::*;
 
     fn write_wav(path: &std::path::Path, seconds: u32) {
-        let samples = seconds * 8000 * 2;
+        write_at_rate(path, seconds, 8000);
+    }
+
+    fn write_at_rate(path: &std::path::Path, seconds: u32, rate: u32) {
+        let samples = seconds * rate * 2;
         let mut wav = Vec::new();
         wav.extend_from_slice(b"RIFF");
         wav.extend_from_slice(&(samples + 36).to_le_bytes());
         wav.extend_from_slice(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
-        wav.extend_from_slice(&8000_u32.to_le_bytes());
-        wav.extend_from_slice(&16000_u32.to_le_bytes());
+        wav.extend_from_slice(&rate.to_le_bytes());
+        wav.extend_from_slice(&(rate * 2).to_le_bytes());
         wav.extend_from_slice(b"\x02\0\x10\0data");
         wav.extend_from_slice(&samples.to_le_bytes());
         wav.extend((0..samples / 2).flat_map(|i| (((i % 40) as i16 - 20) * 600).to_le_bytes()));
@@ -649,6 +849,127 @@ mod evidence_tests {
             }
         }
         pages
+    }
+
+    #[test]
+    fn resumed_pass_keeps_color_and_releases_the_completed_overview_reader() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("resume.wav");
+        write_at_rate(&path, 12, 48_000);
+        let (mut worker, updates) = ProgramPreparer::new(None);
+        worker.request(
+            Arc::new(Track::file(path.clone())),
+            DiscContext::Inferred,
+            true,
+        );
+        assert!(matches!(
+            next(&updates, Duration::from_secs(5)),
+            Some(Update::Program(_))
+        ));
+        let pages = prepared(&updates);
+        let shape = |page: &Arc<Page>| Shape {
+            track: page.clone(),
+            unprepared: false,
+        };
+        let colored = pages
+            .iter()
+            .find(|p| p.is_preview() && p.display_spectrum().is_some())
+            .unwrap();
+        let mut displayed = shape(colored);
+        for page in &pages {
+            if Arc::ptr_eq(page, colored) {
+                break;
+            }
+            assert!(!displayed.advance(shape(page)));
+            assert!(Arc::ptr_eq(&displayed.track, colored));
+        }
+        assert!(displayed.advance(shape(pages.last().unwrap())));
+        assert!(!displayed.advance(shape(colored)));
+        #[cfg(windows)]
+        {
+            // The worker is still alive. No two-second idle timeout should
+            // be needed for the file to become writable.
+            let deadline = Instant::now() + Duration::from_secs(1);
+            while std::fs::File::options().write(true).open(&path).is_err() {
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        worker.stop().unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn hidden_prepared_program_defers_pending_detail_until_visible_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("hidden.wav");
+        write_wav(&path, 3);
+        let host = AnalysisHost::new(dir.path().join("profile"));
+        let (mut worker, updates) = ProgramPreparer::new(Some(host.clone()));
+        let view = worker.view();
+        let revision = worker.request(Arc::new(Track::file(path)), DiscContext::Inferred, true);
+        let Some(Update::Program(program)) = next(&updates, Duration::from_secs(5)) else {
+            panic!("program required")
+        };
+        assert!(!prepared(&updates).last().unwrap().is_preview());
+        let keys = || crate::waveform::detail::Key::samples(&program.segments[0].source, 0..8192);
+        let pressure = host.pressure().hold();
+        assert_eq!(view.tiles(revision, keys(), None).coverage.pending, 1);
+        worker.set_evidence_wanted(false);
+        drop(pressure);
+        assert!(next(&updates, Duration::from_millis(150)).is_none());
+        assert_eq!(view.tiles(revision, keys(), None).coverage.pending, 1);
+        worker.set_evidence_wanted(true);
+        assert!(matches!(
+            next(&updates, Duration::from_secs(5)),
+            Some(Update::Detail)
+        ));
+        assert_eq!(view.tiles(revision, keys(), None).coverage.exact, 1);
+        worker.stop().unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn pressure_defers_evidence_but_not_program_resolution_or_shutdown() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("pressure.wav");
+        write_wav(&path, 3);
+        let host = AnalysisHost::new(dir.path().join("profile"));
+        let coordinator = host.coordinator()?;
+        coordinator.set_paused(true)?;
+        let pressure = host.pressure().hold();
+        let (mut worker, updates) = ProgramPreparer::new(Some(host.clone()));
+        let _still_open_view = worker.view();
+        let request = || {
+            worker.request(
+                Arc::new(Track::file(path.clone())),
+                DiscContext::Inferred,
+                true,
+            )
+        };
+        request();
+        assert!(matches!(
+            next(&updates, Duration::from_secs(5)),
+            Some(Update::Program(_))
+        ));
+        assert!(next(&updates, Duration::from_millis(100)).is_none());
+        drop(pressure);
+        assert!(prepared(&updates).last().is_some_and(|p| !p.is_preview()));
+        // User pause affects bulk work only. A second pressure episode must
+        // still allow shutdown even while a view owns a wake sender.
+        let _pressure = host.pressure().hold();
+        request();
+        assert!(matches!(
+            next(&updates, Duration::from_secs(5)),
+            Some(Update::Program(_))
+        ));
+        let worker = worker.stop().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !worker.is_finished() {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        worker.join().unwrap();
+        assert!(updates.is_closed());
+        Ok(())
     }
 
     #[test]

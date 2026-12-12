@@ -1124,7 +1124,11 @@ impl kira::sound::Sound for ObservedSound {
         self.rendered = to;
         #[cfg(all(windows, feature = "qualification"))]
         if let Some(trace) = &mut self.trace {
-            trace.commit(frame);
+            trace.commit(
+                frame,
+                frames,
+                (state == PlaybackState::Playing).then_some(out.len() as f64 * dt * self.rate),
+            );
         }
         self.state.state.store(state as u8, Ordering::Release);
         self.state.gate.fetch_and(!RENDERING, Ordering::Release);

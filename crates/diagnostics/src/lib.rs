@@ -244,8 +244,20 @@ impl AudioTrace {
         );
     }
 
-    pub fn commit(&mut self, frame: usize) {
+    /// Record the playing voice's source-frame demand and decoded margin
+    /// at the same timestamp as its committed cursor. This includes decoder
+    /// lookahead and does not measure hardware buffer occupancy.
+    pub fn commit(&mut self, frame: usize, decoded: usize, demand: Option<f64>) {
         let now = (self.now)();
+        if let Some(requested) = demand {
+            self.push(now, 0, "audio_demand", requested.to_bits());
+            self.push(
+                now,
+                0,
+                "audio_decoded_ahead",
+                decoded.saturating_sub(frame) as u64,
+            );
+        }
         self.push(
             now,
             now.saturating_sub(self.started),

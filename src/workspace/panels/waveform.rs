@@ -576,22 +576,22 @@ impl Waveform {
             start: track.range.start as u64,
             end: (track.range.start + track.overview.frame_count()) as u64,
         });
-        let loaded = self
-            .detail
-            .residency(track.generation, &track.source, preview, |latency| {
-                waveform::planning::residency(
-                    rate,
-                    waveform::FrameRange {
-                        start: reach.start as u64,
-                        end: reach.end as u64,
-                    },
-                    view.required_range(),
-                    viewport,
-                    view.width as f64,
-                    self.position.velocity,
-                    latency,
-                )
-            });
+        let loaded =
+            self.detail
+                .residency(track.generation, &track.source, preview, |plan, latency| {
+                    plan.update(
+                        rate,
+                        waveform::FrameRange {
+                            start: reach.start as u64,
+                            end: reach.end as u64,
+                        },
+                        view.required_range(),
+                        viewport,
+                        view.width as f64,
+                        self.position.velocity,
+                        latency,
+                    )
+                });
         evidence.pages = loaded.pages;
         evidence.samples = loaded.samples;
         (evidence, loaded.coverage)
@@ -724,7 +724,11 @@ impl Waveform {
                 &evidence,
                 surface.viewport.first,
             );
+            self.detail.recycle(evidence);
             diagnostics::stage(start, "wave_retained_submit", u64::from(ready), 0);
+            if ready && status.is_none() && coverage.exact > 0 {
+                diagnostics::stage(start, "wave_detail_exact", coverage.exact as u64, 1);
+            }
             if !ready {
                 *self.displayed.borrow_mut() = None;
             } else {
@@ -1079,6 +1083,16 @@ impl Render for Waveform {
                                     (scale * 96.).round() as u64,
                                 );
                                 if ready {
+                                    if Self::coverage(coverage, track.source.available).is_none()
+                                        && coverage.exact > 0
+                                    {
+                                        diagnostics::stage(
+                                            start,
+                                            "wave_detail_exact",
+                                            coverage.exact as u64,
+                                            0,
+                                        );
+                                    }
                                     diagnostics::stage(
                                         start,
                                         "wave_scene_motion",

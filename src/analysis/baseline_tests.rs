@@ -106,10 +106,14 @@ fn timeline_waveform_baseline() {
             vec![]
         };
         let detail = RefCell::new(std::collections::VecDeque::from(detail));
-        let load_visible = |session: &mut DecoderSession<'_>| {
+        let detail_reader = RefCell::new(None);
+        let load_visible = |_: &mut DecoderSession<'_>| {
             let mut pending = detail.borrow_mut();
             if let Some(key) = pending.pop_front() {
-                key.load(session.reader, &|| true).unwrap();
+                let reader = &mut *detail_reader.borrow_mut();
+                Reader::bind_detail(reader, &segment.source, &|| true).unwrap();
+                key.load(reader, &|| true).unwrap();
+                reader.as_ref().unwrap().validate_detail(&|| true).unwrap();
                 if pending.is_empty() {
                     detail_time.set(Some(began.elapsed()));
                 }
@@ -121,6 +125,7 @@ fn timeline_waveform_baseline() {
             active,
             &focus,
             DecoderSession {
+                registry: None,
                 coordinator: Some(coordinator),
                 catalog: &catalog,
                 reader: &mut reader,
@@ -150,6 +155,7 @@ fn timeline_waveform_baseline() {
         // The live worker drains remaining detail requests during its idle pass.
         // A cached single-source overview can finish after loading just one tile.
         let mut session = DecoderSession {
+            registry: None,
             coordinator: Some(coordinator),
             catalog: &catalog,
             reader: &mut reader,
