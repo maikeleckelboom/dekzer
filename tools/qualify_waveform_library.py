@@ -23,7 +23,7 @@ from private_desktop import run
 from qualify_spectrum import click_control, kernel, print_window, user32
 from qualify_music_browser import register_fixture, browser_states, click, close, launch, panel, right_click, tabs, wait_for
 from qualify_waveform import performance_counter, screen_point, wheel
-from qualify_waveform_transport import NativePlayer, fixture, real, wait_for as until
+from qualify_waveform_transport import DURATIONS, NativePlayer, fixture, real, wait_for as until
 
 THUMBNAILS = Path("dekzer-analysis.sqlite3")
 
@@ -312,7 +312,8 @@ def exercise_camera(app, hwnd, player, output, report):
     left, width = player.bounds()
     assert width > player.client.right / 4, (left, width)
     x = (left + width * 0.65) / player.client.right
-    y = 1 - 29 * player.dpi / player.client.bottom
+    top, height = player.rows()
+    y = (top + height / 2) / player.client.bottom
     location = (int(y * player.client.bottom) << 16) | int(x * player.client.right)
     user32.SendMessageW(hwnd, 0x200, 0, location)
     start = performance_counter()
@@ -392,8 +393,8 @@ def journey(exe, output, test_exe):
     changed = library / "Short.wav"
     recording(changed, 0.3)
     register_fixture(exe, output, library)
-    legacy = output / "analysis-settings.json"
-    legacy.write_text(json.dumps({"visible_previews": "on_demand", "limits":{"chapter_window": 3}}))
+    settings_path = output / "analysis-settings.json"
+    settings_path.write_text(json.dumps({"limits": {"chapter_window": 3}}))
     report = {}
     stages = output / "stages.csv"
     os.environ.update(DEKZER_PRESENTATION_STAGES=str(stages), DEKZER_PLAYBACK_TRACE=str(output / "audio.csv"))
@@ -427,11 +428,15 @@ def journey(exe, output, test_exe):
         click_control(hwnd, point)
         click_control(hwnd, point)
         wait_for(app, "Pause")
-        wait_for(app, "Playback position")
+        # The external Track keeps the selected waveform presentation.
+        # Require a moving cursor for its queue occurrence before pausing.
+        player = NativePlayer(hwnd, stages)
+        player.scene(False, True, 1, 60, 0, lambda seconds: 0 < seconds < 15, 15)
+        assert not any(c["name"] == "Playback position" for c in named_controls(hwnd))
         click(app, "Pause")
         report["external_playback"] = after = counts(output)
         assert all(after[k] == before[k] for k in ("jobs", "attempts", "artifacts", "requests", "registered"))
-        assert json.loads(legacy.read_text()) == {"limits":{"chapter_window":3}}
+        assert json.loads(settings_path.read_text()) == {"limits": {"chapter_window": 3}}
         capture(hwnd, output / "external-playback.png")
     finally:
         close(app)
@@ -483,6 +488,9 @@ def journey(exe, output, test_exe):
                 click_control(hwnd, point)
                 player = NativePlayer(hwnd, stages)
                 until(lambda: player.stage("wave_compact_cursor") or None, "active chapter cursor")
+                # Cursor animation can precede the first interactive frame.
+                # Wait for the selected chapter and its queue to paint together.
+                player.scene(False, True, 1, 4, 0, lambda seconds: 0 < seconds < DURATIONS[0], DURATIONS[0])
                 exercise_camera(app, hwnd, player, output, report)
             elif phase == "restart":
                 assert change == dict(jobs=0,attempts=0,artifacts=0,requests=3), change

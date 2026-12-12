@@ -114,6 +114,8 @@ def benchmark(process, trace, hwnd, output, result, sustained):
 # Track glyph and leading ancestor slots at 144 DPI in the grouped fixture.
 BOXES = ((335, 363, 375, 399), (338, 267, 375, 303), (418, 178, 434, 214))
 DISC_ICONS = (BOXES[1], (338, 507, 375, 551))
+CURRENT = (10, 15, 12)
+RESTING = (5, 5, 5)
 
 
 def heights(image, box, dpi):
@@ -137,7 +139,7 @@ def heights(image, box, dpi):
     return tuple(bars)
 
 
-def poses(hwnd, dpi, output, name, disc_icons, *, pillars=False, reduced=False):
+def poses(hwnd, dpi, output, name, disc_icons, *, resting=False, reduced=False):
     frames = []
     deadline = time.monotonic() + 6
     while len(frames) < 8 and time.monotonic() < deadline:
@@ -158,17 +160,17 @@ def poses(hwnd, dpi, output, name, disc_icons, *, pillars=False, reduced=False):
             image.save(output / f"{name}.png")
             assert tuple(heights(image, box, dpi) for box in DISC_ICONS) == disc_icons, name
         track, disc, release = [heights(image, box, dpi) for box in BOXES]
-        if len(track) != (2 if pillars else 5) or disc != disc_icons[0] or release:
+        if len(track) != 5 or disc != disc_icons[0] or release:
             image.save(output / f"{name}-unexpected.png")
-        assert len(track) == (2 if pillars else 5) and disc == disc_icons[0] and not release, (
+        assert len(track) == 5 and disc == disc_icons[0] and not release, (
             name, track, disc, release)
         frames.append(track)
         time.sleep(0.06)
     assert len(frames) == 8, (name, frames)
     unique = len(set(frames))
-    if pillars or reduced:
+    if resting or reduced:
         assert unique == 1, (name, frames)
-        expected = (12, 12) if pillars else (4, 9, 15, 11, 5)
+        expected = (4,) * 5 if resting else (4, 9, 15, 11, 5)
         assert all(abs(h - units * 18 / 20 * dpi / 96) <= 1.5
                    for h, units in zip(frames[0], expected)), (name, frames)
     else:
@@ -331,11 +333,14 @@ def set_filter(process, text):
         press(hwnd, 0x08)
 
 
-def capture_marker(hwnd, dpi, output, name, box, strokes=None):
+def capture_marker(hwnd, dpi, output, name, box, pose=None):
     for _ in range(12):
         image = print_window(hwnd)
         bands = heights(image, box, dpi)
-        if bands and (strokes is None or len(bands) == strokes):
+        # Ancestor glyphs occupy a 12 px slot with a 24-unit view box.
+        # The current mark has a tall center, all three resting strokes sit low.
+        if bands and (pose is None or (len(bands) == len(pose) and all(
+                abs(h - units * dpi / 192) <= 1.5 for h, units in zip(bands, pose)))):
             image.save(output / f"{name}.png")
             return image
         image.save(output / f"{name}-incomplete.png")
@@ -395,7 +400,7 @@ def journey(process, trace, hwnd, dpi, output, result):
     click(process, "Pause")
     wait_for(process, "Paused · 2")
     steady(process, trace, "indicator_frames", False)
-    result["paused"] = poses(hwnd, dpi, output, "paused", disc_icons, pillars=True)
+    result["paused"] = poses(hwnd, dpi, output, "paused", disc_icons, resting=True)
     click(process, "Play")
     wait_for(process, "Now playing · 2")
     user32.ShowWindow(hwnd, 6)
@@ -407,12 +412,12 @@ def journey(process, trace, hwnd, dpi, output, result):
     set_filter(process, "title:Overture")
     steady(process, trace, "indicator_frames", False)
     assert int(trace_rows(trace)[-1]["callbacks"]) > 0
-    image = capture_marker(hwnd, dpi, output, "grouped-disc-fallback", BOXES[1], 1)
+    image = capture_marker(hwnd, dpi, output, "grouped-disc-fallback", BOXES[1], CURRENT)
     assert heights(image, BOXES[1], dpi) != disc_icons[0]
     assert not heights(image, BOXES[2], dpi)
     click(process, "Pause")
     steady(process, trace, "indicator_frames", False)
-    capture_marker(hwnd, dpi, output, "grouped-disc-fallback-paused", BOXES[1], 2)
+    capture_marker(hwnd, dpi, output, "grouped-disc-fallback-paused", BOXES[1], RESTING)
     set_filter(process, "long form")
     wait_for(process, "Paused · 2")
     click(process, "Play")
@@ -523,7 +528,7 @@ def grouped_below_viewport(exe, profile, root, output, geometry, reduced):
             assert playing is None or playing["y"] >= grid["y"] + grid["height"], (grid, playing)
             steady(process, trace, "indicator_frames", False)
             assert int(trace_rows(trace)[-1]["callbacks"]) > 0, "playback continues below the viewport"
-            image = capture_marker(hwnd, dpi, output, "track-below-viewport", BOXES[1], 1)
+            image = capture_marker(hwnd, dpi, output, "track-below-viewport", BOXES[1], CURRENT)
             assert heights(image, BOXES[1], dpi) != disc_icons[0], "Disc 1 shows the playing marker"
             assert not heights(image, BOXES[2], dpi), "the release slot stays empty"
 
@@ -639,11 +644,11 @@ def other_views(exe, profile, root, albums, output):
         click(process, "Collapse Long Form")
         wait_for(process, "Long Form · Now playing")
         release_marker, trailing = tree_marker_boxes(hwnd, "Long Form · Now playing", dpi, output)
-        image = capture_marker(hwnd, dpi, output, "tree-release-fallback", release_marker, 1)
+        image = capture_marker(hwnd, dpi, output, "tree-release-fallback", release_marker, CURRENT)
         assert not heights(image, trailing, dpi), "Tree fallback left a trailing marker"
         click(process, "Pause")
         wait_for(process, "Long Form · Paused")
-        image = capture_marker(hwnd, dpi, output, "tree-release-fallback-paused", release_marker, 2)
+        image = capture_marker(hwnd, dpi, output, "tree-release-fallback-paused", release_marker, RESTING)
         assert not heights(image, trailing, dpi), "Tree fallback left a trailing marker"
         click(process, "Expand Long Form")
         click(process, "Expand Disc 1")

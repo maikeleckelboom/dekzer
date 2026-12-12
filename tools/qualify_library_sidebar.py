@@ -20,8 +20,8 @@ from qualify_settings import type_text, wait
 from qualify_music_browser import right_click
 from private_desktop import run
 from qualify_music_browser import browser_states, close, launch, layout_regions, profile, wait_for
-from qualify_spectrum import click_control, control_centers, find_window, screenshot
-from ui_automation import MissingControl, window_query
+from qualify_spectrum import click_control, control_centers, find_window, print_window, screenshot
+from ui_automation import MissingControl
 from ctypes import wintypes as W
 
 
@@ -55,11 +55,36 @@ def hover(hwnd, target):
     C.windll.user32.SendMessageW(hwnd, 0x200, 0, (p.y << 16) | (p.x & 0xffff))
 
 
-def press_revealed(process, label):
+def press_revealed(process, label, *, outer_edge=False):
     """An open section shows its disclosure under the pointer: hover, then press."""
     hwnd, target = wait_for(process, label)
-    hover(hwnd, target)
-    time.sleep(0.25)
+    if label.startswith("Browse "):
+        click_control(hwnd, target)
+        return hwnd
+
+    # UI Automation exposes the slot before GPUI paints the hover-only
+    # glyph. A press on an empty slot navigates via the surrounding heading.
+    def revealed():
+        nonlocal target
+        hover(hwnd, target)
+        current = wait_for(process, label)[1]
+        stationary = (target.x, target.y) == (current.x, current.y)
+        target = current
+        if not stationary:
+            return False
+        frame = W.RECT()
+        if C.windll.dwmapi.DwmGetWindowAttribute(hwnd, 9, C.byref(frame), C.sizeof(frame)):
+            C.windll.user32.GetWindowRect(hwnd, C.byref(frame))
+        x, y = target.x - frame.left, target.y - frame.top
+        radius = round(6 * C.windll.user32.GetDpiForWindow(hwnd) / 96)
+        icon = print_window(hwnd).crop((x - radius, y - radius, x + radius, y + radius))
+        low, high = icon.convert("L").getextrema()
+        return high - low > 40
+
+    assert wait(revealed), label
+    if outer_edge:
+        x, y, width, height = control_rects(hwnd, [label])[0]
+        target = W.POINT(x + width - 3, y + height // 2)
     click_control(hwnd, target)
     return hwnd
 
@@ -129,12 +154,7 @@ def journey(exe, test_exe, output):
 
         # The outer padding of the playlist button creates a playlist while
         # the Collections overview stays open. Escape finishes the name edit.
-        # Measure again: rows above may have loaded since. The pointer
-        # reveals the button before it presses it.
-        x, y, width, height = control_rects(hwnd, ["New Playlist"])[0]
-        hover(hwnd, W.POINT(x + width - 3, y + height // 2))
-        time.sleep(0.25)
-        click_control(hwnd, W.POINT(x + width - 3, y + height // 2))
+        press_revealed(process, "New Playlist", outer_edge=True)
         wait_for(process, "Playlist name")
         press(hwnd, 0x1B)
 
@@ -381,4 +401,4 @@ if __name__ == "__main__":
             raise
     else:
         run([sys.executable, "-B", str(Path(__file__).resolve()), str(args.exe), str(args.test_exe),
-             str(args.output), "--worker"], 150)
+             str(args.output), "--worker"], 240)

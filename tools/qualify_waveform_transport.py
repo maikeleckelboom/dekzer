@@ -20,7 +20,7 @@ from qualify_music_browser import register_fixture, right_click
 from private_desktop import run
 from qualify_spectrum import W, click_control, control_centers, find_window, screenshot, user32
 from qualify_waveform import performance_counter, settings, wheel
-from ui_automation import QueryError
+from ui_automation import MissingControl, window_query
 
 
 CASES = ("replay", "single", "multiple", "only")
@@ -105,19 +105,36 @@ class NativePlayer:
     def stage(self, label, since=0):
         return [row for row in self.records(since) if row[2] == label]
 
-    def control(self, label, compact=False):
+    def control(self, label):
         def lookup():
             try:
-                minimum = None
-                if compact:
-                    p = W.POINT(0, round(self.client.bottom * 0.8))
-                    user32.ClientToScreen(self.hwnd, C.byref(p))
-                    minimum = p.y
-                return control_centers(self.hwnd, [label], min_y=minimum)[0]
-            except (IndexError, QueryError):
+                return control_centers(self.hwnd, [label])[0]
+            except MissingControl:
                 return None
 
         return wait_for(lookup, label)
+
+    def playing_title(self, title):
+        # The link's accessible name describes its action. The Track title
+        # is its FullDescription, which the .NET Framework UIA wrapper lacks.
+        def matches():
+            result = window_query(self.hwnd, r"""
+$c = [Windows.Automation.PropertyCondition]::new(
+    [Windows.Automation.AutomationElement]::NameProperty, 'Go to Playing Track')
+$link = $root.FindFirst([Windows.Automation.TreeScope]::Descendants, $c)
+if ($link -and $link.Current.BoundingRectangle.Top -ge [int]$env:DEKZER_TOP) {
+    $node = $link.GetType().GetProperty('RawNode', [Reflection.BindingFlags]'NonPublic,Instance').GetValue($link)
+    $api = $link.GetType().Assembly.GetType('MS.Internal.Automation.UiaCoreApi')
+    $values = [object[]]@($node, 30159, $null) # UIA_FullDescriptionPropertyId
+    $api.GetMethod('UiaGetPropertyValue', [Reflection.BindingFlags]'NonPublic,Static').Invoke($null, $values)
+    $values[2]
+}
+""", DEKZER_TOP=top.y)
+            return result == [title]
+
+        top = W.POINT(0, round(self.client.bottom * 0.8))
+        user32.ClientToScreen(self.hwnd, C.byref(top))
+        wait_for(matches, f"playing title {title}")
 
     def click(self, label):
         click_control(self.hwnd, self.control(label))
@@ -125,7 +142,10 @@ class NativePlayer:
     def select_scope(self, label):
         left, width = self.bounds()
         top, height = self.rows()
-        point = W.POINT(round(left + width / 2), round(top + height / 2))
+        # Open to the right of the immediate seeks (8, 23 and 33 s of 60).
+        # A menu centered at 30 s covers the 33 s target until its dismissal
+        # is painted. Keep the zero-delay click on the exposed waveform.
+        point = W.POINT(round(left + width * .75), round(top + height / 2))
         user32.ClientToScreen(self.hwnd, C.byref(point))
         right_click(self.hwnd, point)
         self.click(label)
@@ -230,7 +250,7 @@ def cd_seeks(player, case, rates, output):
         _, compact = player.scene(True, playing, expected_id, entries or size, since,
                                   lambda value: abs(value - seconds) <= (0.22 if playing else 0.00006), TOTAL)
         deck, renderer = player.deck(since, rates[chapter], source_frame(chapter, seconds), playing)
-        player.control(TITLES[chapter], compact=True)
+        player.playing_title(TITLES[chapter])
         outcomes.append(dict(playing=playing, after_switch=switch, x=x, chapter=chapter + 1,
                              target_seconds=seconds, compact_seconds=compact,
                              deck_frame=deck, renderer_frame=renderer))
