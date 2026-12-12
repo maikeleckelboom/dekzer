@@ -337,7 +337,16 @@ fn shared_requests_leases_and_catalog_generations_survive_restart() -> Result<()
     assert!(c.overview(&target)?.is_none());
     assert_eq!(c.activity(batch, None, 1)?[0].attempt, 1);
     c.release(batch)?;
-    fs::remove_file(&media)?;
+    // Publication precedes the worker's next claim, which releases its
+    // verification pin. Windows denies deletion while that pin is live.
+    // Require the file to actually go away without restarting the executor.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while let Err(error) = fs::remove_file(&media) {
+        if !cfg!(windows) || error.raw_os_error() != Some(32) || Instant::now() >= deadline {
+            return Err(error.into());
+        }
+        thread::sleep(Duration::from_millis(8));
+    }
     let warm = submit(&c, "offline retained", 20, &target, Output::SpectralPreview)?;
     assert_eq!(c.status(warm)?.fulfilled, 1);
     assert_eq!(c.status(other)?.fulfilled, 2);
