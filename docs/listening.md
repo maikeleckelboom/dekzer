@@ -14,7 +14,7 @@ Double-click a Track to play from that position. The context menu can play only 
 
 Right-click the slider or overview to choose **Track**, the full program (such as **Full CD**) when available, or **Show Overview Waveform**. **Alt+W** switches between Track and program scope. With either timeline focused, **Left** and **Right** seek five seconds. Zoom the overview with the wheel and pan with Shift+wheel. The fitted overview stays still as the playhead advances. A dedicated Waveform panel can follow a much shorter interval.
 
-Open Spectrum, Spectrogram or Stereo Field from Workspace. Each instance keeps its settings. Persistent analysis uses registered audio. Browsing files can show compatible retained previews.
+Open Spectrum, Spectrogram or Stereo Field from Workspace. Each instance keeps its settings, and a new one starts from the settings last chosen for its type. **Restore Defaults** in an instrument's settings returns it to the defaults. Persistent analysis uses registered audio. Browsing files can show compatible retained previews.
 
 ## Arrange the workspace
 
