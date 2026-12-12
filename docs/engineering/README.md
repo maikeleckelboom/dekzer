@@ -9,6 +9,14 @@
 | Waveform surfaces and Windows frame delivery | [Waveform Native](../waveform-native.md) |
 | Local gates, trusted CI, installation | [Windows development](../development-builds.md) and [working agreements](../../AGENTS.md) |
 
+## Mission storage
+
+Temporary evidence expires at closeout. Keep regression tests and engineering decisions in source control. Use one short handoff for the revision, commands, results, limitations, executable digest and representative measurements. Keep a capture only when it demonstrates something the receipt cannot describe. Preserve unique research and unresolved failures.
+
+Budget 2 GiB of temporary evidence per active mission and 25 MiB per completed mission. Review the primary checkout's combined build directories above 60 GiB. If free space falls below 150 GiB, reclaim stale outputs before another large build. These are review thresholds. Document exceptions with a reason and a review date.
+
+Use the [Windows closeout checklist](../development-builds.md#mission-closeout) after each mission and review outstanding exceptions weekly during active development. These rules apply to development scratch space only. The installed player, permanent profiles, analysis, artwork and original media are outside its scope.
+
 ## Ownership and publication
 
 Each mutable domain has one writer. UI actions send intents to that owner. Events identify what changed and subscribers read its current state. A background request needs both a generation identifying the current request and a key identifying reusable results. Navigating away and back can repeat a key while invalidating a request.
