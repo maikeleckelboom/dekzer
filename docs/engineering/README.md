@@ -17,6 +17,14 @@ Budget 2 GiB of temporary evidence per active mission and 25 MiB per completed m
 
 Use the [Windows closeout checklist](../development-builds.md#mission-closeout) after each mission and review outstanding exceptions weekly during active development. These rules apply to development scratch space only. The installed player, permanent profiles, analysis, artwork and original media are outside its scope.
 
+## Branch and worktree closeout
+
+At mission closeout, fetch remote refs and compare local `main` with `origin/main`. Inventory local and remote branches, registered worktrees, active sessions and open pull requests. Check each retiring checkout for staged, unstaged, untracked and ignored work. Inspect branch tips and reflogs for unpublished changes. Keep `main`, active development and any work whose ownership or disposition is unclear.
+
+Squash merges give the integrated change a new commit. Compare the reviewed tree with the squash commit, or review the selected diff and the owner's decision for a partial integration. Ancestry alone cannot establish what shipped. Intentionally discarded code needs no archive. If valuable research or unpublished work would otherwise be lost, preserve it once outside the checkout and verify recovery. Restore any new Git bundle in an empty repository.
+
+Close superseded pull requests and remove obsolete worktrees without force. Delete completed, superseded and abandoned mission branches locally and remotely, including review and integration branches. Recheck tips before deletion and stop if they moved. Prune stale tracking refs with `git fetch --prune`. Verify the remaining branches, worktrees and main synchronization, then note any exceptions in the mission handoff.
+
 ## Ownership and publication
 
 Each mutable domain has one writer. UI actions send intents to that owner. Events identify what changed and subscribers read its current state. A background request needs both a generation identifying the current request and a key identifying reusable results. Navigating away and back can repeat a key while invalidating a request.

@@ -55,10 +55,11 @@ changed and its dependents.
 ## Mission closeout
 
 1. Record free GiB with `(Get-PSDrive C).Free / 1GB` at start and finish. Check the [storage budget](engineering/README.md#mission-storage). Use one mission scratch directory outside the checkout for temporary profiles, captures and generated fixtures. Reuse fixtures within a run and record how to regenerate them.
-2. Stop the mission's processes. Save the receipt and representative evidence, then delete superseded captures, logs, traces, copied binaries, synthetic collections and test profiles. Verify resolved paths and link targets first. Never traverse junctions or modify hard-linked media. Leave uncertain files for review. Skip cleanup backups.
-3. Keep the primary checkout's warm development cache. Review stale qualification, benchmark and release outputs first. For each retiring worktree, check Cargo target and build directory overrides. Remove only verified private outputs after all consumers exit. Never clean a shared directory from a single worktree.
-4. Run `git worktree list` and inspect `git status --short --ignored` in each retiring checkout. Check local refs, reflogs and ignored files for unique work. Follow the [history safeguards](../AGENTS.md#qualification-and-integration) before removing a checkout. Use `git worktree remove` without force. Verify archived revisions remain recoverable before deleting redundant bundles or clones.
-5. Add reclaimed space and retained exceptions to the handoff. Count hard links once and compare volume free space to confirm actual recovery.
+2. Before deleting anything, start [branch and worktree closeout](engineering/README.md#branch-and-worktree-closeout). Inventory refs and checkouts with `git branch -avv`, `git ls-remote --heads origin` and `git worktree list`. Run `git status --short --ignored` in each retiring checkout.
+3. Stop the mission's processes. Save the receipt and representative evidence, then delete superseded captures, logs, traces, copied binaries, synthetic collections and test profiles. Verify resolved paths and link targets first. Never traverse junctions or modify hard-linked media. Leave uncertain files for review. Skip cleanup backups.
+4. Keep the primary checkout's warm development cache. Review stale qualification, benchmark and release outputs first. For each retiring worktree, check Cargo target and build directory overrides. Remove only verified private outputs after all consumers exit. Never clean a shared directory from a single worktree.
+5. Remove obsolete checkouts with `git worktree remove`, retire the corresponding branches and verify the remaining refs and worktrees. Verify archived revisions remain recoverable before deleting redundant bundles or clones.
+6. Add reclaimed space and retained exceptions to the handoff. Count hard links once and compare volume free space to confirm actual recovery.
 
 ## Hosted CI
 
