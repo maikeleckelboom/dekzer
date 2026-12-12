@@ -438,7 +438,6 @@ pub enum CatalogEvent {
     /// A playlist was just created and can be named.
     Created(PlaylistId),
     FolderCreated(FolderId),
-    OrganizationAdopted,
     Notice(String),
 }
 impl EventEmitter<CatalogEvent> for Catalog {}
@@ -1049,33 +1048,6 @@ impl Catalog {
             |s| s.organization(),
             |c, value, cx| {
                 c.organization = value;
-                cx.notify();
-            },
-        );
-    }
-
-    pub fn adopt_organization(&mut self, legacy: Arrangement, cx: &mut Context<Self>) {
-        let intent = crate::editing::begin(cx);
-        self.request(
-            RequestKind::Organization,
-            cx,
-            move |s| {
-                s.capture(store::edits::Domain::Organization, |s| {
-                    s.adopt_organization(&legacy)
-                })
-            },
-            move |c, (adopted, delta), cx| {
-                c.organization = adopted;
-                if let Some(delta) = delta {
-                    c.record_edit(
-                        intent,
-                        "Use Saved Sidebar Order",
-                        delta,
-                        CatalogEdit::Organization,
-                        cx,
-                    );
-                }
-                cx.emit(CatalogEvent::OrganizationAdopted);
                 cx.notify();
             },
         );

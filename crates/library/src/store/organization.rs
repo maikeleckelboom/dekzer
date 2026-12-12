@@ -238,7 +238,12 @@ impl Arrangement {
         for f in &mut inner {
             f.parent = parent;
         }
-        let at = at.min(rest.len());
+        // A moved parent can follow its children in the flat storage order.
+        // Count its position among the folders that remain after extraction.
+        let at = self.folders[..at]
+            .iter()
+            .filter(|f| f.parent != Some(id))
+            .count();
         rest.splice(at..at, inner);
         next.folders = rest;
         next.homes = self
@@ -328,53 +333,6 @@ impl Store {
         Ok(serde_json::from_str(&value)?)
     }
 
-    /// Older workspace files kept manual order on the Library panel. Import only
-    /// into a pristine catalog arrangement, after every referenced row is known.
-    pub fn adopt_organization(&mut self, legacy: &Arrangement) -> Result<Arrangement> {
-        let tx = super::WriteTransaction::begin(&self.db)?;
-        let value: String = tx.query_row(
-            "SELECT arrangement FROM personal_organization WHERE id=1",
-            [],
-            |row| row.get(0),
-        )?;
-        let current = if value != "{}" {
-            let current: Arrangement = serde_json::from_str(&value)?;
-            ensure!(
-                &current == legacy,
-                "This library already has its own organization."
-            );
-            current
-        } else {
-            for (table, ids) in [
-                ("roots", legacy.collections.clone()),
-                (
-                    "playlists",
-                    legacy
-                        .order
-                        .iter()
-                        .chain(legacy.homes.keys())
-                        .copied()
-                        .collect(),
-                ),
-            ] {
-                let mut statement =
-                    tx.prepare_cached(&format!("SELECT 1 FROM {table} WHERE id=?1"))?;
-                for id in ids {
-                    if !statement.exists([id])? {
-                        anyhow::bail!("The saved sidebar refers to an item outside this library.");
-                    }
-                }
-            }
-            tx.execute(
-                "UPDATE personal_organization SET arrangement=?1 WHERE id=1",
-                [serde_json::to_string(legacy)?],
-            )?;
-            legacy.clone()
-        };
-        tx.commit()?;
-        Ok(current)
-    }
-
     /// Compare under the write lock so a stale window cannot erase another edit.
     pub fn replace_organization(&self, before: &Arrangement, after: &Arrangement) -> Result<()> {
         let tx = super::WriteTransaction::begin(&self.db)?;
@@ -440,6 +398,30 @@ mod tests {
     }
 
     #[test]
+    fn undo_of_top_level_creation_refuses_a_later_move_and_rolls_back() {
+        use super::Store;
+        use crate::store::Direction;
+        let mut store = Store::memory();
+        let (playlist, delta) = store
+            .capture_playlist(None, |store| {
+                let id = store.create_playlist("Moved", &[])?;
+                Ok((id, id))
+            })
+            .unwrap();
+        let initial = store.organization().unwrap();
+        let (mut organized, folder) = initial.with_folder("Later".into(), None);
+        organized.homes.insert(playlist, folder);
+        store.replace_organization(&initial, &organized).unwrap();
+        assert!(
+            store
+                .replay(&delta.unwrap(), Direction::Undo, |_| Ok(()))
+                .is_err()
+        );
+        assert_eq!(store.playlists().unwrap()[0].id, playlist);
+        assert_eq!(store.organization().unwrap(), organized);
+    }
+
+    #[test]
     fn folders_hold_playlists_and_folders_in_the_order_given() {
         let playlists = [1, 2, 3];
         let (a, sets) = Arrangement::default().with_folder("Sets".into(), None);
@@ -479,6 +461,30 @@ mod tests {
         assert!(
             a.placed(Entry::Playlist(3), Place::Into(Some(sets)), &playlists)
                 .is_none()
+        );
+    }
+
+    #[test]
+    fn promoting_an_earlier_child_keeps_its_parents_position() {
+        let (a, early) = Arrangement::default().with_folder("Early".into(), None);
+        let (a, parent) = a.with_folder("Parent".into(), None);
+        let (a, _) = a.with_folder("Last".into(), None);
+        let a = a
+            .placed(Entry::Folder(early), Place::Into(Some(parent)), &[])
+            .unwrap();
+        // Moving the parent after its child in storage must not change its visible order.
+        let (a, middle) = a.with_folder("Middle".into(), None);
+        let a = a
+            .placed(
+                Entry::Folder(parent),
+                Place::Before(Entry::Folder(middle)),
+                &[],
+            )
+            .unwrap();
+        assert_eq!(names(&a, &[]), ["Last", "Parent", "  Early", "Middle"]);
+        assert_eq!(
+            names(&a.without_folder(parent).unwrap(), &[]),
+            ["Last", "Early", "Middle"]
         );
     }
 

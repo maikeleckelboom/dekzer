@@ -37,9 +37,9 @@ use std::path::PathBuf;
 
 mod pins;
 use library_core::store::organization::{
-    Arrangement, Entry, Folder, FolderId, Pin, Pinned, Place, move_to, order_by,
+    Arrangement, Entry, FolderId, Pin, Pinned, Place, move_to, order_by,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 pub(super) static SPEC: PanelSpec = PanelSpec {
     key: "dekzer.library",
@@ -61,35 +61,14 @@ pub struct LibraryState {
     pub scroll: f32,
     #[serde(skip_serializing_if = "is_false")]
     playlists_first: bool,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    collections: Vec<RootId>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    playlists: Vec<PlaylistId>,
     #[serde(skip_serializing_if = "is_false")]
     pub collections_closed: bool,
     #[serde(skip_serializing_if = "is_false")]
     pub playlists_closed: bool,
-    /// Folders the listener made for playlists.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    folders: Vec<Folder>,
-    /// The folder each playlist is in.
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    homes: BTreeMap<PlaylistId, FolderId>,
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     folders_closed: BTreeSet<FolderId>,
 }
 
-impl LibraryState {
-    fn arrangement(&self) -> Arrangement {
-        Arrangement {
-            order: self.playlists.clone(),
-            collections: self.collections.clone(),
-            pins: Vec::new(),
-            folders: self.folders.clone(),
-            homes: self.homes.clone(),
-        }
-    }
-}
 fn is_zero(v: &f32) -> bool {
     *v == 0.
 }
@@ -219,14 +198,6 @@ impl LibraryPanel {
                     s.state.folders_closed.remove(folder);
                 }
                 s.rename(Naming::Subject(Subject::Playlist(*id)), window, cx);
-            } else if matches!(e, CatalogEvent::OrganizationAdopted)
-                && s.state.arrangement() == s.catalog.read(cx).organization
-            {
-                s.state.collections.clear();
-                s.state.playlists.clear();
-                s.state.homes.clear();
-                s.state.folders.clear();
-                cx.emit(LibraryChanged);
             } else if let CatalogEvent::FolderCreated(id) = e {
                 s.rename(Naming::Folder(*id), window, cx);
             }
@@ -254,16 +225,6 @@ impl LibraryPanel {
         this.follow(cx);
         this
     }
-    fn adopt_legacy_order(&self, cx: &mut Context<Self>) {
-        if self.catalog.read(cx).loaded {
-            let legacy = self.state.arrangement();
-            if legacy != Arrangement::default() {
-                self.catalog
-                    .update(cx, |c, cx| c.adopt_organization(legacy, cx));
-            }
-        }
-    }
-
     fn follow(&mut self, cx: &mut Context<Self>) {
         self.browser = self
             .router
@@ -1016,14 +977,6 @@ impl LibraryPanel {
         let m = *materials(cx);
         let browse = self.router.clone();
         let menu_action = action.clone();
-        // Historic panel records have no catalog instance. Import their local
-        // IDs only when the listener explicitly assigns them to this library.
-        let legacy = self.state.arrangement();
-        let adopt = cx.weak_entity();
-        let offer_import = section == Section::Playlists
-            && legacy != Arrangement::default()
-            && self.catalog.read(cx).loaded
-            && self.catalog.read(cx).organization == Arrangement::default();
         let (toggle, keys, folders) = (cx.weak_entity(), cx.weak_entity(), cx.weak_entity());
         let add = crate::ui::row_icon_button::new("add", add_label, IconName::Plus, true, cx)
             .aria_description(add_label)
@@ -1077,16 +1030,6 @@ impl LibraryPanel {
             if section != Section::Playlists {
                 return menu;
             }
-            let menu = if offer_import {
-                let adopt = adopt.clone();
-                menu.item(PopupMenuItem::new("Use Saved Sidebar Order").on_click(
-                    move |_, _, cx| {
-                        let _ = adopt.update(cx, |panel, cx| panel.adopt_legacy_order(cx));
-                    },
-                ))
-            } else {
-                menu
-            };
             let panel = folders.clone();
             menu.item(PopupMenuItem::new("New Folder").on_click(move |_, w, cx| {
                 let _ = panel.update(cx, |s, cx| s.new_folder(None, w, cx));
@@ -1105,9 +1048,6 @@ impl LibraryPanel {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let m = *materials(cx);
-        let catalog_playlists = self.catalog.read(cx).playlists.clone();
-        let ids: Vec<_> = catalog_playlists.iter().map(|p| p.id).collect();
-        let arrangement = self.catalog.read(cx).organization.clone();
         let mut rows = vec![self.section_header(
             (Section::Playlists, "Playlists", Location::Playlists),
             location.as_ref(),
@@ -1117,12 +1057,21 @@ impl LibraryPanel {
         if self.state.playlists_closed {
             return rows;
         }
+        let catalog = self.catalog.read(cx);
+        let catalog_playlists = catalog.playlists.clone();
+        let arrangement = &catalog.organization;
+        let ids: Vec<_> = catalog_playlists.iter().map(|p| p.id).collect();
         if catalog_playlists.is_empty() && arrangement.folders.is_empty() {
             rows.push(self.new_playlist_row(&m));
             return rows;
         }
         let lookup: std::collections::HashMap<_, _> =
             catalog_playlists.iter().map(|p| (p.id, p)).collect();
+        let folders: std::collections::HashMap<_, _> = arrangement
+            .folders
+            .iter()
+            .map(|f| (f.id, f.name.clone()))
+            .collect();
         let counts = arrangement.folder_counts(&ids);
         let closed = &self.state.folders_closed;
         for (entry, depth) in arrangement.rows(&ids, |id| closed.contains(&id)) {
@@ -1135,7 +1084,7 @@ impl LibraryPanel {
                         continue;
                     }
                     rows.push(self.folder_row(
-                        &arrangement,
+                        folders[&id].clone(),
                         id,
                         depth,
                         counts.get(&id).copied().unwrap_or_default(),
@@ -1241,18 +1190,14 @@ impl LibraryPanel {
     /// navigating, and takes playlists and folders dropped on it.
     fn folder_row(
         &self,
-        arrangement: &Arrangement,
+        name: String,
         id: FolderId,
         depth: usize,
         held: usize,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let m = *materials(cx);
-        let Some(folder) = arrangement.folder(id) else {
-            return div().into_any_element();
-        };
         let open = !self.state.folders_closed.contains(&id);
-        let name = folder.name.clone();
         let row = nav_surface(
             ("playlist-folder", id as usize).into(),
             name.clone().into(),
@@ -1586,15 +1531,23 @@ mod tests {
         assert_eq!(moved(3, (1, false)), [3, 1, 2]);
         assert_eq!(moved(3, (2, true)), [1, 2, 3]);
         assert_eq!(moved(1, (3, true)), [2, 3, 1]);
-        let state = LibraryState {
+        let state: LibraryState = serde_json::from_value(serde_json::json!({
+            "collections": [9], "playlists": [5], "folders": [{"id":1,"name":"Other"}],
+            "homes": {"5":1}, "playlists_first": true
+        }))
+        .unwrap();
+        assert_eq!(
+            serde_json::to_value(&state).unwrap(),
+            serde_json::json!({"playlists_first": true})
+        );
+        let arrangement = super::Arrangement {
             collections: ids,
-            playlists_first: true,
             ..Default::default()
         };
         let restored: LibraryState =
             serde_json::from_slice(&serde_json::to_vec(&state).unwrap()).unwrap();
         let mut current = [1, 2, 3, 7];
-        super::order_by(&mut current, &restored.collections, |id| *id);
+        super::order_by(&mut current, &arrangement.collections, |id| *id);
         assert!(restored.playlists_first);
         assert_eq!(current, [3, 2, 1, 7]);
     }
