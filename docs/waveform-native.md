@@ -12,7 +12,7 @@ GPUI Kit and Base are 0.13.0. Dekzer selects the Fast backend, with Fast, Window
 - **The engine bridge** lends the windowâ€™s own D3D11 device and registers render-target textures for composition. The retained-present request marks a frame before callback dispatch. GPU buffer reuse, host timing and recovery diagnostics live with their resource owners.
 - **Dekzer** owns workspace policy, presentation settings, and binding the correct playback occurrence and source revision to each panel.
 
-The applicationâ€™s dock extensions are recorded separately. CI grants engine access through the protected trusted job. [Dock patch inventory](../vendor/README.md) Â· [Engine patch provenance](https://github.com/maikeleckelboom/waveform-native/blob/79d28c3a9dbc81417e13ff2c8659df2d8d669800/docs/gpui-platform.md) Â· [Windows build workflow](development-builds.md)
+The applicationâ€™s dock extensions are recorded separately. CI grants engine access through the protected trusted job. [Dock patch inventory](../vendor/README.md) Â· [Engine patch provenance](https://github.com/maikeleckelboom/waveform-native/blob/fd2aeeed219b5833b90f59d0d3f391c6a1dafac5/docs/gpui-platform.md) Â· [Windows build workflow](development-builds.md)
 
 ## Progressive reads
 

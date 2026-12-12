@@ -2405,7 +2405,7 @@ dependencies = [
 [[package]]
 name = "gpui-fast-d3d11"
 version = "0.1.22"
-source = "git+https://github.com/maikeleckelboom/waveform-native?rev=79d28c3a9dbc81417e13ff2c8659df2d8d669800#79d28c3a9dbc81417e13ff2c8659df2d8d669800"
+source = "git+https://github.com/maikeleckelboom/waveform-native?rev=fd2aeeed219b5833b90f59d0d3f391c6a1dafac5#fd2aeeed219b5833b90f59d0d3f391c6a1dafac5"
 dependencies = [
  "anyhow",
  "etagere",
@@ -2605,7 +2605,7 @@ dependencies = [
 [[package]]
 name = "gpui-fast-windows"
 version = "0.1.22"
-source = "git+https://github.com/maikeleckelboom/waveform-native?rev=79d28c3a9dbc81417e13ff2c8659df2d8d669800#79d28c3a9dbc81417e13ff2c8659df2d8d669800"
+source = "git+https://github.com/maikeleckelboom/waveform-native?rev=fd2aeeed219b5833b90f59d0d3f391c6a1dafac5#fd2aeeed219b5833b90f59d0d3f391c6a1dafac5"
 dependencies = [
  "accesskit 0.24.1",
  "accesskit_windows",
@@ -7907,7 +7907,7 @@ dependencies = [
 [[package]]
 name = "waveform-core"
 version = "0.1.0"
-source = "git+https://github.com/maikeleckelboom/waveform-native?rev=79d28c3a9dbc81417e13ff2c8659df2d8d669800#79d28c3a9dbc81417e13ff2c8659df2d8d669800"
+source = "git+https://github.com/maikeleckelboom/waveform-native?rev=fd2aeeed219b5833b90f59d0d3f391c6a1dafac5#fd2aeeed219b5833b90f59d0d3f391c6a1dafac5"
 dependencies = [
  "realfft",
  "serde",
@@ -7916,7 +7916,7 @@ dependencies = [
 [[package]]
 name = "waveform-d3d11"
 version = "0.1.0"
-source = "git+https://github.com/maikeleckelboom/waveform-native?rev=79d28c3a9dbc81417e13ff2c8659df2d8d669800#79d28c3a9dbc81417e13ff2c8659df2d8d669800"
+source = "git+https://github.com/maikeleckelboom/waveform-native?rev=fd2aeeed219b5833b90f59d0d3f391c6a1dafac5#fd2aeeed219b5833b90f59d0d3f391c6a1dafac5"
 dependencies = [
  "bytemuck",
  "serde",
@@ -7927,7 +7927,7 @@ dependencies = [
 [[package]]
 name = "waveform-gpui"
 version = "0.1.0"
-source = "git+https://github.com/maikeleckelboom/waveform-native?rev=79d28c3a9dbc81417e13ff2c8659df2d8d669800#79d28c3a9dbc81417e13ff2c8659df2d8d669800"
+source = "git+https://github.com/maikeleckelboom/waveform-native?rev=fd2aeeed219b5833b90f59d0d3f391c6a1dafac5#fd2aeeed219b5833b90f59d0d3f391c6a1dafac5"
 dependencies = [
  "anyhow",
  "gpui-fast-windows",
@@ -7941,7 +7941,7 @@ dependencies = [
 [[package]]
 name = "waveform-native"
 version = "0.1.0"
-source = "git+https://github.com/maikeleckelboom/waveform-native?rev=79d28c3a9dbc81417e13ff2c8659df2d8d669800#79d28c3a9dbc81417e13ff2c8659df2d8d669800"
+source = "git+https://github.com/maikeleckelboom/waveform-native?rev=fd2aeeed219b5833b90f59d0d3f391c6a1dafac5#fd2aeeed219b5833b90f59d0d3f391c6a1dafac5"
 dependencies = [
  "waveform-core",
  "waveform-d3d11",
