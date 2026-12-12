@@ -2,7 +2,7 @@
 //! edits and Analysis Core owns all preparation, including progress and retry.
 use super::*;
 use crate::{
-    analysis::host::{AnalysisHost, presentation::Preparation},
+    analysis::host::{AnalysisHost, observation::passive_music_read, presentation::Preparation},
     markers::{Chapter, Grid, GridStyle, Overlay},
     playback::player::markers::Position,
     ui::drag_value::{Change, DragValue, Scale},
@@ -175,6 +175,9 @@ impl Waveform {
                 let check = cx
                     .background_spawn(async move {
                         let c = h.coordinator()?;
+                        if c.foreground_busy() {
+                            return anyhow::Ok((last, checks, false));
+                        }
                         let stamp = (c.sequence(), edits);
                         let mut reload = last.is_none_or(|(_, old)| old != edits);
                         if !reload && last != Some(stamp) {
@@ -184,14 +187,14 @@ impl Waveform {
                                     != *ready;
                             }
                         }
-                        anyhow::Ok((stamp, checks, reload))
+                        anyhow::Ok((Some(stamp), checks, reload))
                     })
                     .await;
                 let Ok((stamp, checks, reload)) = check else {
                     break;
                 };
                 watched = checks;
-                last = Some(stamp);
+                last = stamp;
                 if reload {
                     let (h, segments, program, run, alive) = (
                         host.clone(),
@@ -203,37 +206,39 @@ impl Waveform {
                     let result = store
                         .query(&ticket, epoch, move |store| {
                             let c = h.coordinator()?;
-                            let valid = || alive.is_current(epoch);
-                            let mut reader = store.music_reader(c);
-                            let mut tracks = std::collections::BTreeMap::new();
-                            let mut watch = vec![];
-                            let mut failures = Vec::new();
-                            for i in run.clone() {
-                                let Some(b) = segments
-                                    .segments
-                                    .get(i)
-                                    .and_then(Option::as_ref)
-                                    .filter(|b| b.track_id.is_some())
-                                else {
-                                    continue;
-                                };
-                                anyhow::ensure!(valid(), "Musical view changed");
-                                match reader.chapter(&program.segments[i], b, &valid) {
-                                    Ok(d) => {
-                                        watch.push((d.target.clone(), d.automatic.is_some()));
-                                        tracks.insert(i, Chapter::new(d));
+                            passive_music_read(c, &alive, epoch, |valid| {
+                                let mut reader = store.music_reader(c);
+                                let mut tracks = std::collections::BTreeMap::new();
+                                let mut watch = vec![];
+                                let mut failures = Vec::new();
+                                for i in run.clone() {
+                                    let Some(b) = segments
+                                        .segments
+                                        .get(i)
+                                        .and_then(Option::as_ref)
+                                        .filter(|b| b.track_id.is_some())
+                                    else {
+                                        continue;
+                                    };
+                                    anyhow::ensure!(valid(), "Musical view changed");
+                                    match reader.chapter(&program.segments[i], b, valid) {
+                                        Ok(d) => {
+                                            watch.push((d.target.clone(), d.automatic.is_some()));
+                                            tracks.insert(i, Chapter::new(d));
+                                        }
+                                        Err(e) => failures.push((i, e.to_string())),
                                     }
-                                    Err(e) => failures.push((i, e.to_string())),
                                 }
-                            }
-                            Ok((Arc::new(Grid::new(run, tracks)), watch, failures))
+                                Ok((Arc::new(Grid::new(run, tracks)), watch, failures))
+                            })
                         })
                         .await;
                     if !ticket.is_current(epoch) {
                         break;
                     }
                     match result {
-                        Ok((grid, watch, failures)) => {
+                        Ok(None) => last = None,
+                        Ok(Some((grid, watch, failures))) => {
                             watched = watch;
                             if panel
                                 .update(cx, |p, cx| {

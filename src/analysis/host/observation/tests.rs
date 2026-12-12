@@ -3,6 +3,40 @@ use analysis_core::{ResolvedMember, TrackKey};
 use gpui::AsyncApp;
 use std::{cell::Cell, rc::Rc, time::Instant};
 
+#[test]
+fn passive_music_yields_without_publishing_a_partial_chapter_or_breaking_retries() {
+    let profile = tempfile::tempdir().unwrap();
+    let c = Coordinator::open(profile.path(), Default::default()).unwrap();
+    let ticket = Ticket::default();
+    let generation = ticket.next();
+    c.set_pressure(true);
+    let deferred = passive_music_read::<()>(&c, &ticket, generation, |_| panic!("started a read"));
+    assert_eq!(deferred.unwrap(), None);
+    c.set_pressure(false);
+    let interrupted = passive_music_read(&c, &ticket, generation, |valid| {
+        assert!(valid());
+        c.set_pressure(true);
+        assert!(!valid());
+        c.set_pressure(false);
+        assert!(!valid());
+        Ok(1)
+    });
+    assert_eq!(interrupted.unwrap(), None);
+    assert_eq!(
+        passive_music_read(&c, &ticket, generation, |_| Ok(2)).unwrap(),
+        Some(2)
+    );
+    assert!(
+        passive_music_read::<()>(&c, &ticket, generation, |_| anyhow::bail!("read failed"))
+            .is_err()
+    );
+    ticket.next();
+    assert_eq!(
+        passive_music_read::<()>(&c, &ticket, generation, |_| panic!("stale read")).unwrap(),
+        None
+    );
+}
+
 async fn ready(
     observer: &Entity<Observer>,
     cx: &mut AsyncApp,
