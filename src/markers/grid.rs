@@ -13,8 +13,8 @@ pub(crate) struct Chapter {
 
 impl Chapter {
     pub fn new(data: Interpretation) -> Self {
-        let (tempo, alternate) = if let Some(t) = &data.corrections.grid {
-            (t.tempo(), None)
+        let (tempo, alternate) = if data.corrections.grid.is_some() {
+            (data.corrections.tempo(), None)
         } else if let Some(p) = data.automatic.as_ref().and_then(|a| a.pulse_rates()) {
             (Some(p.bpm), p.alternative)
         } else {

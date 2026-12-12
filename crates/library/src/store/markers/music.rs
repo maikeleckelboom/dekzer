@@ -156,8 +156,8 @@ pub fn apply_corrections(
             };
             edits.validate(summary.rate, summary.range.clone())?;
             summary.authored_key = edits.key;
-            if let Some(grid) = edits.grid {
-                summary.bpm = grid.tempo();
+            if edits.grid.is_some() {
+                summary.bpm = edits.tempo();
                 summary.alternate_bpm = None;
                 summary.authored_timing = true;
             }

@@ -309,6 +309,13 @@ impl Timeline {
     /// Take the median over short spans. A single quantized interval at
     /// 50 Hz can move an estimate by almost ten BPM in fast music.
     pub fn tempo(&self) -> Option<f64> {
+        if self.sections.iter().all(|s| s.frames.len() < 4) {
+            return None;
+        }
+        self.median_tempo()
+    }
+
+    fn median_tempo(&self) -> Option<f64> {
         let mut gaps: Vec<_> = self
             .sections
             .iter()
@@ -319,7 +326,7 @@ impl Timeline {
                     .map(move |p| (p[n].0 - p[0].0) as f64 / n as f64)
             })
             .collect();
-        if gaps.is_empty() || self.sections.iter().all(|s| s.frames.len() < 4) {
+        if gaps.is_empty() {
             return None;
         }
         let i = gaps.len() / 2;

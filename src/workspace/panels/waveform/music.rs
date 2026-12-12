@@ -84,17 +84,23 @@ impl Drop for State {
 
 fn label(data: &Interpretation) -> String {
     let mut parts = Vec::new();
-    if data.corrections.grid.is_some() {
-        parts.push("Edited grid".to_string());
-    }
     if let Some(key) = data.corrections.key {
-        parts.push(format!("Your key · {} · {}", key.name(true), key.camelot()));
+        parts.push(format!("{} · {}", key.name(true), key.camelot()));
     } else if let Some(x) = &data.automatic {
         parts.push(match x.harmony {
             Harmony::Estimated { key, .. } => format!("{} · {}", key.name(true), key.camelot()),
             Harmony::Ambiguous(a, b) => format!("{} or {}", a.name(true), b.name(true)),
             Harmony::Unknown => "Key unknown".to_string(),
         });
+    }
+    match (
+        data.corrections.grid.is_some(),
+        data.corrections.key.is_some(),
+    ) {
+        (true, true) => parts.push("Edited grid and key".into()),
+        (true, false) => parts.push("Edited grid".into()),
+        (false, true) => parts.push("Edited key".into()),
+        (false, false) => {}
     }
     if data.timeline().is_none() {
         parts.push("Choose Analyze Beats and Key".into());

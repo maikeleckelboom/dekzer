@@ -28,6 +28,12 @@ pub enum Edit {
 }
 
 impl Corrections {
+    /// A valid authored interval has a rate even in a chapter too short
+    /// to support an automatic tempo estimate.
+    pub fn tempo(&self) -> Option<f64> {
+        self.grid.as_ref()?.median_tempo()
+    }
+
     pub fn validate(&self, rate: u32, range: Range<Frame>) -> Result<()> {
         ensure!(self.key.is_none_or(|k| k.tonic() < 12), "Invalid tonic");
         if let Some(t) = &self.grid {
@@ -200,6 +206,23 @@ fn regular(range: &Range<Frame>, anchor: Frame, bpm: u32, rate: u32) -> Result<S
         meter: None,
         first_bar: 0,
     })
+}
+
+#[test]
+fn short_authored_chapters_keep_tempo_without_relaxing_automatic_support() {
+    let mut edits = Corrections::default();
+    assert_eq!(edits.tempo(), None);
+    for pulses in 2..=3 {
+        let extent = Frame(0)..Frame(22050 * pulses);
+        let grid = Timeline::empty(44100)
+            .unwrap()
+            .edited(extent.clone(), Frame(0), Edit::Tempo(120000))
+            .unwrap();
+        assert_eq!(grid.tempo(), None);
+        edits.grid = Some(grid);
+        edits.validate(44100, extent).unwrap();
+        assert_eq!(edits.tempo(), Some(120.));
+    }
 }
 
 #[test]

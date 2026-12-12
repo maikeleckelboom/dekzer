@@ -177,6 +177,33 @@ def inspect(exe, source, root):
 
     assert session("absent", absent, 1, .55)[0] == 1
 
+    def short_tempo(app, hwnd, menu, capture):
+        menu(.75)
+        _, point = grid.wait_for(app, "Correct Beatgrid", role="MenuItem")
+        grid.hover(hwnd, point.x, point.y)
+        previous = grid.saved(profile)
+        grid.click(app, "Set 120 BPM", role="MenuItem")
+        grid.until(lambda: grid.saved(profile) != previous)
+        timing = json.loads(grid.saved(profile)[0][2])["grid"]
+        frames = timing["sections"][0]["frames"]
+        assert 2 <= len(frames) < 4 and frames[1] - frames[0] == 22050
+
+    def reopened(app, hwnd, menu, capture):
+        grid.wait_for(app, "C major · 8B")
+        grid.until(lambda: any(row["name"].startswith("Part 2 · Paused, 120.00, C major · 8B")
+                               for row in grid.named_controls(hwnd)))
+        grid.click(app, "Analysis for Part 2", role="Button")
+        grid.wait_for(app, "Beats and key · Not analyzed")
+        capture("authored-tempo")
+
+    assert session("short-tempo", short_tempo, 1, .55)[0] == 1
+    layouts = ws["layout"]["center"]["children"][0]["children"][0]["info"]["panel"]["state"]["layouts"]
+    # Keep both the tempo editor and the Analysis column visible.
+    for layout in layouts.values():
+        layout["columns"] = [dict(field=f, width=w, pin="None") for f, w in
+                             (("Title", 121), ("Bpm", 78), ("Key", 138), ("Analysis", 127))]
+    assert session("reopened", reopened, 1, .55)[0] == 1
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
