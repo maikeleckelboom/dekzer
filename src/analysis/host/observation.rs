@@ -12,7 +12,7 @@ use gpui::{App, AppContext, Context, Entity, Task};
 use library_core::store::{Ticket, analysis_requests};
 use std::{sync::Arc, sync::atomic::Ordering, time::Duration};
 
-/// Passive grid and legacy correction reads can verify an entire recording.
+/// A passive waveform grid read can verify an entire recording.
 /// Latch an interruption even if playback finishes before the read unwinds.
 /// A deferred read keeps the last snapshot and retries on the observer timer.
 pub(crate) fn passive_music_read<T>(
@@ -167,14 +167,12 @@ impl Observer {
                         if let Query::Summary { catalog, tracks } = &*query
                             && let Snapshot::Summary(rows) = &mut result.data
                         {
-                            let applied = passive_music_read(coordinator, &worker_ticket, generation, |valid| {
-                                library_core::store::markers::music::apply_corrections(
-                                    &host.0.profile, *catalog, tracks, rows, valid,
-                                )
-                            })?;
-                            if applied.is_none() {
-                                return Ok(None);
-                            }
+                            // Table corrections use the verified catalog observation
+                            // and stored dimensions. They never reopen recordings.
+                            library_core::store::markers::music::apply_corrections(
+                                &host.0.profile, *catalog, tracks, rows,
+                                &|| worker_ticket.is_current(generation),
+                            )?;
                         }
                         Ok(Some(result))
                     })

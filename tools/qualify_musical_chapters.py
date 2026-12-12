@@ -15,6 +15,7 @@ import time
 import traceback
 
 from capture_interface import press
+from qualify_settings import type_text
 import qualify_musical_grid as grid
 
 
@@ -186,17 +187,39 @@ def inspect(exe, source, root):
         grid.until(lambda: grid.saved(profile) != previous)
         timing = json.loads(grid.saved(profile)[0][2])["grid"]
         frames = timing["sections"][0]["frames"]
-        assert 2 <= len(frames) < 4 and frames[1] - frames[0] == 22050
+        assert 2 <= len(frames) <= 4 and frames[1] - frames[0] == 22050
+
+    def retime(app, hwnd, menu, capture, *, bpm):
+        # Two pulses fit in this chapter. After reopening, the second
+        # pulse must be able to move past its old position.
+        previous = grid.saved(profile)
+        section = json.loads(previous[0][2])["grid"]["sections"][0]
+        grid.click(app, "Beatgrid tempo", role="Spinner")
+        grid.wait_for(app, "Beatgrid tempo", role="Edit")
+        type_text(hwnd, str(bpm))
+        press(hwnd, 0x0D)
+        grid.until(lambda: grid.saved(profile) != previous)
+        updated = json.loads(grid.saved(profile)[0][2])["grid"]["sections"][0]
+        frames = updated["frames"]
+        assert len(frames) == 2 and frames[0] == section["frames"][0]
+        assert frames[1] - frames[0] == round(44100 * 60 / bpm)
+        assert 74.2 <= frames[0] / 44100 < frames[1] / 44100 < 76.2
+        assert updated["edit_range"] == section["edit_range"]
 
     def reopened(app, hwnd, menu, capture):
         grid.wait_for(app, "C major · 8B")
-        grid.until(lambda: any(row["name"].startswith("Part 2 · Paused, 120.00, C major · 8B")
+        grid.until(lambda: any(row["name"].startswith("Part 2 · Paused, 55.00, C major · 8B")
                                for row in grid.named_controls(hwnd)))
         grid.click(app, "Analysis for Part 2", role="Button")
+        grid.wait_for(app, "55.00 BPM · C major · 8B")
         grid.wait_for(app, "Beats and key · Not analyzed")
         capture("authored-tempo")
 
     assert session("short-tempo", short_tempo, 1, .55)[0] == 1
+    for bpm in (60, 55):
+        def change(app, hwnd, menu, capture, target=bpm):
+            retime(app, hwnd, menu, capture, bpm=target)
+        assert session(f"tempo-{bpm}", change, 1, .005)[0] == 1
     layouts = ws["layout"]["center"]["children"][0]["children"][0]["info"]["panel"]["state"]["layouts"]
     # Keep both the tempo editor and the Analysis column visible.
     for layout in layouts.values():

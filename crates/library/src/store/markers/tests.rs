@@ -481,10 +481,16 @@ fn musical_edits_replay_across_reopen_but_refuse_a_different_chapter_or_source()
     let summary = summarize(span, *audio.as_bytes())?.unwrap();
     assert!(summary.authored_timing && (summary.bpm.unwrap() - 190.).abs() < 0.01);
     assert_eq!(summary.authored_key, edits.key);
-    store.db.execute(
-        "UPDATE musical_corrections SET interpretation=? WHERE track_id=?",
-        rusqlite::params![serde_json::to_string(&edits)?, track],
-    )?;
+    // Pre-release records without stream dimensions cannot enter the store.
+    assert!(
+        store
+            .db
+            .execute(
+                "UPDATE musical_corrections SET interpretation=? WHERE track_id=?",
+                rusqlite::params![serde_json::to_string(&edits)?, track],
+            )
+            .is_err()
+    );
     assert_eq!(summarize(span, *audio.as_bytes())?, Some(summary));
     assert!(summarize(span, [1; 32])?.is_none());
     assert!(summarize(p.segments[0].track.analysis_span(), *audio.as_bytes())?.is_none());

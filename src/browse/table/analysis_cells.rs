@@ -546,10 +546,16 @@ impl Render for Inspector {
                 || "No clear tempo".to_string(),
                 |bpm| format!("{bpm:.2} BPM"),
             );
-            body = body.child(div().text_color(m.text).child(format!(
-                "{tempo} · {}",
-                key_label(music.authored_key, music.harmony)
-            )));
+            let interpretation =
+                format!("{tempo} · {}", key_label(music.authored_key, music.harmony));
+            body = body.child(
+                div()
+                    .id("musical-interpretation")
+                    .role(Role::Label)
+                    .aria_value(interpretation.clone())
+                    .text_color(m.text)
+                    .child(interpretation),
+            );
             if let Some(alternate) = music.alternate_bpm {
                 body = body.child(format!("Also supports about {alternate:.1} BPM"));
             }

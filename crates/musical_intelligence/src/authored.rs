@@ -41,13 +41,30 @@ impl Corrections {
                 t.rate == rate && !t.sections.is_empty(),
                 "Incorrect timing basis"
             );
-            t.validate(range)?;
+            t.validate_authored(range)?;
         }
         Ok(())
     }
 }
 
 impl Timeline {
+    fn validate_authored(&self, range: Range<Frame>) -> Result<()> {
+        self.validate(range.clone())?;
+        let mut end = range.start;
+        for s in &self.sections {
+            let span = s.edit_range.as_ref().context("Missing edit range")?;
+            ensure!(
+                end <= span.start
+                    && span.start <= s.frames[0]
+                    && *s.frames.last().unwrap() < span.end
+                    && span.end <= range.end,
+                "Overlapping or invalid edit range"
+            );
+            end = span.end;
+        }
+        Ok(())
+    }
+
     /// Apply an edit to the closest supported section within the chapter.
     /// On unmetered audio only an explicit tempo can establish a new grid.
     pub fn edited(&self, range: Range<Frame>, at: Frame, edit: Edit) -> Result<Self> {
@@ -57,6 +74,13 @@ impl Timeline {
         );
         let mut next = self.clip(&range);
         for s in &mut next.sections {
+            // Save the original support before trimming interpolation knots.
+            // Successive tempo edits must neither shrink it nor bridge gaps.
+            let span = s.edit_range.get_or_insert_with(|| {
+                s.frames[0]..Frame(s.frames.last().unwrap().0.saturating_add(1))
+            });
+            span.start = span.start.max(range.start);
+            span.end = span.end.min(range.end);
             let skip = s.frames[0] < range.start;
             s.frames.retain(|f| range.contains(f));
             if skip && let Some(m) = &mut s.meter {
@@ -70,6 +94,10 @@ impl Timeline {
         if next.sections.is_empty()
             && let Edit::Tempo(bpm) = edit
         {
+            ensure!(
+                self.sections.is_empty(),
+                "No editable beat interval in this chapter"
+            );
             next.sections.push(regular(&range, at, bpm, self.rate)?);
         } else {
             let (idx, beat, anchor) = next
@@ -95,6 +123,14 @@ impl Timeline {
                         at.0 as i128 - anchor.0 as i128
                     };
                     let mut skip = 0;
+                    let span = s.edit_range.as_mut().unwrap();
+                    let shifted_edge = |f: Frame| {
+                        Frame(
+                            (f.0 as i128 + shift).clamp(range.start.0 as i128, range.end.0 as i128)
+                                as u64,
+                        )
+                    };
+                    *span = shifted_edge(span.start)..shifted_edge(span.end);
                     s.frames.retain_mut(|f| {
                         let shifted = f.0 as i128 + shift;
                         if shifted < range.start.0 as i128 {
@@ -143,8 +179,8 @@ impl Timeline {
                     });
                 }
                 Edit::Tempo(bpm) => {
-                    let extent = s.frames[0]..Frame(s.frames.last().unwrap().0 + 1);
-                    let mut replacement = regular(&extent, anchor, bpm, self.rate)?;
+                    let extent = s.edit_range.as_ref().unwrap();
+                    let mut replacement = regular(extent, anchor, bpm, self.rate)?;
                     if let Some(m) = s.meter {
                         let i = replacement.frames.binary_search(&anchor).unwrap();
                         let n = m.pulses as usize;
@@ -158,7 +194,7 @@ impl Timeline {
                 }
             }
         }
-        next.validate(range)?;
+        next.validate_authored(range)?;
         Ok(next)
     }
 }
@@ -202,10 +238,90 @@ fn regular(range: &Range<Frame>, anchor: Frame, bpm: u32, rate: u32) -> Result<S
     }
     Ok(Section {
         frames,
+        edit_range: Some(range.clone()),
         shape: Shape::Steady,
         meter: None,
         first_bar: 0,
     })
+}
+
+#[test]
+fn slower_tempo_reuses_authored_space_without_moving_the_anchor() {
+    let range = Frame(48000)..Frame(94000);
+    for anchor in [Frame(49000), Frame(92000)] {
+        let initial = Timeline::empty(48000)
+            .unwrap()
+            .edited(range.clone(), anchor, Edit::Tempo(120000))
+            .unwrap();
+        assert_eq!(initial.sections[0].beats().len(), 2);
+        let saved = serde_json::to_string(&initial).unwrap();
+        let restored: Timeline = serde_json::from_str(&saved).unwrap();
+        let slower = restored
+            .edited(range.clone(), anchor, Edit::Tempo(80000))
+            .unwrap();
+        assert_eq!(slower.position(anchor).unwrap().numerator, 0);
+        assert_eq!(slower.local_bpm(anchor), Some(80.));
+        assert!(
+            slower
+                .edited(range.clone(), anchor, Edit::Tempo(60000))
+                .is_err()
+        );
+        assert_eq!(
+            slower
+                .edited(range.clone(), anchor, Edit::Tempo(120000))
+                .unwrap(),
+            initial
+        );
+    }
+}
+
+#[test]
+fn chapter_context_sets_limits_but_is_never_an_edit_anchor() {
+    let mut timeline = Timeline::empty(48000).unwrap();
+    let whole = Frame(0)..Frame(120000);
+    let mut section = regular(&whole, Frame(0), 120000, 48000).unwrap();
+    section.edit_range = None;
+    timeline.sections.push(section);
+    let chapter = Frame(23000)..Frame(70000);
+    let clip = timeline.clip(&chapter);
+    let retimed = clip
+        .edited(chapter.clone(), Frame(23000), Edit::Tempo(80000))
+        .unwrap();
+    assert_eq!(retimed.sections[0].beats(), &[Frame(24000), Frame(60000)]);
+    assert!(
+        retimed
+            .edited(chapter, Frame(24000), Edit::Tempo(60000))
+            .is_err()
+    );
+}
+
+#[test]
+fn retiming_preserves_detected_support_and_gaps() {
+    let range = Frame(0)..Frame(200000);
+    let mut timeline = Timeline::empty(48000).unwrap();
+    for start in [24000, 120000] {
+        let mut section = regular(
+            &(Frame(start)..Frame(start + 48001)),
+            Frame(start),
+            120000,
+            48000,
+        )
+        .unwrap();
+        section.edit_range = None;
+        timeline.sections.push(section);
+    }
+    let anchor = Frame(24000);
+    let first = timeline
+        .edited(range.clone(), anchor, Edit::Tempo(90000))
+        .unwrap();
+    assert_eq!(first.sections[0].beats(), &[anchor, Frame(56000)]);
+    let second = first
+        .edited(range.clone(), anchor, Edit::Tempo(60000))
+        .unwrap();
+    assert_eq!(second.sections[0].beats(), &[anchor, Frame(72000)]);
+    assert!(second.position(Frame(90000)).is_none());
+    assert_eq!(second.sections[1].beats(), timeline.sections[1].beats());
+    assert!(second.edited(range, anchor, Edit::Tempo(59000)).is_err());
 }
 
 #[test]

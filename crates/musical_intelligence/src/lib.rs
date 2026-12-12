@@ -224,7 +224,7 @@ impl Analysis {
         for s in self.timeline.sections() {
             let b = s.beats();
             ensure!(
-                b[1] >= range.start && b[b.len() - 2] < range.end,
+                s.edit_range.is_none() && b[1] >= range.start && b[b.len() - 2] < range.end,
                 "Invalid musical context"
             );
         }
@@ -338,6 +338,7 @@ impl Timeline {
 #[test]
 fn pulse_ambiguity_needs_repeated_octave_support_inside_the_chapter() {
     let section = |origin, period, count| Section {
+        edit_range: None,
         frames: (0..=count).map(|i| Frame(origin + period * i)).collect(),
         meter: None,
         first_bar: 0,

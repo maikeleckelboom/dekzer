@@ -205,6 +205,7 @@ fn fit(run: &[Peak], rate: u32, end: u64, meter: Option<Meter>) -> Section {
         }
     }
     Section {
+        edit_range: None,
         first_bar: 0,
         frames,
         meter,

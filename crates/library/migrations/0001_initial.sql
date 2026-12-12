@@ -501,7 +501,9 @@ CREATE INDEX musical_markers_track ON musical_markers(track_id, frame, id);
 CREATE TABLE musical_corrections(
     track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE RESTRICT,
     binding BLOB NOT NULL CHECK(length(binding)=32),
-    interpretation TEXT NOT NULL CHECK(json_valid(interpretation)),
+    interpretation TEXT NOT NULL CHECK(
+        json_valid(interpretation) AND json_array_length(interpretation, '$.stream') IS 3
+    ),
     PRIMARY KEY(track_id,binding)
 ) STRICT, WITHOUT ROWID;
 

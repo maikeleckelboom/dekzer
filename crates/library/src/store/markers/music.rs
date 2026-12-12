@@ -13,7 +13,7 @@ use std::path::Path;
 // a machine product (or its job) to identify an authored interpretation.
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Saved {
-    stream: Option<(u32, u32, u64)>,
+    stream: (u32, u32, u64),
     #[serde(flatten)]
     edits: Corrections,
 }
@@ -55,45 +55,31 @@ struct Owner {
     identity: [u8; 32],
 }
 
-fn read(db: &Connection, track: TrackId, identity: [u8; 32]) -> Result<Corrections> {
+fn read(
+    db: &Connection,
+    track: TrackId,
+    identity: [u8; 32],
+    frames: &super::FrameBinding,
+) -> Result<Corrections> {
     let raw: Option<String> = db
         .prepare_cached(
             "SELECT interpretation FROM musical_corrections WHERE track_id=? AND binding=?",
         )?
         .query_row(params![track, identity], |r| r.get(0))
         .optional()?;
-    Ok(raw
-        .map(|s| serde_json::from_str(&s))
-        .transpose()?
-        .unwrap_or_default())
-}
-
-// Old edits carry the binding but lack the default stream dimensions.
-// Only resolve these on the reader worker if a retained product cannot supply them.
-fn legacy_stream(
-    db: &Connection,
-    track: TrackId,
-    alive: &dyn Fn() -> bool,
-) -> Result<Option<(u32, u32, u64)>> {
-    let path: Option<String> = db
-        .query_row(
-            "SELECT f.path FROM files f JOIN tracks t ON f.id=t.source
-             WHERE t.id=? AND f.present=1",
-            [track],
-            |r| r.get(0),
-        )
-        .optional()?;
-    let Some(path) = path else {
-        return Ok(None);
+    let Some(raw) = raw else {
+        return Ok(Corrections::default());
     };
-    let Ok(source) = analysis_core::BoundSource::open_while(Path::new(&path), None, alive) else {
-        return Ok(None);
-    };
-    Ok(Some((
-        source.stream_id(),
-        source.sample_rate(),
-        source.frame_count(),
-    )))
+    let saved: Saved = serde_json::from_str(&raw)?;
+    ensure!(
+        saved.stream == (frames.stream, frames.rate, frames.length as u64),
+        "Musical stream changed"
+    );
+    saved.edits.validate(
+        frames.rate,
+        Frame(frames.first as u64)..Frame(frames.end as u64),
+    )?;
+    Ok(saved.edits)
 }
 
 pub fn apply_corrections(
@@ -119,41 +105,28 @@ pub fn apply_corrections(
             "Musical Track changed"
         );
         let track = TrackId::from_key(*id);
-        let mut personal = None;
-        if row.music.is_none()
-            && let Some(key) = preview
-        {
-            let mut query = tx.prepare_cached(
-                "SELECT binding, interpretation FROM musical_corrections WHERE track_id=?",
-            )?;
-            let mut candidates = query.query([track])?;
-            let mut legacy = None;
-            while let Some(candidate) = candidates.next()? {
-                let digest: [u8; 32] = candidate.get(0)?;
-                let saved: Saved = serde_json::from_str(&candidate.get::<_, String>(1)?)?;
-                let dimensions = match saved.stream {
-                    Some(d) => Some(d),
-                    None => match legacy {
-                        Some(cached) => cached,
-                        None => *legacy.insert(legacy_stream(&tx, track, alive)?),
-                    },
-                };
-                ensure!(alive(), super::super::Canceled);
-                if let Some((stream, rate, len)) = dimensions
-                    && let Some(basis) = key.music_basis(stream, rate, len)?
-                    && basis.binding == digest
-                {
-                    row.music = Some(basis);
-                    personal = Some(saved.edits);
-                    break;
-                }
+        ensure!(alive(), super::super::Canceled);
+        let Some(key) = preview else { continue };
+        let mut query = tx.prepare_cached(
+            "SELECT binding, interpretation FROM musical_corrections WHERE track_id=?",
+        )?;
+        let mut candidates = query.query([track])?;
+        while let Some(candidate) = candidates.next()? {
+            ensure!(alive(), super::super::Canceled);
+            let digest: [u8; 32] = candidate.get(0)?;
+            if row.music.as_ref().is_some_and(|m| m.binding != digest) {
+                continue;
             }
-        }
-        if let Some(summary) = &mut row.music {
-            let edits = match personal {
-                Some(edits) => edits,
-                None => read(&tx, track, summary.binding)?,
+            let saved: Saved = serde_json::from_str(&candidate.get::<_, String>(1)?)?;
+            let (stream, rate, len) = saved.stream;
+            let Some(basis) = key
+                .music_basis(stream, rate, len)?
+                .filter(|m| m.binding == digest)
+            else {
+                continue;
             };
+            let summary = row.music.get_or_insert(basis);
+            let edits = saved.edits;
             edits.validate(summary.rate, summary.range.clone())?;
             summary.authored_key = edits.key;
             if edits.grid.is_some() {
@@ -161,6 +134,7 @@ pub fn apply_corrections(
                 summary.alternate_bpm = None;
                 summary.authored_timing = true;
             }
+            break;
         }
     }
     tx.commit()?;
@@ -226,8 +200,7 @@ impl MusicReader<'_> {
         check_interval(segment, &target)?;
         let identity = target.music_identity()?;
         let automatic = self.coordinator.music(&target)?;
-        let corrections = read(&self.store.db, track, identity)?;
-        corrections.validate(f.rate, Frame(f.first as u64)..Frame(f.end as u64))?;
+        let corrections = read(&self.store.db, track, identity, &f)?;
         let suspended = self
             .store
             .db
@@ -346,7 +319,7 @@ impl MusicChange {
             "Musical Track changed"
         );
         ensure!(
-            read(&tx, *track, *identity)? == *expected,
+            read(&tx, *track, *identity, f)? == *expected,
             "Musical corrections changed since the edit"
         );
         if *desired == Corrections::default() {
@@ -356,7 +329,7 @@ impl MusicChange {
             )?;
         } else {
             let saved = Saved {
-                stream: Some((f.stream, f.rate, f.length as u64)),
+                stream: (f.stream, f.rate, f.length as u64),
                 edits: desired.clone(),
             };
             tx.execute("INSERT INTO musical_corrections(track_id,binding,interpretation) VALUES(?,?,?) ON CONFLICT(track_id,binding) DO UPDATE SET interpretation=excluded.interpretation",params![track,identity,serde_json::to_string(&saved)?])?;

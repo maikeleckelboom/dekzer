@@ -43,6 +43,10 @@ pub enum Shape {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Section {
     pub(crate) frames: Vec<Frame>,
+    /// Half-open support retained through edits. Automatic sections derive
+    /// support from their measured knots, including chapter context.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) edit_range: Option<Range<Frame>>,
     pub(crate) first_bar: u64,
     pub(crate) meter: Option<Meter>,
     pub(crate) shape: Shape,
@@ -129,6 +133,7 @@ impl Timeline {
             });
             sections.push(Section {
                 frames: s.frames[start..end].to_vec(),
+                edit_range: s.edit_range.clone(),
                 first_bar,
                 meter,
                 shape: s.shape,
@@ -288,6 +293,7 @@ mod tests {
             rate: 44100,
             sections: [100, 10000]
                 .map(|start| Section {
+                    edit_range: None,
                     first_bar: 0,
                     frames: (0..9).map(|i| Frame(start + i * 101)).collect(),
                     meter: Some(Meter {
