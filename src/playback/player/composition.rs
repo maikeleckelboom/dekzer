@@ -11,7 +11,7 @@ use super::*;
 const DECK_FLOOR: f32 = 300.;
 const NARROW_DECK_FLOOR: f32 = 216.;
 const TITLE_FLOOR: f32 = 112.;
-const MASTER_FLOOR: f32 = 112.;
+pub(super) const MASTER_WIDTH: f32 = 156.;
 /// Where the bar stops tightening its spacing.
 const BAR_COMFORT: f32 = 900.;
 /// From this width the bar centers its deck between two equal sides;
@@ -65,6 +65,17 @@ pub(super) enum Composition {
 }
 
 impl Composition {
+    /// The dock solver needs one rectangular minimum that works for both
+    /// timelines, even if the player switches while the split is constrained.
+    pub(super) fn panel_minimum() -> Size<f32> {
+        let geometry = PlayerGeometry::new(Timeline::Waveform);
+        size(STACK_LEAD_MIN + 2. * EDGE, Self::inline_height(&geometry))
+    }
+
+    fn inline_height(geometry: &PlayerGeometry) -> f32 {
+        2. * EDGE + Self::stack_rest(geometry, Self::text_height(geometry).max(geometry.artwork))
+    }
+
     /// The arrangement for a room `width` × `height` logical pixels, given
     /// the bar's geometry and whether the Track has artwork. A room the
     /// player has not yet measured is laid out as a bar as wide as the
@@ -76,8 +87,8 @@ impl Composition {
         cover: bool,
     ) -> Self {
         let identity = geometry.artwork + 6. + TITLE_FLOOR;
-        let bar = 2. * EDGE + identity + DECK_FLOOR + MASTER_FLOOR + 2. * 6.;
-        let narrow = 2. * EDGE + identity + NARROW_DECK_FLOOR + MASTER_FLOOR + 2. * 6.;
+        let bar = 2. * EDGE + identity + DECK_FLOOR + MASTER_WIDTH + 2. * 6.;
+        let narrow = 2. * EDGE + identity + NARROW_DECK_FLOOR + MASTER_WIDTH + 2. * 6.;
         let column = (width - 2. * EDGE).min(STACK_COLUMN_MAX).floor();
         let room = height - 2. * EDGE;
         if width < bar && cover {
@@ -91,9 +102,9 @@ impl Composition {
             }
         }
         // Narrower than even the narrow bar, the controls stack beneath the
-        // Track rather than crowd one another.
-        let inline = Self::stack_rest(geometry, Self::text_height(geometry).max(geometry.artwork));
-        if width < narrow && room >= inline {
+        // Track. The centered stack can give up half its vertical padding:
+        // rounding adjacent dock edges can leave less than the nominal floor.
+        if width < narrow && height >= Self::inline_height(geometry) - EDGE {
             return Self::Stack { art: None, column };
         }
         // Only a docked bar with room to spare grows its cover; the foot's
@@ -265,6 +276,26 @@ mod tests {
         assert_eq!(art(g.controls), g.artwork);
         assert!(art(g.controls + 20.) > g.artwork);
         assert_eq!(art(400.), super::BAR_ART_MAX);
+    }
+
+    #[test]
+    fn minimum_player_panel_keeps_the_transport_and_master_in_both_timelines() {
+        let floor = Composition::panel_minimum();
+        for timeline in Timeline::ALL {
+            let g = PlayerGeometry::new(timeline);
+            for cover in [false, true] {
+                let arrangement = Composition::for_room(floor.width, floor.height, &g, cover);
+                assert!(
+                    matches!(arrangement, Composition::Stack { column, .. } if column >= STACK_LEAD_MIN)
+                );
+                assert!(floor.height >= Composition::inline_height(&g));
+                // At 150% the native slot can be a third of a pixel shorter.
+                assert!(matches!(
+                    Composition::for_room(floor.width, floor.height - 1. / 3., &g, cover),
+                    Composition::Stack { art: None, .. }
+                ));
+            }
+        }
     }
 
     #[test]

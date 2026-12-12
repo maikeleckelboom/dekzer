@@ -12,7 +12,7 @@ pub(super) static SPEC: PanelSpec = PanelSpec {
     key: "dekzer.player",
     // The stacked player's artwork, timeline, transport and master output,
     // or a bar with every essential control.
-    minimum_content: |_| size(240., 96.),
+    minimum_content: |_| Player::panel_minimum(),
     title: "Player",
     instances: Instances::Single,
     comfortable_width: None,

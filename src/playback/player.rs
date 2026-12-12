@@ -529,6 +529,10 @@ impl Player {
         .detach();
         Ok(true)
     }
+    pub(crate) fn panel_minimum() -> Size<f32> {
+        Composition::panel_minimum()
+    }
+
     /// The volume to remember: muting is temporary.
     pub fn saved_volume(&self, cx: &App) -> f32 {
         self.master.read(cx).saved_volume()
@@ -1299,7 +1303,7 @@ impl Render for Player {
                 if balanced {
                     row.flex_1().flex_basis(px(0.))
                 } else {
-                    row.flex_none().w(px(156.))
+                    row.flex_none().w(px(composition::MASTER_WIDTH))
                 }
             })
             .min_w_0()
@@ -1328,7 +1332,11 @@ impl Render for Player {
                 div()
                     .w_full()
                     .min_w_0()
-                    .max_w(px(if compact { 156. } else { 216. }))
+                    .max_w(px(if compact {
+                        composition::MASTER_WIDTH
+                    } else {
+                        216.
+                    }))
                     .child(self.master.clone()),
             );
         if let Some((art, column)) = stack {

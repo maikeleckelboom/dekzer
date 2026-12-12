@@ -53,7 +53,9 @@ def geometry(rows, scale):
     # The History grid fills the lower child of this vertical split. Its edges
     # are the slot edges, independent of breadcrumb, tab or toolbar padding.
     grid = control(rows, "Listening occurrences", "DataGrid")
-    top = control(rows, "Queue", "TabItem")["y"]
+    # At narrow widths the tabs wrap below the caption. The slot still
+    # starts at the top of the workspace, including that caption row.
+    top = control(rows, "Workspace panels", "Group")["y"]
     bottom = control(rows, "Listening History", "TabItem")["y"]
     return dict(x=grid["x"], y=top, width=grid["width"] / scale, height=(bottom - top) / scale)
 
@@ -125,12 +127,13 @@ def journey(exe, test_exe, out):
         native.capture(hwnd, out / "ancestor-menu.png")
         press_control(hwnd, "Collections", "MenuItem")
         wait_for(process, "Locations for Collections")
-        where = point(control(native.named_controls(hwnd), "Location", "Group"))
-        history(hwnd, where)
+        def location_center():
+            return point(control(native.named_controls(hwnd), "Location", "Group"))
+        history(hwnd, location_center())
         wait_for(process, "Locations for Reference Library")
-        history(hwnd, where, forward=True)
+        history(hwnd, location_center(), forward=True)
         wait_for(process, "Locations for Collections")
-        history(hwnd, where)
+        history(hwnd, location_center())
         wait_for(process, "Locations for Reference Library")
         press_control(hwnd, "Filter this view", "Button")
         press_control(hwnd, "Clear and close filter", "Button")
