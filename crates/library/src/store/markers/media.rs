@@ -115,6 +115,9 @@ impl PartialEq for MarkerLease {
 }
 
 impl MarkerLease {
+    pub(super) fn verified(&self) -> &VerifiedSource {
+        &self.0.source
+    }
     pub fn sheet_identity(
         &self,
     ) -> (

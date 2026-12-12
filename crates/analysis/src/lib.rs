@@ -4,7 +4,10 @@ mod admission;
 pub use admission::LibraryMembership;
 mod dependencies;
 mod engine;
-pub use engine::{ENGINES, Engine, EngineId, Output, PcmAccess, TRACK_PRODUCTS};
+mod music;
+pub use engine::{ENGINES, Engine, EngineId, Output, PcmAccess, TRACK_PRODUCTS, track_products};
+pub use music::MusicSummary;
+pub use musical_intelligence as musical;
 mod observation;
 pub use observation::{
     FocusedWorkload, GlobalObservation, MemberCount, MemberObservation, Observation, ProblemTrack,
@@ -16,7 +19,9 @@ pub use observation::{
 };
 mod pcm;
 mod pressure;
+mod resources;
 pub use pressure::{Pressure, PressureHold};
+pub use resources::{AUTOMATIC_WORKERS, Performance, WaveformReservation};
 mod previews;
 pub use previews::{CatalogPreview, PREVIEW_WINDOW, PreviewReads};
 mod reader;
@@ -70,6 +75,8 @@ pub struct Limits {
     pub chapter_window: usize,
     /// Independent physical sources admitted concurrently during parallel preparation.
     pub cpu_lanes: usize,
+    /// Optional ceiling on concurrent physical source readers.
+    pub io_lanes: usize,
 }
 impl Default for Limits {
     fn default() -> Self {
@@ -79,7 +86,8 @@ impl Default for Limits {
             cache_bytes: 32 * 1024 * 1024,
             max_leases: 512,
             chapter_window: 4,
-            cpu_lanes: 2,
+            cpu_lanes: AUTOMATIC_WORKERS,
+            io_lanes: resources::default_workers(),
         }
     }
 }
@@ -134,6 +142,10 @@ pub enum Control {
 struct Inner {
     db: Mutex<Connection>,
     previews: Mutex<previews::ResidentPreviews>,
+    music_summaries: Mutex<music::Summaries>,
+    recordings: Mutex<std::collections::VecDeque<music::Resident>>,
+    #[cfg(feature = "qualification")]
+    music_passes: AtomicU64,
     observation_db: Mutex<Option<Connection>>,
     profile: PathBuf,
     limits: Limits,
@@ -148,7 +160,7 @@ struct Inner {
     stop: AtomicBool,
     pressure: AtomicBool,
     paused: AtomicBool,
-    parallel: AtomicBool,
+    resources: resources::Resources,
     priority_turns: AtomicU64,
     generation: AtomicU64,
     event: Mutex<u64>,
@@ -248,7 +260,8 @@ impl Coordinator {
         ensure!(
             limits.max_leases > 0
                 && (1..=16).contains(&limits.chapter_window)
-                && (1..=2).contains(&limits.cpu_lanes)
+                && limits.cpu_lanes > 0
+                && limits.io_lanes > 0
                 && limits.cache_bytes <= limits.storage_bytes
                 && limits.storage_bytes <= i64::MAX as u64,
             "Invalid analysis limits"
@@ -256,13 +269,17 @@ impl Coordinator {
         let mut db = store::open(profile)?;
         admission::install(&mut db, membership.clone())?;
         store::trim_cache(&mut db, limits.cache_bytes)?;
-        let (paused, parallel): (bool, bool) =
+        let (paused, parallel): (bool, u8) =
             db.query_row("SELECT paused,parallel FROM execution_policy", [], |r| {
                 Ok((r.get(0)?, r.get(1)?))
             })?;
         let inner = Arc::new(Inner {
             db: Mutex::new(db),
             previews: Mutex::default(),
+            music_summaries: Mutex::default(),
+            recordings: Mutex::default(),
+            #[cfg(feature = "qualification")]
+            music_passes: 0.into(),
             observation_db: Mutex::new(None),
             profile: profile.to_owned(),
             limits,
@@ -274,7 +291,7 @@ impl Coordinator {
             stop: false.into(),
             pressure: busy.into(),
             paused: paused.into(),
-            parallel: parallel.into(),
+            resources: resources::Resources::new(limits, Performance::read(parallel)?),
             priority_turns: 0.into(),
             generation: 0.into(),
             event: Mutex::new(0),
@@ -285,7 +302,7 @@ impl Coordinator {
             inner: inner.clone(),
             workers: Mutex::default(),
         };
-        for lane in 0..limits.cpu_lanes {
+        for lane in 0..inner.resources.workers {
             let worker = std::thread::Builder::new()
                 .name(format!("musical-analysis-{lane}"))
                 .spawn({
@@ -541,24 +558,50 @@ impl Coordinator {
     }
 
     pub fn change_parallel(&self, expected: Option<bool>, parallel: bool) -> Result<bool> {
+        self.update_performance(
+            |p| expected.is_none_or(|v| v == (p != Performance::Quiet)),
+            if parallel {
+                Performance::Balanced
+            } else {
+                Performance::Quiet
+            },
+        )
+        .map(|p| p != Performance::Quiet)
+    }
+    pub fn change_performance(
+        &self,
+        expected: Option<Performance>,
+        profile: Performance,
+    ) -> Result<Performance> {
+        self.update_performance(|p| expected.is_none_or(|v| v == p), profile)
+    }
+    #[cfg(feature = "qualification")]
+    pub fn music_passes(&self) -> u64 {
+        self.inner().music_passes.load(Ordering::Acquire)
+    }
+    pub fn worker_budget(&self) -> usize {
+        self.inner().resources.lanes.load(Ordering::Acquire)
+    }
+    fn update_performance(
+        &self,
+        accept: impl FnOnce(Performance) -> bool,
+        profile: Performance,
+    ) -> Result<Performance> {
         let inner = self.inner();
         let mut db = inner.db();
         let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let before: bool = tx.query_row(
+        let before = Performance::read(tx.query_row(
             "SELECT parallel FROM execution_policy WHERE singleton=1",
             [],
             |r| r.get(0),
-        )?;
-        ensure!(
-            expected.is_none_or(|value| before == value),
-            "The analysis execution mode changed."
-        );
+        )?)?;
+        ensure!(accept(before), "The analysis execution mode changed.");
         tx.execute(
             "UPDATE execution_policy SET parallel=? WHERE singleton=1",
-            [parallel],
+            [profile as u8],
         )?;
         tx.commit()?;
-        inner.parallel.store(parallel, Ordering::Release);
+        inner.refresh_budget(Some(profile));
         inner.notify();
         Ok(before)
     }
@@ -685,6 +728,12 @@ impl Coordinator {
     /// Duration-weighted mean powers derived from this Track interval's compact preview.
     pub fn spectral_summary(&self, target: &Target) -> Result<Option<SpectralSummary>> {
         self.read(target, Output::SpectralSummary, spectral_summary::decode)
+    }
+    /// Reads only the exact, already verified interval and current producer.
+    pub fn music(&self, target: &Target) -> Result<Option<musical::Analysis>> {
+        self.read(target, Output::Music, |bytes| {
+            music::decode(&target.spec, bytes)
+        })
     }
     /// A cheap location hint. Read the product with a verified target before presentation.
     pub fn has_candidate(&self, path: &Path, product: Output) -> Result<bool> {

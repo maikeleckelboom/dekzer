@@ -270,11 +270,39 @@ def check_storage() -> list[str]:
     ]
 
 
+def check_musical_engine(packages: list[dict]) -> list[str]:
+    """The independent PCM library cannot reach the host, a decoder or a second pool."""
+    root = "musical-intelligence"
+    graph = {}
+    local = set()
+    for package in packages:
+        name = package["name"]
+        if "source" not in package and name != root:
+            local.add(name)
+        graph.setdefault(name, set()).update(d.split()[0] for d in package.get("dependencies", []))
+    if root not in graph:
+        return [f"{root} missing from lockfile"]
+    allowed = {"anyhow", "matrixmultiply", "realfft", "rubato", "safetensors", "serde", "serde_json", "sha2"}
+    problems = [f"Review independent engine dependency {d}" for d in sorted(graph[root] - allowed)]
+    seen, queue = set(), [root]
+    while queue:
+        name = queue.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        if name in local or name.startswith(("waveform-", "gpui", "symphonia", "rusqlite", "rayon", "thread-tree")):
+            problems.append(f"{root} cannot depend on {name}")
+        else:
+            queue.extend(sorted(graph.get(name, [])))
+    return problems
+
+
 def check_pins() -> list[str]:
     problems = []
     lock = (ROOT / "Cargo.lock").read_text(encoding="utf-8")
     engine_url = "git+https://github.com/maikeleckelboom/waveform-native?"
     packages = tomllib.loads(lock)["package"]
+    problems.extend(check_musical_engine(packages))
     revisions = {pkg["source"].rsplit("#", 1)[-1] for pkg in packages
                  if pkg.get("source", "").startswith(engine_url)}
     for crate in ("gpui-fast-windows", "gpui-fast-d3d11"):

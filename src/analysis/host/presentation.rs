@@ -18,6 +18,7 @@ pub(crate) fn product(output: Output) -> &'static str {
         Output::SpectralPreview => "Waveform preview",
         Output::WaveformOverview => "Waveform overview",
         Output::SpectralSummary => "Spectral summary",
+        Output::Music => "Beats and key",
         Output::CenterResidual => "Center / residual",
     }
 }
@@ -198,7 +199,7 @@ impl Preparation {
         self.prepare(None, next, w, cx);
     }
 
-    fn prepare(&self, output: Option<Output>, next: bool, w: &mut Window, cx: &mut App) {
+    pub(crate) fn prepare(&self, output: Option<Output>, next: bool, w: &mut Window, cx: &mut App) {
         let task = observation::admit(self.clone(), output, next, cx);
         let name = self.name.clone();
         w.spawn(cx, async move |cx| {
@@ -242,7 +243,7 @@ impl Preparation {
             );
         let target = self.clone();
         let products = PopupMenu::build(window, cx, move |mut menu, _, _| {
-            for output in analysis_core::TRACK_PRODUCTS {
+            for output in analysis_core::track_products() {
                 let target = target.clone();
                 menu = menu.item(
                     PopupMenuItem::new(product(output))

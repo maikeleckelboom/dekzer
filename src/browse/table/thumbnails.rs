@@ -124,7 +124,7 @@ impl MusicTable {
     fn sync_folder_rows(&mut self, presented: bool, cx: &mut Context<TableState<Self>>) {
         let needed = presented
             && (self.layout().has(Field::Waveform)
-                || (self.context != ContextKind::Release && self.layout().has(Field::Analysis)));
+                || (self.context != ContextKind::Release && self.observes_analysis()));
         let source = match &self.rows.data {
             Contents::Folder { sorted, .. } if needed => sorted,
             _ => {

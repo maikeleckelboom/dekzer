@@ -38,6 +38,7 @@ use waveform::{Role, TimeAxis};
 #[cfg(all(windows, feature = "qualification"))]
 mod zoom_journey;
 
+mod music;
 mod scrub;
 mod zoom;
 use scrub::Press;
@@ -229,6 +230,8 @@ impl DeckPosition {
 #[serde(default, rename_all = "camelCase")]
 struct Settings {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
+    grid: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     vertical: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     reverse_time_axis: bool,
@@ -252,6 +255,8 @@ struct SettingsChanged;
 impl EventEmitter<SettingsChanged> for Waveform {}
 
 pub(crate) struct Waveform {
+    music: music::State,
+    tempo_control: Entity<crate::ui::drag_value::State>,
     settings: Settings,
     player: Entity<Player>,
     detail: View,
@@ -350,6 +355,8 @@ impl Waveform {
         .detach();
         Self {
             settings,
+            music: Default::default(),
+            tempo_control: cx.new(crate::ui::drag_value::State::new),
             player: services.player.clone(),
             detail: services.player.read(cx).wave_view(),
             motion: services.wave_motion.clone(),
@@ -615,6 +622,7 @@ impl Waveform {
     }
 
     fn release_surface(&mut self) {
+        self.music = Default::default();
         self.evidence_pending = false;
         self.cues.clear();
         self.detail.clear();
@@ -678,7 +686,7 @@ impl Waveform {
             return false;
         };
         let view = projection.view;
-        let marks = self.player.read(cx).marker_overlay(None);
+        let marks = self.musical_overlay(cx);
         if self.cue_hover.active()
             && self
                 .displayed
@@ -804,6 +812,9 @@ impl Waveform {
             crate::ui::header::controls()
                 .child(match notice {
                     Some(status) => context.detail(status, &material),
+                    None if self.settings.grid => {
+                        context.detail(self.music.status.clone(), &material)
+                    }
                     None => context.space(),
                 })
                 .when(inspecting, |header| {
@@ -827,6 +838,13 @@ impl Waveform {
                         .size(px(crate::ui::activity::SIZE))
                         .flex_shrink_0()
                         .into_any_element(),
+                })
+                .when(
+                    self.settings.grid && context.available.is_none_or(|w| w >= 430.),
+                    |header| header.children(self.tempo_control(cx)),
+                )
+                .when(context.available.is_none_or(|w| w >= 290.), |header| {
+                    header.child(self.grid_button(cx))
                 })
                 .child(self.zoom_control(title, cx)),
         )
@@ -921,6 +939,7 @@ impl Render for Waveform {
             .position
             .update(&track, frame_nanos(Instant::now()), grabbed);
         let active = self.presented && window.visibility() == WindowVisibility::Visible;
+        self.observe_music(active, cx);
         let surface = self.surface(&track, cx);
         let shown = self.position.viewport;
         let axis = self.settings.axis();
@@ -954,7 +973,7 @@ impl Render for Waveform {
         let texture = self.texture.clone();
         let settings = self.settings;
         let menu_panel = cx.weak_entity();
-        let markers = self.player.read(cx).marker_overlay(None);
+        let markers = self.musical_overlay(cx);
         let cues = self.cues.clone();
         let input = self.input_at.take();
         let inspecting = self.position.inspecting.is_some() && !grabbed;
@@ -1156,6 +1175,7 @@ impl Render for Waveform {
                             menu = Player::cue_context_menu(&player, menu, &row, window, cx);
                         }
                         let selected = panel.read(cx).pointer_position(window.mouse_position(), cx);
+                        menu = Self::musical_menu(&panel, menu, selected.as_ref(), window, cx);
                         menu = Player::marker_menu(&player, menu, selected, cx).separator();
                     }
                     for (label, vertical, checked) in [
@@ -1228,6 +1248,7 @@ mod tests {
             (true, true, TimeAxis::Up),
         ] {
             let settings = Settings {
+                grid: false,
                 vertical,
                 reverse_time_axis: reverse,
                 span: Some(12.5),

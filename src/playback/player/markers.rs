@@ -191,6 +191,35 @@ pub(crate) fn row_range(snapshot: &ProgramMarkers, segments: Range<usize>) -> Ra
 }
 
 impl Player {
+    pub(crate) fn musical_store(&self) -> Option<Handle> {
+        self.markers.store.clone()
+    }
+
+    pub(crate) fn musical_segment(&self) -> Option<usize> {
+        self.segment
+    }
+
+    pub(crate) fn navigate_music(&mut self, frame: usize, cx: &mut Context<Self>) {
+        let Some((program, i)) = self.program.as_ref().zip(self.segment) else {
+            return;
+        };
+        let segment = &program.segments[i];
+        if !segment.frames.contains(&frame) {
+            return;
+        }
+        let at = segment.at(frame);
+        let (position, length) = if self.disc_view() {
+            (at, program.duration_nanos)
+        } else {
+            (
+                at - segment.nanos.start,
+                segment.nanos.end - segment.nanos.start,
+            )
+        };
+        if length > 0 {
+            self.seek_fraction(position as f64 / length as f64, cx);
+        }
+    }
     pub(crate) fn program_markers(&self) -> Option<&Arc<ProgramMarkers>> {
         self.markers.snapshot.as_ref()
     }

@@ -4,7 +4,9 @@ use gpui_kit::{component::h_flex, *};
 use library_core::store::markers::{ProgramMarkers, ProjectedMarker};
 use std::{cell::Cell, ops::Range, sync::Arc};
 
+mod grid;
 mod layer;
+pub(crate) use grid::{Grid, GridStyle};
 mod locator;
 pub(crate) use layer::CueLayer;
 pub(crate) use locator::{CueHover, CueStyle, cue_at};
@@ -26,11 +28,21 @@ pub(crate) struct Placed {
 pub(crate) struct Overlay {
     snapshot: Arc<ProgramMarkers>,
     range: Range<usize>,
+    grid: Option<GridStyle>,
 }
 
 impl Overlay {
     pub(crate) fn new(snapshot: Arc<ProgramMarkers>, range: Range<usize>) -> Self {
-        Self { snapshot, range }
+        Self {
+            snapshot,
+            range,
+            grid: None,
+        }
+    }
+
+    pub(crate) fn with_grid(mut self, grid: GridStyle) -> Self {
+        self.grid = Some(grid);
+        self
     }
 
     pub(crate) fn rows(&self) -> &[ProjectedMarker] {
@@ -39,7 +51,13 @@ impl Overlay {
 
     /// The same published rows.
     pub(crate) fn same(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.snapshot, &other.snapshot) && self.range == other.range
+        Arc::ptr_eq(&self.snapshot, &other.snapshot)
+            && self.range == other.range
+            && match (&self.grid, &other.grid) {
+                (Some(a), Some(b)) => a.same(b),
+                (None, None) => true,
+                _ => false,
+            }
     }
 
     /// Cues whose ink reaches the surface. Detail lanes are assigned over the
@@ -124,6 +142,24 @@ impl Overlay {
                 }
         };
         window.with_content_mask(Some(ContentMask { bounds }), |w| {
+            if let Some(grid) = &self.grid {
+                for d in grid.divisions(view, first, scale) {
+                    let at = along(d.stem);
+                    let hair = px(if d.bar { 2. } else { 1. } / scale);
+                    let rect = if axis.vertical() {
+                        Bounds::new(
+                            point(bounds.left(), at - hair / 2.),
+                            size(bounds.size.width, hair),
+                        )
+                    } else {
+                        Bounds::new(
+                            point(at - hair / 2., bounds.top()),
+                            size(hair, bounds.size.height),
+                        )
+                    };
+                    w.paint_quad(fill(rect, Hsla::from(grid.ink).opacity(d.alpha)));
+                }
+            }
             for cue in &placed {
                 paint_cue(bounds, along(cue.stem), axis, style, cue.color, w);
             }

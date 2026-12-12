@@ -1,6 +1,7 @@
 //! Personal cue points on the verified, trimmed source timeline of a track.
 //! All public operations that bind media run on a worker. Listing a program never adopts it.
 mod media;
+pub mod music;
 pub use media::MarkerLease;
 use media::ProgramMedia;
 
@@ -49,6 +50,11 @@ pub struct MarkerBinding {
     // on its first edit. Reading an ordinary album thus requires no audio scan.
     frames: Option<FrameBinding>,
     source_change: Option<FileChange>,
+}
+impl MarkerBinding {
+    pub fn catalog(&self) -> [u8; 16] {
+        self.catalog
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

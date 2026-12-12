@@ -6,7 +6,7 @@ The player, headless command line and qualification player are entry points to t
 
 ## Workspace crates
 
-Arrows run from a package to its direct workspace dependencies in production, including platform-specific dependencies. External crates and test-only edges are omitted. The audio callback consumes prepared buffers. Media Core handles decoding and source identity. Library and Analysis own their respective SQLite stores.
+Arrows run from a package to its direct workspace dependencies in production, including platform-specific dependencies. External crates and test-only edges are omitted. The audio callback consumes prepared buffers. Media Core handles decoding and source identity. The independent [musical-intelligence](../musical-intelligence.md) library consumes PCM and returns frame-based coordinates. Analysis Core owns inference admission, model accounting, and automatic products. Library Core owns personal corrections. Both waveform and table consumers read verified projections. Library and Analysis own their respective SQLite stores.
 
 <!-- crates -->
 ```mermaid
@@ -18,9 +18,10 @@ flowchart LR
   diagnostics["diagnostics"]
   library_core["library-core"]
   media_core["media-core"]
+  musical_intelligence["musical-intelligence"]
   release_structure["release-structure"]
   schema_migrations["schema-migrations"]
-  analysis_core --> media_core & schema_migrations
+  analysis_core --> media_core & musical_intelligence & schema_migrations
   audio_core --> analysis_core & diagnostics & library_core & media_core
   dekzer --> analysis_core & artwork_image & audio_core & diagnostics & library_core & media_core & release_structure
   diagnostics --> media_core

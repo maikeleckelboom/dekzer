@@ -104,5 +104,19 @@ class Storage(unittest.TestCase):
         self.assertIn("src/alpha.rs:3:", problems[0])
 
 
+class MusicalBoundary(unittest.TestCase):
+    def test_transitive_pool_and_host_are_rejected(self):
+        packages = [
+            dict(name="musical-intelligence", dependencies=["matrixmultiply", "serde"]),
+            dict(name="matrixmultiply", source="registry", dependencies=["thread-tree 0.3.3"]),
+            dict(name="serde", source="registry", dependencies=["media-core"]),
+            dict(name="media-core"),
+        ]
+        self.assertEqual(len(checker.check_musical_engine(packages)), 2)
+        packages[1]["dependencies"] = []
+        packages[2]["dependencies"] = []
+        self.assertFalse(checker.check_musical_engine(packages))
+
+
 if __name__ == "__main__":
     unittest.main()

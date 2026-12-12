@@ -51,9 +51,10 @@ impl CueLayer {
             state.target = None;
         }
         marks.paint(style, view, first, bounds, window, cx);
-        self.0.borrow_mut().fallback_visible = !marks
-            .placed(style, view, first, window.scale_factor())
-            .is_empty();
+        self.0.borrow_mut().fallback_visible = marks.grid.is_some()
+            || !marks
+                .placed(style, view, first, window.scale_factor())
+                .is_empty();
     }
 
     pub fn repaint(
@@ -75,9 +76,10 @@ impl CueLayer {
         }
         !state.fallback_visible
             && marks.is_none_or(|marks| {
-                marks
-                    .placed(style, view, first, window.scale_factor())
-                    .is_empty()
+                marks.grid.is_none()
+                    && marks
+                        .placed(style, view, first, window.scale_factor())
+                        .is_empty()
             })
     }
 }
@@ -284,7 +286,11 @@ mod native {
             }
             let placed = marks.map(|m| m.placed(style, view, first, self.scale));
             let rows = placed.as_deref().unwrap_or_default();
-            if rows.is_empty() && self.empty {
+            let grid = marks.and_then(|m| m.grid.as_ref());
+            let lines = grid
+                .map(|g| g.divisions(view, first, self.scale))
+                .unwrap_or_default();
+            if rows.is_empty() && lines.is_empty() && self.empty {
                 self.last = marks.map(|m| (m.clone(), view, first));
                 return Ok(());
             }
@@ -343,6 +349,51 @@ mod native {
                         }
                         CueStyle::Detail => {
                             self.render.SetTransform(&identity);
+                            if let Some(g) = grid {
+                                for d in &lines {
+                                    self.brush.SetColor(&ink(g.ink, d.alpha));
+                                    let hair = if d.bar { 2. } else { 1. };
+                                    self.render.FillRectangle(&line(d.stem, hair), &self.brush);
+                                    if let (Some(number), Some(format)) = (d.label, &self.numerals)
+                                    {
+                                        let unit = self.scale;
+                                        let rect = if vertical {
+                                            D2D_RECT_F {
+                                                left: 2. * unit,
+                                                right: 44. * unit,
+                                                top: d.stem + 2. * unit,
+                                                bottom: d.stem + 20. * unit,
+                                            }
+                                        } else {
+                                            D2D_RECT_F {
+                                                left: d.stem + 2. * unit,
+                                                right: d.stem + 34. * unit,
+                                                top: height - 20. * unit,
+                                                bottom: height - 2. * unit,
+                                            }
+                                        };
+                                        let text: Vec<u16> = if g.reference.is_some() && number > 0
+                                        {
+                                            format!("+{number}")
+                                        } else {
+                                            number.to_string()
+                                        }
+                                        .encode_utf16()
+                                        .collect();
+                                        self.brush.SetColor(&ink(g.background, 0.87));
+                                        self.render.FillRectangle(&rect, &self.brush);
+                                        self.brush.SetColor(&ink(g.ink, 1.));
+                                        self.render.DrawText(
+                                            &text,
+                                            format,
+                                            &rect,
+                                            &self.brush,
+                                            D2D1_DRAW_TEXT_OPTIONS_NONE,
+                                            DWRITE_MEASURING_MODE_NATURAL,
+                                        );
+                                    }
+                                }
+                            }
                             for cue in rows {
                                 self.brush.SetColor(&ink(rgb(0), STEM_RIM_ALPHA));
                                 self.render.FillRectangle(
@@ -399,7 +450,7 @@ mod native {
                 }
                 Ok(())
             })?;
-            self.empty = rows.is_empty();
+            self.empty = rows.is_empty() && lines.is_empty();
             self.last = marks.map(|m| (m.clone(), view, first));
             diagnostics::stage(start, "wave_cue_layer", rows.len() as u64, 0);
             Ok(())

@@ -3,6 +3,7 @@ extend-exclude = ["/.local/", "/target/", "/docs/evidence/", "/vendor/gpui-base-
 [default]
 locale = "en-us"
 extend-ignore-re = [
+    "JKU Linz|Kim and Nam",                # upstream attribution
     '\.numer\b',                     # Symphonia field
     '\bSeekedTo\b',                         # Symphonia seek result
     '\b(?:caf|CAF|TAK)\b',                    # format names and extensions

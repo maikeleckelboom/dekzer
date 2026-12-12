@@ -13,6 +13,7 @@ pub enum Output {
     WaveformOverview = 2,
     CenterResidual = 3,
     SpectralSummary = 4,
+    Music = 5,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
@@ -21,6 +22,7 @@ pub enum EngineId {
     WaveformNative,
     CenterResidual,
     SpectralSummary,
+    Music,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
@@ -65,7 +67,13 @@ impl Engine {
 
     fn admit(&self) -> Result<()> {
         ensure!(
-            self.cpu_lanes == 1 && self.model_bytes == 0 && self.gpu_bytes == 0,
+            self.cpu_lanes == 1
+                && self.model_bytes
+                    == match self.id {
+                        EngineId::Music => musical_intelligence::MODEL_BYTES,
+                        _ => 0,
+                    }
+                && self.gpu_bytes == 0,
             "Unsupported resource requirements for {}: {} CPU lanes, {} model bytes, {} GPU bytes",
             self.name,
             self.cpu_lanes,
@@ -91,14 +99,20 @@ pub const ENGINES: &[Engine] = &[
     spectral::ENGINE,
     center_residual::ENGINE,
     spectral_summary::ENGINE,
+    crate::music::ENGINE,
 ];
 
-/// Products offered for a whole logical track. Freeze this set at admission.
+/// Default batch only. Musical analysis requires an explicit request.
 pub const TRACK_PRODUCTS: [Output; 3] = [
     Output::SpectralPreview,
     Output::WaveformOverview,
     Output::SpectralSummary,
 ];
+
+/// Products available to request individually or inspect.
+pub fn track_products() -> impl Iterator<Item = Output> {
+    TRACK_PRODUCTS.into_iter().chain([Output::Music])
+}
 
 impl Output {
     pub fn engine(self) -> &'static Engine {

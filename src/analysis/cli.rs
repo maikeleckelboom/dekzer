@@ -13,9 +13,10 @@ use std::{
 const USAGE: &str = "dekzer --analysis <command>
 
   engines
+  music-notices
   owner <disc|release> <navigation-album-id>
-  submit <token> <all|preview|overview|center-residual|summary> <scope> [ids...]
-  workload <pause|resume|single|parallel>
+  submit <token> <all|preview|overview|center-residual|summary|music> <scope> [ids...]
+  workload <pause|resume|single|parallel|maximum>
   prioritize <request-id>
   list [after-request-id]
   recover
@@ -83,6 +84,7 @@ fn output(label: &str) -> Result<Output> {
         "overview" => Output::WaveformOverview,
         "center-residual" => Output::CenterResidual,
         "summary" => Output::SpectralSummary,
+        "music" => Output::Music,
         _ => bail!("Unknown analysis output {label}"),
     })
 }
@@ -112,6 +114,10 @@ pub(crate) fn execute(profile: &Path, args: &[String], out: &mut impl Write) -> 
     };
     if command == "help" || command == "--help" {
         writeln!(out, "{USAGE}")?;
+        return Ok(());
+    }
+    if command == "music-notices" && args.is_empty() {
+        writeln!(out, "{}", analysis_core::musical::NOTICES)?;
         return Ok(());
     }
     if command == "engines" && args.is_empty() {
@@ -231,9 +237,15 @@ pub(crate) fn execute(profile: &Path, args: &[String], out: &mut impl Write) -> 
                 "resume" => coordinator.set_paused(false)?,
                 "single" => coordinator.set_parallel(false)?,
                 "parallel" => coordinator.set_parallel(true)?,
+                "maximum" => {
+                    coordinator.change_performance(None, analysis_core::Performance::Maximum)?;
+                }
                 _ => bail!("Unknown workload policy"),
             }
-            json(out, &serde_json::json!({"workload": mode}))
+            json(
+                out,
+                &serde_json::json!({"workload": mode,"workers":coordinator.worker_budget()}),
+            )
         }
         ("recover", []) => {
             let paused = coordinator.paused();
@@ -292,6 +304,7 @@ pub(crate) fn execute(profile: &Path, args: &[String], out: &mut impl Write) -> 
                 && let Some(micros) = analysis_core::worker_microseconds()
             {
                 eprintln!("analysis-worker-us {}", serde_json::to_string(&micros)?);
+                eprintln!("music-passes {}", coordinator.music_passes());
             }
             json(out, &coordinator.status(request)?)
         }

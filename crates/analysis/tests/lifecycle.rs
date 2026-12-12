@@ -4,6 +4,8 @@ mod center_residual_retention;
 mod dependencies;
 #[path = "lifecycle/golden_products.rs"]
 mod golden_products;
+#[path = "lifecycle/music.rs"]
+mod music;
 #[path = "lifecycle/preservation.rs"]
 mod preservation;
 

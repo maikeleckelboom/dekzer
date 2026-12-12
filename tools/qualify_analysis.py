@@ -252,7 +252,7 @@ def journey(args):
         until(lambda: rows("SELECT next_request FROM execution_policy") == [(7,)], message="renewed priority")
         close_inspector(hwnd)
         click(app, "Analysis options", role="Button")
-        click(app, "Use More Processor Cores", role="MenuItem")
+        click(app, "Balanced", role="MenuItem")
         until(lambda: rows("SELECT parallel FROM execution_policy") == [(1,)], message="parallel preparation")
         click(app, "Resume All Analysis", role="Button")
         playlist_tracks = distinct + (1 if missing else 0)

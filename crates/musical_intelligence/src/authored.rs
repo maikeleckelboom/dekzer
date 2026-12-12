@@ -1,0 +1,208 @@
+//! Personal data is separate from detector output. A timing edit freezes the
+//! chosen grid, including its unsupported gaps, independent of producer versions.
+use crate::{Frame, Key, Meter, Section, Shape, Timeline, timeline::rounded};
+use anyhow::{Context, Result, ensure};
+use serde::{Deserialize, Serialize};
+use std::ops::Range;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Corrections {
+    pub key: Option<Key>,
+    pub grid: Option<Timeline>,
+}
+
+/// All operations refer to absolute source frames. Tempo is in thousandths
+/// of a beat per minute. Rescaling holds the nearest pulse fixed.
+#[derive(Clone, Copy, Debug)]
+pub enum Edit {
+    Anchor,
+    Shift(i64),
+    Tempo(u32),
+    Half,
+    Double,
+    Downbeat(u8),
+}
+
+impl Corrections {
+    pub fn validate(&self, rate: u32, range: Range<Frame>) -> Result<()> {
+        ensure!(self.key.is_none_or(|k| k.tonic() < 12), "Invalid tonic");
+        if let Some(t) = &self.grid {
+            ensure!(
+                t.rate == rate && !t.sections.is_empty(),
+                "Incorrect timing basis"
+            );
+            t.validate(range)?;
+        }
+        Ok(())
+    }
+}
+
+impl Timeline {
+    /// Apply an edit to the closest supported section within the chapter.
+    /// On unmetered audio only an explicit tempo can establish a new grid.
+    pub fn edited(&self, range: Range<Frame>, at: Frame, edit: Edit) -> Result<Self> {
+        ensure!(
+            range.contains(&at) && crate::supports(self.rate),
+            "Outside the recording"
+        );
+        let mut next = self.clip(&range);
+        for s in &mut next.sections {
+            let skip = s.frames[0] < range.start;
+            s.frames.retain(|f| range.contains(f));
+            if skip && let Some(m) = &mut s.meter {
+                if m.phase == 0 {
+                    s.first_bar += 1;
+                }
+                m.phase = (m.phase + m.pulses - 1) % m.pulses;
+            }
+        }
+        next.sections.retain(|s| s.frames.len() >= 2);
+        if next.sections.is_empty()
+            && let Edit::Tempo(bpm) = edit
+        {
+            next.sections.push(regular(&range, at, bpm, self.rate)?);
+        } else {
+            let (idx, beat, anchor) = next
+                .sections
+                .iter()
+                .enumerate()
+                .flat_map(|(i, s)| s.frames.iter().enumerate().map(move |(j, &f)| (i, j, f)))
+                .min_by_key(|(_, _, f)| f.0.abs_diff(at.0))
+                .context("Set a tempo first")?;
+            let s = &mut next.sections[idx];
+            match edit {
+                Edit::Downbeat(n) => {
+                    ensure!((2..=12).contains(&n), "Invalid meter");
+                    s.meter = Some(Meter {
+                        pulses: n,
+                        phase: (beat % n as usize) as u8,
+                    });
+                }
+                Edit::Shift(_) | Edit::Anchor => {
+                    let shift = if let Edit::Shift(amount) = edit {
+                        amount as i128
+                    } else {
+                        at.0 as i128 - anchor.0 as i128
+                    };
+                    let mut skip = 0;
+                    s.frames.retain_mut(|f| {
+                        let shifted = f.0 as i128 + shift;
+                        if shifted < range.start.0 as i128 {
+                            skip += 1;
+                            return false;
+                        }
+                        if shifted >= range.end.0 as i128 {
+                            return false;
+                        }
+                        f.0 = shifted as u64;
+                        true
+                    });
+                    if let Some(m) = &mut s.meter {
+                        let n = m.pulses as usize;
+                        s.first_bar += ((skip + n - m.phase as usize - 1) / n) as u64;
+                        m.phase = ((m.phase as usize + n - skip % n) % n) as u8;
+                    }
+                }
+                Edit::Half => {
+                    s.frames = s.frames.iter().skip(beat % 2).step_by(2).copied().collect();
+                    s.meter = None;
+                }
+                Edit::Double => {
+                    let mut frames = Vec::with_capacity(s.frames.len() * 2);
+                    for pair in s.frames.windows(2) {
+                        let [a, b] = [pair[0], pair[1]];
+                        ensure!(
+                            b.0 - a.0 >= u64::from(self.rate) / 5,
+                            "Tempo is too fast to double"
+                        );
+                        frames.extend([a, Frame(a.0 + (b.0 - a.0).div_ceil(2))]);
+                    }
+                    frames.push(*s.frames.last().unwrap());
+                    s.frames = frames;
+                    s.meter = None;
+                }
+                Edit::Tempo(bpm) => {
+                    let extent = s.frames[0]..Frame(s.frames.last().unwrap().0 + 1);
+                    let mut replacement = regular(&extent, anchor, bpm, self.rate)?;
+                    if let Some(m) = s.meter {
+                        let i = replacement.frames.binary_search(&anchor).unwrap();
+                        let n = m.pulses as usize;
+                        replacement.meter = Some(Meter {
+                            pulses: m.pulses,
+                            phase: ((m.phase as usize + i + n - beat % n) % n) as u8,
+                        });
+                        replacement.first_bar = s.first_bar;
+                    }
+                    *s = replacement;
+                }
+            }
+        }
+        next.validate(range)?;
+        Ok(next)
+    }
+}
+
+fn regular(range: &Range<Frame>, anchor: Frame, bpm: u32, rate: u32) -> Result<Section> {
+    ensure!(
+        (20_000..=400_000).contains(&bpm),
+        "Tempo must be between 20 and 400 BPM"
+    );
+    ensure!(
+        range.end.0 - range.start.0 <= u64::from(rate) * 21600,
+        "Grid exceeds six hours"
+    );
+    let offset = |i: u128| rounded(i, 60000 * u128::from(rate), bpm.into()).unwrap();
+    let mut frames = Vec::new();
+    for i in 1.. {
+        let Some(f) = anchor
+            .0
+            .checked_sub(
+                ((i * 60000 * u128::from(rate) + (u128::from(bpm) - 1) / 2) / u128::from(bpm))
+                    as u64,
+            )
+            .map(Frame)
+            .filter(|f| range.contains(f))
+        else {
+            break;
+        };
+        frames.push(f);
+    }
+    frames.reverse();
+    for i in 0.. {
+        let Some(f) = anchor
+            .0
+            .checked_add(offset(i))
+            .map(Frame)
+            .filter(|f| range.contains(f))
+        else {
+            break;
+        };
+        frames.push(f);
+    }
+    Ok(Section {
+        frames,
+        shape: Shape::Steady,
+        meter: None,
+        first_bar: 0,
+    })
+}
+
+#[test]
+fn anchor_is_exact_after_an_hour_and_octaves_keep_the_selected_beat() {
+    let range = Frame(0)..Frame(44100 * 3600);
+    let at = Frame(44100 * 1200);
+    let t = Timeline {
+        sections: vec![],
+        rate: 44100,
+    }
+    .edited(range.clone(), at, Edit::Tempo(190_700))
+    .unwrap();
+    let section = &t.sections[0];
+    let last = *section.frames.last().unwrap();
+    let steps = section.frames.len() - 1 - section.frames.binary_search(&at).unwrap();
+    assert!(((last.0 - at.0) as f64 - steps as f64 * 44100. * 60. / 190.7).abs() <= 0.5);
+    for edit in [Edit::Half, Edit::Double, Edit::Downbeat(4)] {
+        let adjusted = t.edited(range.clone(), at, edit).unwrap();
+        assert_eq!(adjusted.position(at).unwrap().numerator, 0);
+    }
+}

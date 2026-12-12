@@ -414,3 +414,71 @@ fn cues_added_out_of_order_take_their_chronological_numbers() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn musical_edits_replay_across_reopen_but_refuse_a_different_chapter_or_source() -> Result<()> {
+    use crate::store::Direction;
+    use analysis_core::{
+        Coordinator,
+        musical::{Corrections, Edit, Frame, Key, Mode, Timeline},
+    };
+    let dir = tempfile::tempdir()?;
+    let folder = dir.path().join("music");
+    fs::create_dir(&folder)?;
+    let source = folder.join("album.wav");
+    fixture(&source, 44100, 441000);
+    let sheet = folder.join("album.cue");
+    let cue =
+        "FILE album.wav WAVE\nTRACK 01 AUDIO\nINDEX 01 00:00:00\nTRACK 02 AUDIO\nINDEX 01 00:05:01";
+    fs::write(&sheet, cue)?;
+    let profile = dir.path().join("trial");
+    let database = profile.join(crate::schema::FILE_NAME);
+    let mut store = Store::open(&database)?;
+    let root = store.add_root(&folder)?;
+    index_root(&mut store, root, None, &|| true, &mut |_| {})?;
+    let coordinator = Coordinator::open(&profile, Default::default())?;
+    let p = program(crate::cue::read(&sheet)?.remove(1))?;
+    let bindings = store.program_markers(&p, &|| true)?;
+    let get = |store: &Store, i: usize| {
+        store.interpretation(
+            &coordinator,
+            &p.segments[i],
+            bindings.segments[i].as_ref().unwrap(),
+            &|| true,
+        )
+    };
+    let initial = get(&store, 1)?;
+    assert!(initial.automatic.is_none());
+    let f = initial.target.interval();
+    let edits = Corrections {
+        key: Key::new(1, Mode::Minor),
+        grid: Some(Timeline::empty(44100)?.edited(
+            Frame(f.start)..Frame(f.end),
+            Frame(f.start + 300),
+            Edit::Tempo(190000),
+        )?),
+    };
+    let change = store.edit_music(&initial, edits.clone())?;
+    assert!(store.edit_music(&initial, edits.clone()).is_err());
+    drop(store);
+    let mut store = Store::open(&database)?;
+    assert_eq!(get(&store, 1)?.corrections, edits);
+    assert_eq!(get(&store, 0)?.corrections, Corrections::default());
+    change.replay(&mut store, Direction::Undo)?;
+    assert_eq!(get(&store, 1)?.corrections, Corrections::default());
+    change.replay(&mut store, Direction::Redo)?;
+    assert!(change.replay(&mut store, Direction::Redo).is_err());
+    fs::write(&sheet, cue.replace("05:01", "05:02"))?;
+    assert!(change.replay(&mut store, Direction::Undo).is_err());
+    fs::write(&sheet, cue)?;
+    fixture(&source, 44100, 440000);
+    assert!(change.replay(&mut store, Direction::Undo).is_err());
+    assert_eq!(
+        store
+            .db
+            .query_row("SELECT count(*) FROM musical_corrections", [], |r| r
+                .get::<_, i64>(0))?,
+        1
+    );
+    Ok(())
+}

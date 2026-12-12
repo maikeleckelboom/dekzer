@@ -947,7 +947,14 @@ impl AnalysisPanel {
     ) -> Div {
         let m = *materials(cx);
         let paused = s.is_some_and(|s| s.paused);
-        let parallel = s.and_then(|s| (s.lane_limit > 1).then_some(s.parallel));
+        let profile = s.map(|s| {
+            (
+                s.performance,
+                s.admitted_lanes,
+                s.worker_ceiling,
+                s.lane_limit,
+            )
+        });
         let storage = s.map(|s| (s.payload_bytes, s.storage_budget));
         let panel = cx.weak_entity();
         let toggle = panel.clone();
@@ -986,25 +993,71 @@ impl AnalysisPanel {
                     .tooltip("Analysis options")
                     .disabled(s.is_none())
                     .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, window, cx| {
-                        let menu = match parallel {
-                            Some(on) => {
+                        let mut menu = menu;
+                        if let Some((selected, count, ceiling, capacity)) = profile {
+                            use analysis_core::Performance;
+                            menu = menu.label(format!(
+                                "Analysis · up to {count} {}",
+                                if count == 1 { "worker" } else { "workers" }
+                            ));
+                            for (name, value) in [
+                                ("Quiet", Performance::Quiet),
+                                ("Balanced", Performance::Balanced),
+                                ("Maximum Performance", Performance::Maximum),
+                            ] {
                                 let panel = panel.clone();
-                                menu.item(
-                                    PopupMenuItem::new("Use More Processor Cores")
-                                        .checked(on)
+                                menu = menu.item(
+                                    PopupMenuItem::new(name)
+                                        .checked(selected == value)
                                         .on_click(move |_, _, cx| {
                                             let _ = panel.update(cx, |p, cx| {
                                                 p.workload_setting(
-                                                    WorkloadAction::Parallel(!on),
+                                                    WorkloadAction::Performance(value),
                                                     cx,
                                                 )
                                             });
                                         }),
-                                )
-                                .separator()
+                                );
                             }
-                            None => menu,
-                        };
+                            let owner = panel.clone();
+                            let limits = PopupMenu::build(window, cx, move |mut menu, _, _| {
+                                let mut choices = vec![analysis_core::AUTOMATIC_WORKERS];
+                                choices.extend((1..=capacity).filter(|n| {
+                                    *n <= 8
+                                        || n.is_power_of_two()
+                                        || *n == capacity
+                                        || *n == ceiling
+                                }));
+                                if ceiling > capacity && ceiling != analysis_core::AUTOMATIC_WORKERS
+                                {
+                                    choices.push(ceiling);
+                                }
+                                for n in choices {
+                                    let owner = owner.clone();
+                                    let label = if n == analysis_core::AUTOMATIC_WORKERS {
+                                        "Automatic".to_string()
+                                    } else {
+                                        n.to_string()
+                                    };
+                                    menu = menu.item(
+                                        PopupMenuItem::new(label).checked(n == ceiling).on_click(
+                                            move |_, _, cx| {
+                                                let _ = owner.update(cx, |p, cx| {
+                                                    p.workload_setting(
+                                                        WorkloadAction::WorkerLimit(n),
+                                                        cx,
+                                                    )
+                                                });
+                                            },
+                                        ),
+                                    );
+                                }
+                                menu
+                            });
+                            menu = menu
+                                .item(PopupMenuItem::submenu("Worker Limit", limits))
+                                .separator();
+                        }
                         match storage {
                             Some((used, budget)) => {
                                 let used = if budget == analysis_core::UNLIMITED_STORAGE {

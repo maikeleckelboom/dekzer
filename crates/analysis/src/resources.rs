@@ -1,0 +1,337 @@
+//! One admission decision for all engines. The host owns the ceiling, the
+//! decoder and the interruption hook. Engines never create another pool.
+use crate::{Coordinator, Inner, Limits};
+use std::sync::{Weak, atomic::AtomicBool};
+/// Clear the listener override and let the profile use the machine ceiling.
+pub const AUTOMATIC_WORKERS: usize = usize::MAX;
+use anyhow::{Result, bail};
+use std::sync::{
+    Mutex,
+    atomic::{AtomicUsize, Ordering},
+};
+use std::time::{Duration, Instant};
+
+/// Persisted in execution_policy.parallel. Legacy false and true are 0 and 1.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
+#[repr(u8)]
+pub enum Performance {
+    Quiet = 0,
+    Balanced = 1,
+    Maximum = 2,
+}
+impl Performance {
+    pub(crate) fn read(value: u8) -> Result<Self> {
+        match value {
+            0 => Ok(Self::Quiet),
+            1 => Ok(Self::Balanced),
+            2 => Ok(Self::Maximum),
+            _ => bail!("Unknown analysis performance profile"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct Conditions {
+    available: Option<u64>,
+    battery: bool,
+    saving: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Capacity {
+    workers: usize,
+    readers: usize,
+    ceiling: usize,
+    profile: Performance,
+}
+
+impl Capacity {
+    fn budget(self, c: Conditions) -> usize {
+        // Leave capacity for playback and interaction even on AC. Memory
+        // is an admission estimate, not an allocator or an RSS guarantee.
+        const WORKING_SET: u64 = 256 << 20;
+        let cpu = match self.profile {
+            Performance::Quiet => 1,
+            Performance::Balanced => self.workers.div_ceil(2),
+            Performance::Maximum => self.workers,
+        };
+        let cpu = if c.saving {
+            1
+        } else if c.battery {
+            cpu.div_ceil(2)
+        } else {
+            cpu
+        };
+        let memory = c
+            .available
+            .map_or(1, |b| (b.saturating_sub(1 << 30) / WORKING_SET) as usize);
+        cpu.min(self.readers).min(self.ceiling).min(memory).max(1)
+    }
+}
+
+pub(super) struct Resources {
+    pub workers: usize,
+    pub lanes: AtomicUsize,
+    interactive: AtomicBool,
+    state: Mutex<(Capacity, Instant)>,
+}
+impl Resources {
+    pub fn new(limits: Limits, profile: Performance) -> Self {
+        let workers = default_workers();
+        let cap = Capacity {
+            workers,
+            readers: limits.io_lanes,
+            ceiling: limits.cpu_lanes,
+            profile,
+        };
+        Self {
+            workers,
+            interactive: false.into(),
+            lanes: cap.budget(platform::conditions()).into(),
+            state: Mutex::new((cap, Instant::now())),
+        }
+    }
+}
+impl Inner {
+    pub(super) fn refresh_budget(&self, profile: Option<Performance>) {
+        let mut state = self.resources.state.lock().unwrap();
+        if let Some(p) = profile {
+            state.0.profile = p
+        } else if state.1.elapsed() < Duration::from_secs(2) {
+            return;
+        }
+        state.1 = Instant::now();
+        let limit = state.0.budget(platform::conditions());
+        if self.resources.lanes.swap(limit, Ordering::AcqRel) != limit {
+            self.notify();
+        }
+    }
+    pub(super) fn yields_lane(&self, lane: usize) -> bool {
+        self.pressure.load(Ordering::Acquire)
+            || (self.resources.interactive.load(Ordering::Acquire) && !self.admits_lane(lane + 1))
+    }
+    pub(super) fn admits_lane(&self, lane: usize) -> bool {
+        lane < self.resources.lanes.load(Ordering::Acquire)
+    }
+}
+
+/// Honor process restrictions and avoid counting SMT siblings as independent cores.
+pub(super) fn default_workers() -> usize {
+    let logical = std::thread::available_parallelism().map_or(1, usize::from);
+    platform::cores()
+        .unwrap_or(logical)
+        .min(logical)
+        .saturating_sub(1)
+        .max(1)
+}
+
+#[cfg(windows)]
+pub(super) mod platform {
+    use windows_sys::Win32::System::{Power::*, SystemInformation::*, Threading::*};
+    pub(super) fn cores() -> Option<usize> {
+        let mut bytes = 0;
+        // SAFETY: size query, then a writable, aligned buffer of at least
+        // that many bytes. Read only the two DWORD header fields per record.
+        unsafe {
+            GetLogicalProcessorInformationEx(
+                RelationProcessorCore,
+                std::ptr::null_mut(),
+                &mut bytes,
+            )
+        };
+        if bytes == 0 {
+            return None;
+        }
+        let mut data = vec![0u64; (bytes as usize).div_ceil(8)];
+        if unsafe {
+            GetLogicalProcessorInformationEx(
+                RelationProcessorCore,
+                data.as_mut_ptr().cast(),
+                &mut bytes,
+            )
+        } == 0
+        {
+            return None;
+        }
+        let mut count = 0;
+        let mut pos = 0;
+        while pos < bytes as usize {
+            let size = (*data.get(pos / 8)? >> 32) as usize;
+            if size < 8 || !size.is_multiple_of(8) {
+                return None;
+            }
+            count += 1;
+            pos += size;
+        }
+        (count > 0 && pos == bytes as usize).then_some(count)
+    }
+    pub(super) fn conditions() -> super::Conditions {
+        let mut power = SYSTEM_POWER_STATUS::default();
+        let mut memory = MEMORYSTATUSEX {
+            dwLength: size_of::<MEMORYSTATUSEX>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: native structures are initialized for each output call.
+        let power_ok = unsafe { GetSystemPowerStatus(&mut power) } != 0;
+        let available =
+            (unsafe { GlobalMemoryStatusEx(&mut memory) } != 0).then_some(memory.ullAvailPhys);
+        super::Conditions {
+            available,
+            battery: power_ok && power.ACLineStatus == 0,
+            saving: power_ok && power.SystemStatusFlag == 1,
+        }
+    }
+    pub(crate) fn background() {
+        // SAFETY: the pseudo handle refers only to the current analysis worker.
+        unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) };
+    }
+}
+#[cfg(not(windows))]
+pub(super) mod platform {
+    pub(super) fn cores() -> Option<usize> {
+        None
+    }
+    pub(super) fn conditions() -> super::Conditions {
+        super::Conditions::default()
+    }
+    pub(crate) fn background() {}
+}
+
+impl Coordinator {
+    pub fn worker_ceiling(&self) -> usize {
+        self.inner().resources.state.lock().unwrap().0.ceiling
+    }
+    /// Compare, persist and apply a cap. Clearing it restores the hardware
+    /// limit without recreating workers. Existing attempts yield cooperatively.
+    pub fn change_worker_ceiling(
+        &self,
+        expected: Option<usize>,
+        limit: usize,
+        persist: impl FnOnce(usize) -> Result<()>,
+    ) -> Result<usize> {
+        anyhow::ensure!(limit > 0, "Invalid worker limit");
+        let inner = self.inner();
+        let _serialized = inner.db();
+        let before = self.worker_ceiling();
+        anyhow::ensure!(
+            expected.is_none_or(|v| v == before),
+            "The analysis worker limit changed."
+        );
+        persist(before)?;
+        let profile = {
+            let mut state = inner.resources.state.lock().unwrap();
+            state.0.ceiling = limit;
+            state.0.profile
+        };
+        inner.refresh_budget(Some(profile));
+        inner.notify();
+        Ok(before)
+    }
+    /// Reserve one CPU and reader for interactive preparation, whether or
+    /// not durable analysis is paused. Call on the preparation worker only.
+    /// No waiting. Retry after a change or bounded backoff on refusal.
+    pub fn try_reserve_waveform(&self, working_bytes: u64) -> Result<Option<WaveformReservation>> {
+        anyhow::ensure!(
+            (1..=256 << 20).contains(&working_bytes),
+            "Unsupported waveform working set"
+        );
+        let inner = self.inner();
+        inner.healthy()?;
+        if self.foreground_busy()
+            || inner.stop.load(Ordering::Acquire)
+            || platform::conditions()
+                .available
+                .is_some_and(|b| b < working_bytes + (256 << 20))
+            || inner
+                .resources
+                .interactive
+                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                .is_err()
+        {
+            return Ok(None);
+        }
+        let guard = WaveformReservation(Arc::downgrade(&self.0.inner));
+        inner.notify();
+        Ok(guard.permitted().then_some(guard))
+    }
+}
+use std::sync::Arc;
+/// A single active waveform preparation. Do not retain across a wait for
+/// durable results. Poll permission at the same boundaries as cancellation.
+#[must_use]
+pub struct WaveformReservation(Weak<Inner>);
+impl WaveformReservation {
+    pub fn permitted(&self) -> bool {
+        self.0.upgrade().is_some_and(|inner| {
+            !inner.stop.load(Ordering::Acquire) && !inner.pressure.load(Ordering::Acquire)
+        })
+    }
+}
+impl Drop for WaveformReservation {
+    fn drop(&mut self) {
+        if let Some(inner) = self.0.upgrade() {
+            inner.resources.interactive.store(false, Ordering::Release);
+            inner.notify();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn intersect_budgets_and_keep_playback_headroom() {
+        let mut cap = Capacity {
+            workers: 11,
+            readers: 8,
+            ceiling: AUTOMATIC_WORKERS,
+            profile: Performance::Balanced,
+        };
+        let mut c = Conditions {
+            available: Some(8 << 30),
+            ..Default::default()
+        };
+        assert_eq!(cap.budget(c), 6);
+        cap.profile = Performance::Maximum;
+        assert_eq!(cap.budget(c), 8);
+        c.battery = true;
+        assert_eq!(cap.budget(c), 6);
+        c.available = Some(1536 << 20);
+        assert_eq!(cap.budget(c), 2);
+        c.saving = true;
+        assert_eq!(cap.budget(c), 1);
+        assert_eq!(cap.budget(Conditions::default()), 1);
+    }
+    #[test]
+    fn interactive_work_shares_a_lane_and_always_yields_to_playback() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let c = Coordinator::open(dir.path(), Limits::default())?;
+        c.set_paused(true)?;
+        let pressure = crate::Pressure::default();
+        pressure.attach(&c);
+        assert!(c.try_reserve_waveform(257 << 20).is_err());
+        let token = c.try_reserve_waveform(4 << 20)?.unwrap();
+        assert!(token.permitted());
+        assert!(c.inner().yields_lane(0));
+        assert!(c.try_reserve_waveform(4 << 20)?.is_none());
+        let hold = pressure.hold();
+        assert!(!token.permitted());
+        drop(token);
+        assert!(c.try_reserve_waveform(4 << 20)?.is_none());
+        drop(hold);
+        assert!(!c.inner().yields_lane(0));
+        assert_eq!(
+            c.change_worker_ceiling(None, 1, |_| Ok(()))?,
+            AUTOMATIC_WORKERS
+        );
+        assert!(
+            c.change_worker_ceiling(Some(2), AUTOMATIC_WORKERS, |_| Ok(()))
+                .is_err()
+        );
+        assert_eq!(
+            c.change_worker_ceiling(Some(1), AUTOMATIC_WORKERS, |_| Ok(()))?,
+            1
+        );
+        Ok(())
+    }
+}

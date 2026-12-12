@@ -6,6 +6,7 @@ members = [
     "crates/diagnostics",
     "crates/library",
     "crates/media_core",
+    "crates/musical_intelligence",
     "crates/release_structure",
     "crates/schema_migrations",
 ]
@@ -26,6 +27,7 @@ audio-core = { path = "crates/audio" }
 diagnostics = { path = "crates/diagnostics" }
 library-core = { path = "crates/library" }
 media-core = { path = "crates/media_core" }
+musical-intelligence = { path = "crates/musical_intelligence" }
 release-structure = { path = "crates/release_structure" }
 schema-migrations = { path = "crates/schema_migrations" }
 
@@ -54,9 +56,12 @@ icu_normalizer = { version = "=2.4.0", default-features = false, features = ["co
 image = { version = "0.25", default-features = false }
 kira = { version = "=0.12.6", default-features = false }
 lofty = "=0.26.0"
+matrixmultiply = "=0.3.11"
 oxideav-wavpack = "=0.0.5"
 raw-window-handle = "0.6"
-realfft = "3.5"
+realfft = "=3.5.1"
+rubato = "=5.0.1"
+safetensors = "=0.8.0"
 rtrb = "=0.4.1"
 rusqlite = "=0.43.0"
 rapidfuzz = "=0.5.0"
@@ -211,6 +216,12 @@ opt-level = 2
 opt-level = 2
 
 [profile.dev.package.realfft]
+opt-level = 2
+
+[profile.dev.package.matrixmultiply]
+opt-level = 2
+
+[profile.dev.package.musical-intelligence]
 opt-level = 2
 
 [profile.dev.package.rustfft]

@@ -141,6 +141,8 @@ pub enum Field {
     Cover,
     Waveform,
     Analysis,
+    Bpm,
+    Key,
     Title,
     Artist,
     Album,
@@ -156,11 +158,13 @@ pub enum Field {
     Favorite,
 }
 impl Field {
-    const ALL: [Self; 17] = [
+    const ALL: [Self; 19] = [
         Self::Number,
         Self::Cover,
         Self::Waveform,
         Self::Analysis,
+        Self::Bpm,
+        Self::Key,
         Self::Title,
         Self::Artist,
         Self::Album,
@@ -182,6 +186,8 @@ impl Field {
             Self::Cover => "Cover",
             Self::Waveform => "Waveform",
             Self::Analysis => "Analysis",
+            Self::Bpm => "BPM",
+            Self::Key => "Key",
             Self::Title => "Title",
             Self::Artist => "Artist",
             Self::Album => "Album",
@@ -217,6 +223,8 @@ impl Field {
             Self::Cover => COVER_WIDTH,
             Self::Waveform => 128.,
             Self::Analysis => 172.,
+            Self::Bpm => 86.,
+            Self::Key => 148.,
             Self::Number => 36.,
             Self::Count => 68.,
             Self::Favorite => FAVORITE_WIDTH,
@@ -272,9 +280,13 @@ impl Field {
                 .display_number()
                 .map(|n| n.to_string())
                 .unwrap_or_default(),
-            Self::Analysis | Self::Waveform | Self::Cover | Self::Favorite | Self::Count => {
-                String::new()
-            }
+            Self::Bpm
+            | Self::Key
+            | Self::Analysis
+            | Self::Waveform
+            | Self::Cover
+            | Self::Favorite
+            | Self::Count => String::new(),
             Self::Title => t.title.clone(),
             Self::Artist => t.artist.clone(),
             Self::Album => t.album.clone(),
@@ -311,7 +323,13 @@ impl Field {
     fn order(self) -> Option<store::Order> {
         use store::Order as O;
         Some(match self {
-            Self::Analysis | Self::Waveform | Self::Cover | Self::Favorite | Self::Count => {
+            Self::Bpm
+            | Self::Key
+            | Self::Analysis
+            | Self::Waveform
+            | Self::Cover
+            | Self::Favorite
+            | Self::Count => {
                 return None;
             }
             Self::Number => O::Number,
@@ -2869,6 +2887,9 @@ impl TableDelegate for MusicTable {
         if field == Field::Analysis {
             return Some(self.analysis_label(row, cx).into());
         }
+        if matches!(field, Field::Bpm | Field::Key) {
+            return Some(self.musical_label(row, field, cx).into());
+        }
         if field == Field::Waveform {
             let available = self.rows.row(row).is_none_or(|r| r.available)
                 && !self.unreadable.contains(&t.source);
@@ -2958,6 +2979,9 @@ impl TableDelegate for MusicTable {
                 )
                 .into_any_element(),
             Field::Analysis => self.analysis_cell(row, &t, window, cx),
+            field @ (Field::Bpm | Field::Key) => cell
+                .child(self.musical_label(row, field, cx))
+                .into_any_element(),
             Field::Waveform => {
                 self.thumbnails
                     .cell(&t, self.catalog_row(row), available, playing, cx)

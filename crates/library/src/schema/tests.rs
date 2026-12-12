@@ -134,6 +134,7 @@ pub(crate) fn personal_fixture(db: &Connection) {
          INSERT INTO listening_minutes VALUES(1, 60000000, 30000000);
          INSERT INTO musical_markers(id, track_id, audio_scheme, audio_digest, stream_id, sample_rate, source_frames, first_frame, end_frame, frame, name, color)
              VALUES(1, 1, 'flac-audio-sha256-v2', zeroblob(32), 0, 44100, 1000, 0, 1000, 500, 'Drop', 255);
+         INSERT INTO musical_corrections VALUES(1, zeroblob(32), '{}');
          INSERT INTO catalog_owners(id, root_id, kind, disc, generation) VALUES(1, 1, 'release', 1, 1);
          INSERT INTO catalog_owner_witnesses VALUES(1, 1);
          INSERT INTO artwork_edits VALUES(1, 'cover.jpg', zeroblob(32), 'front', 1);
@@ -190,6 +191,7 @@ fn verification_detects_every_lost_or_changed_datum() {
             "UPDATE files SET verified_audio = randomblob(32) WHERE id = 2",
         ),
         ("cue points", "UPDATE musical_markers SET frame = 501"),
+        ("musical corrections", "DELETE FROM musical_corrections"),
         ("catalog owners", "UPDATE catalog_owners SET conflict = 1"),
         (
             "catalog owner witnesses",

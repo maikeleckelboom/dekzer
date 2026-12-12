@@ -127,6 +127,9 @@ pub struct Target {
     pub(crate) spec: Spec,
 }
 impl Target {
+    pub fn sample_rate(&self) -> u32 {
+        self.spec.stream.rate
+    }
     pub fn bind(path: &Path, stream: Option<u32>, span: CueSpan) -> Result<Self> {
         BoundSource::open(path, stream)?.target(span)
     }

@@ -10,6 +10,7 @@ use std::{
 #[derive(Default, Debug)]
 pub struct MediaTags {
     pub title: Option<String>,
+    pub initial_key: Option<String>,
     pub artist: Option<String>,
     pub album_artist: Option<String>,
     pub artist_values: Vec<String>,
@@ -84,6 +85,11 @@ fn read(file: File, pictures: bool) -> io::Result<MediaTags> {
         .map_err(|e| crate::invalid(e.to_string()))?;
     let mut tags = MediaTags::default();
     if let Some(tag) = file.primary_tag().or_else(|| file.first_tag()) {
+        tags.initial_key = tag
+            .get_string(ItemKey::InitialKey)
+            .map(str::trim)
+            .filter(|v| !v.is_empty() && v.len() <= 64 && !v.chars().any(char::is_control))
+            .map(str::to_owned);
         tags.title = tag.title().map(|v| v.into_owned());
         tags.album = tag.album().map(|v| v.into_owned());
         tags.artist_values = tag
