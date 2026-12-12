@@ -62,29 +62,37 @@ def press_revealed(process, label, *, outer_edge=False):
         click_control(hwnd, target)
         return hwnd
 
-    # UI Automation exposes the slot before GPUI paints the hover-only
-    # glyph. A press on an empty slot navigates via the surrounding heading.
+    # The slot can move after a section collapses. Resolve the bounds before
+    # hovering so a slow UI Automation query cannot outlive the painted glyph.
     def revealed():
         nonlocal target
-        hover(hwnd, target)
-        current = wait_for(process, label)[1]
-        stationary = (target.x, target.y) == (current.x, current.y)
-        target = current
-        if not stationary:
-            return False
+        left, top, width, height = control_rects(hwnd, [label])[0]
+        center = W.POINT(left + width // 2, top + height // 2)
+        # UI Automation rounds the center and the rectangle independently.
+        stable = abs(target.x - center.x) <= 1 and abs(target.y - center.y) <= 1
+        target = center
+        if not stable:
+            return None
+        point = W.POINT(left + width - 3, center.y) if outer_edge else center
         frame = W.RECT()
         if C.windll.dwmapi.DwmGetWindowAttribute(hwnd, 9, C.byref(frame), C.sizeof(frame)):
             C.windll.user32.GetWindowRect(hwnd, C.byref(frame))
-        x, y = target.x - frame.left, target.y - frame.top
+        x, y = center.x - frame.left, center.y - frame.top
         radius = round(6 * C.windll.user32.GetDpiForWindow(hwnd) / 96)
-        icon = print_window(hwnd).crop((x - radius, y - radius, x + radius, y + radius))
-        low, high = icon.convert("L").getextrema()
-        return high - low > 40
 
-    assert wait(revealed), label
-    if outer_edge:
-        x, y, width, height = control_rects(hwnd, [label])[0]
-        target = W.POINT(x + width - 3, y + height // 2)
+        def painted():
+            # GPUI suppresses repeated mouse moves at the same position.
+            # Approach the target inside its slot and click only once visible.
+            hover(hwnd, W.POINT(center.x - 2, center.y))
+            hover(hwnd, point)
+            icon = print_window(hwnd).crop((x - radius, y - radius, x + radius, y + radius))
+            low, high = icon.convert("L").getextrema()
+            return high - low > 40
+
+        return point if wait(painted, timeout=0.6) else None
+
+    target = wait(revealed)
+    assert target is not None, label
     click_control(hwnd, target)
     return hwnd
 
